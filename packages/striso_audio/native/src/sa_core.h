@@ -24,50 +24,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* ---------------------------------------------------------------- atomics (32 bit, pointers) */
-#if defined(_MSC_VER)
-#include <intrin.h>
-static __inline uint32_t sa_ld(volatile uint32_t* p) { return (uint32_t)_InterlockedOr((volatile long*)p, 0); }
-static __inline void sa_st(volatile uint32_t* p, uint32_t v) { _InterlockedExchange((volatile long*)p, (long)v); }
-static __inline uint32_t sa_inc(volatile uint32_t* p) { return (uint32_t)_InterlockedIncrement((volatile long*)p); }
-static __inline uint32_t sa_addu(volatile uint32_t* p, uint32_t v) { return (uint32_t)_InterlockedExchangeAdd((volatile long*)p, (long)v) + v; }
-static __inline void* sa_ldp(void* volatile* p) { return _InterlockedCompareExchangePointer(p, 0, 0); }
-static __inline void sa_stp(void* volatile* p, void* v) { _InterlockedExchangePointer(p, v); }
-#else
-static inline uint32_t sa_ld(volatile uint32_t* p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
-static inline void sa_st(volatile uint32_t* p, uint32_t v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
-static inline uint32_t sa_inc(volatile uint32_t* p) { return __atomic_add_fetch(p, 1u, __ATOMIC_ACQ_REL); }
-static inline uint32_t sa_addu(volatile uint32_t* p, uint32_t v) { return __atomic_add_fetch(p, v, __ATOMIC_ACQ_REL); }
-static inline void* sa_ldp(void* volatile* p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
-static inline void sa_stp(void* volatile* p, void* v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
-#endif
-
-static __inline float sa_ldf(volatile uint32_t* p) {
-    uint32_t u = sa_ld(p);
-    float f;
-    memcpy(&f, &u, 4);
-    return f;
-}
-static __inline void sa_stf(volatile uint32_t* p, float f) {
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    sa_st(p, u);
-}
-
-/* ---------------------------------------------------------------- ring (stereo float frames) */
-typedef struct sa_ring {
-    float* buf;
-    uint32_t cap;          /* frames, a power of two */
-    volatile uint32_t w;   /* frames written (wraps); only the producer stores it */
-    volatile uint32_t r;   /* frames read (wraps); only the consumer stores it */
-} sa_ring;
-
-int sa_ring_init(sa_ring* rb, uint32_t min_frames); /* 0 ok */
-void sa_ring_free(sa_ring* rb);
-uint32_t sa_ring_fill(sa_ring* rb);                                     /* either side */
-uint32_t sa_ring_write(sa_ring* rb, const float* src, uint32_t frames); /* producer; frames written */
-uint32_t sa_ring_read(sa_ring* rb, float* dst, uint32_t frames);        /* consumer; frames read */
-void sa_ring_skip(sa_ring* rb, uint32_t frames);                        /* consumer */
+#include "nio_util.h" /* the atomics, the ring, the burst timing, the event queue: native-io's */
 
 /* ---------------------------------------------------------------- resampler */
 #define SA_TAPS 64
@@ -81,69 +38,9 @@ void sa_ring_skip(sa_ring* rb, uint32_t frames);                        /* consu
  * the input's Nyquist, each phase normalised to unity gain at DC. */
 void sa_sinc_table(float* table, double cutoff, double beta);
 
-/* ---------------------------------------------------------------- timing of one side */
-
-/* A device's callbacks seen as bursts: callbacks that follow each other within SA_BURST_US are one
- * burst (miniaudio splits a device buffer into several callbacks; Windows' shared-mode input
- * delivers ten 1 ms packets at once). Kept by the side's own thread; the results are published as
- * atomics for the other threads. */
-#define SA_BURST_US 500u
-#define SA_WBUCKETS 8          /* windowed maxima: 8 buckets ... */
-#define SA_WBUCKET_US 4000000u /* ... of 4 s: the last 28..32 s */
-
-typedef struct sa_wmax {
-    float b[SA_WBUCKETS];
-    int i;
-    uint32_t t0;
-    int started;
-} sa_wmax;
-
-void sa_wmax_put(sa_wmax* w, float v, uint32_t now_us);
-float sa_wmax_get(const sa_wmax* w);
-
-typedef struct sa_timing {
-    int have;               /* a burst has started */
-    uint32_t start_us;      /* when the current burst started */
-    uint32_t end_us;        /* when its last callback was */
-    uint32_t frames;        /* frames in the current burst */
-    uint32_t bursts;        /* bursts completed */
-    double nominal_us;      /* typical interval between burst starts (0: not known yet) */
-    double burst_s;         /* typical burst size (frames, smoothed) */
-    uint32_t max_gap_us;    /* largest interval since the start */
-    uint32_t last_gap_us;
-    int preroll;            /* the first burst is the device filling its own buffer before it plays (an
-                               output's): it counts for nothing (sa_pass_init sets it for the output) */
-    sa_wmax gap_w, burst_w; /* the largest interval and burst over the last half minute */
-    /* published */
-    volatile uint32_t st_nominal_us, st_max_gap_us, st_recent_gap_us, st_burst, st_burst_max;
-} sa_timing;
-
-/* A callback of `frames` at now_us. Returns the interval (us) when it starts a new burst, else 0. */
-uint32_t sa_timing_cb(sa_timing* t, uint32_t frames, uint32_t now_us);
-
-/* ---------------------------------------------------------------- events */
-
-/* What happened, for the log and the dropout counters (SA_EV_* in striso_audio.h). One queue per
- * producer thread (capture, playback), drained by the control thread. */
-#define SA_EVQ 64
-typedef struct sa_evq_item {
-    int32_t type;
-    uint32_t t_us;
-    int32_t a, b, c;
-} sa_evq_item;
-
-typedef struct sa_evq {
-    sa_evq_item it[SA_EVQ];
-    volatile uint32_t w, r;
-    volatile uint32_t lost;
-} sa_evq;
-
-void sa_evq_push(sa_evq* q, int32_t type, uint32_t t_us, int32_t a, int32_t b, int32_t c); /* producer */
-int sa_evq_pop(sa_evq* q, sa_evq_item* out);                                              /* consumer: 1 if one */
-
 /* ---------------------------------------------------------------- passthrough */
 typedef struct sa_pass {
-    sa_ring ring;
+    nio_ring ring;
     /* producer side (capture thread) */
     volatile uint32_t stamp_us;   /* when the last input block arrived */
     volatile uint32_t last_block; /* its size in frames */
@@ -153,8 +50,8 @@ typedef struct sa_pass {
     volatile uint32_t st_in_gap;  /* float: the largest input interval of the last half minute, input frames */
     volatile uint32_t st_in_burst;/* float: the largest input burst of the last half minute, frames */
     volatile uint32_t last_in_gap_us; /* the interval before the latest input burst */
-    sa_timing tin;
-    sa_evq ev_in;
+    nio_timing tin;
+    nio_evq ev_in;
 
     /* consumer side (playback thread) */
     double fs_in, fs_out, ratio_nom;
@@ -177,8 +74,8 @@ typedef struct sa_pass {
     uint32_t clamp_us;  /* when the servo last reported hitting its limit */
     uint32_t stream_us; /* when it last started playing */
     int clamped;
-    sa_timing tout;
-    sa_evq ev_out;
+    nio_timing tout;
+    nio_evq ev_out;
 
     /* statistics, read by the control thread */
     volatile uint32_t underruns, resyncs, streaming, out_late, out_glitches, clamps, retargets;
@@ -191,7 +88,7 @@ typedef struct sa_pass {
     double ring_s;
     float peak;
     double fixed_ratio; /* tests: > 0 replaces the servo */
-    sa_wmax slack_w;    /* the lowest slack of the last half minute (as 1e6 - slack): the margin follows it */
+    nio_wmax slack_w;    /* the lowest slack of the last half minute (as 1e6 - slack): the margin follows it */
     uint32_t grow_us;   /* when the margin last grew for a low slack */
     float* tap;         /* measurements: when set (by the caller, for one pull), the output before the fades and the
                            gain, stereo, as many frames as the pull (0 while priming) */

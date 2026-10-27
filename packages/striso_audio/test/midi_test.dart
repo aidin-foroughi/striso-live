@@ -1,6 +1,6 @@
 // MIDI input: MidiInputs (the choice, hot-plug, "in use", stop) against FakeMidiBackend on
-// fake_async's clock, and the native binding (striso_midi.h) when the library is built: init and
-// the list (opens nothing), sa_midi_inject through the recording test sink, the monitor, and the
+// fake_async's clock, and the native binding (native-io's nio_midi.h) when the library is built: init and
+// the list (opens nothing), nio_midi_inject through the recording test sink, the monitor, and the
 // Dart parser of the fake against the native one on a random byte stream. No MIDI device needed:
 //   cmake -S native -B ../../build/striso_audio && cmake --build ../../build/striso_audio --config Release
 // (Windows; macOS: sh native/build_macos.sh), or STRISO_AUDIO_LIB=<path to the library>.
@@ -80,7 +80,7 @@ void main() {
         expect(r.notified, greaterThan(0));
 
         // what the open input plays reaches the sink as USB-MIDI packets, exactly
-        r.inputs.setSink(0x1234, 0x5678);
+        r.inputs.setSinks(0x1234, 0, 0x5678);
         expect(r.fake.sinkFn, 0x1234);
         r.fake.play('A', [0x90, 60, 100, 0xF8, 62, 0, 0xF0, 1, 2, 0xF7, 0xD0, 0x22]);
         expect(r.fake.sinkCalls, [
@@ -151,7 +151,7 @@ void main() {
         r.fake.plug('A', name: 'Striso');
         r.inputs.start();
         expect(r.st('A').state, MidiInputState.open);
-        r.inputs.setSink(1, 2);
+        r.inputs.setSinks(1, 0, 2);
 
         r.fake.unplug('A');
         r.seconds(1);
@@ -352,7 +352,7 @@ void main() {
 
     test('inject without a device: exact packets to the sink, the monitor, the virtual device', () {
       m.init();
-      m.setSink(m.testSinkAddress, 0);
+      m.setSinks(m.testSinkAddress, 0, 0);
       m.testSinkRead();
       m.events();
       final n = m.inject('dart-test', [0x90, 60, 100, 0xF8, 62, 0, 0xF0, 1, 2, 0xF7, 0xC3, 5, 0xFE]);
@@ -379,7 +379,7 @@ void main() {
       inputs.stop();
 
       // with no sink: not delivered
-      m.setSink(0, 0);
+      m.setSinks(0, 0, 0);
       m.inject('dart-test', [0xB0, 1, 2]);
       expect(m.testSinkRead(), isEmpty);
       m.close('dart-test');
@@ -388,8 +388,7 @@ void main() {
 
     test('MIDI 2.0: UMP words untouched to the UMP sink; the input is MIDI 2.0; bytes stay on the byte sink', () {
       m.init();
-      m.setSink(m.testSinkAddress, 0);
-      m.setUmpSink(m.testUmpSinkAddress, 0);
+      m.setSinks(m.testSinkAddress, m.testUmpSinkAddress, 0);
       m.testSinkRead();
       m.testUmpSinkRead();
       const words = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x00000000, 0x40813E00, 0x50000000];
@@ -407,8 +406,7 @@ void main() {
       expect(m.testSinkRead(), [0x09, 0x90, 60, 100]);
       m.close('dart-ump');
       m.close('dart-bytes');
-      m.setUmpSink(0, 0);
-      m.setSink(0, 0);
+      m.setSinks(0, 0, 0);
     }, skip: skip);
 
     test('MIDI 2.0 through the system (macOS: a CoreMIDI virtual source; Windows: Windows MIDI Services\' loopback): words untouched', () {
@@ -421,7 +419,7 @@ void main() {
       m.refresh();
       final d = m.devices().singleWhere((d) => d.id == id);
       expect(d.midi2, isTrue, reason: '$d');
-      m.setUmpSink(m.testUmpSinkAddress, 0);
+      m.setSinks(0, m.testUmpSinkAddress, 0);
       m.testUmpSinkRead();
       expect(m.open(id), midiOk);
       const words = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x40813E00, 0x50000000];
@@ -435,12 +433,12 @@ void main() {
       print('MIDI 2.0 through ${d.name}: ${got.length} words in ${sw.elapsedMilliseconds} ms');
       expect(got, words);
       m.close(id);
-      m.setUmpSink(0, 0);
+      m.setSinks(0, 0, 0);
     }, skip: skip);
 
     test('the fake parser equals the native one on 20000 random bytes', () {
       m.init();
-      m.setSink(m.testSinkAddress, 0);
+      m.setSinks(m.testSinkAddress, 0, 0);
       m.testSinkRead();
       final rnd = Random(7);
       // mostly data, some statuses of every kind, real time and sysex
@@ -461,7 +459,7 @@ void main() {
       }
       expect(want.length, greaterThan(1000));
       expect(got, want);
-      m.setSink(0, 0);
+      m.setSinks(0, 0, 0);
       m.close('dart-cross');
       m.events();
       m.shutdown();

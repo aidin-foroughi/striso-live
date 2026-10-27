@@ -1,5 +1,5 @@
-// dart:ffi binding of striso_midi.h (the MIDI input in the striso_audio library). Uses the
-// library StrisoAudioLib already loaded; a build without MIDI (no sa_midi_init) gives null.
+// dart:ffi binding of native-io's MIDI input (nio_midi.h), which the striso_audio library exports.
+// Uses the library StrisoAudioLib already loaded; a build without it (no nio_midi_init) gives null.
 import 'dart:convert';
 import 'dart:ffi';
 
@@ -8,10 +8,13 @@ import 'package:ffi/ffi.dart';
 import 'midi.dart';
 import 'native.dart' show StrisoAudioLib;
 
-/// striso_midi.h's SA_MIDI_API_VERSION this binding is written for.
-const midiApiVersion = 3;
+/// nio_midi.h's NIO_MIDI_API_VERSION this binding is written for.
+const midiApiVersion = 1;
 
-/// sa_midi_device (552 bytes).
+/// The name of this app's MIDI client (CoreMIDI, Windows MIDI Services, the ALSA sequencer).
+const _clientName = 'Striso Live';
+
+/// nio_midi_device (808 bytes).
 final class SaMidiDevice extends Struct {
   @Array(256)
   external Array<Uint8> name;
@@ -39,7 +42,7 @@ final class SaMidiDevice extends Struct {
   external Array<Uint8> link;
 }
 
-/// sa_midi_event (16 bytes).
+/// nio_midi_event (16 bytes).
 final class SaMidiEvent extends Struct {
   @Int64()
   external int t_us;
@@ -67,11 +70,11 @@ class NativeMidiBackend implements MidiBackend {
   NativeMidiBackend(this.lib);
 
   /// The MIDI input of an already loaded striso_audio, or null when that build has none (no
-  /// sa_midi_init) or its structs differ from this binding's.
+  /// nio_midi_init) or its structs differ from this binding's.
   static NativeMidiBackend? of(StrisoAudioLib l) => ofLibrary(l.lib);
 
   static NativeMidiBackend? ofLibrary(DynamicLibrary lib) {
-    if (!lib.providesSymbol('sa_midi_init')) return null;
+    if (!lib.providesSymbol('nio_midi_init')) return null;
     try {
       final b = NativeMidiBackend(lib);
       if (b._apiVersion() != midiApiVersion || b._sizeofDevice() != sizeOf<SaMidiDevice>() || b._sizeofEvent() != sizeOf<SaMidiEvent>()) return null;
@@ -81,40 +84,38 @@ class NativeMidiBackend implements MidiBackend {
     }
   }
 
-  late final _apiVersion = lib.lookupFunction<Int32 Function(), int Function()>('sa_midi_api_version');
-  late final _sizeofDevice = lib.lookupFunction<Int32 Function(), int Function()>('sa_midi_sizeof_device');
-  late final _sizeofEvent = lib.lookupFunction<Int32 Function(), int Function()>('sa_midi_sizeof_event');
-  late final _init = lib.lookupFunction<Int32 Function(), int Function()>('sa_midi_init');
-  late final _shutdown = lib.lookupFunction<Void Function(), void Function()>('sa_midi_shutdown');
-  late final _refresh = lib.lookupFunction<Uint32 Function(), int Function()>('sa_midi_refresh');
-  late final _count = lib.lookupFunction<Int32 Function(), int Function()>('sa_midi_count');
-  late final _get = lib.lookupFunction<Int32 Function(Int32, Pointer<SaMidiDevice>), int Function(int, Pointer<SaMidiDevice>)>('sa_midi_get');
-  late final _open = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('sa_midi_open');
-  late final _close = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('sa_midi_close');
-  late final _closeAll = lib.lookupFunction<Void Function(), void Function()>('sa_midi_close_all');
-  late final _setSink = lib.lookupFunction<Void Function(Pointer<Void>, Pointer<Void>), void Function(Pointer<Void>, Pointer<Void>)>(
-    'sa_midi_set_sink',
-  );
+  late final _apiVersion = lib.lookupFunction<Int32 Function(), int Function()>('nio_midi_api_version');
+  late final _sizeofDevice = lib.lookupFunction<Int32 Function(), int Function()>('nio_midi_sizeof_device');
+  late final _sizeofEvent = lib.lookupFunction<Int32 Function(), int Function()>('nio_midi_sizeof_event');
+  late final _init = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('nio_midi_init');
+  late final _shutdown = lib.lookupFunction<Void Function(), void Function()>('nio_midi_shutdown');
+  late final _refresh = lib.lookupFunction<Uint32 Function(), int Function()>('nio_midi_refresh');
+  late final _count = lib.lookupFunction<Int32 Function(), int Function()>('nio_midi_count');
+  late final _get = lib.lookupFunction<Int32 Function(Int32, Pointer<SaMidiDevice>), int Function(int, Pointer<SaMidiDevice>)>('nio_midi_get');
+  late final _open = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('nio_midi_open');
+  late final _close = lib.lookupFunction<Int32 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('nio_midi_close');
+  late final _closeAll = lib.lookupFunction<Void Function(), void Function()>('nio_midi_close_all');
+  late final _setSinks = lib
+      .lookupFunction<Void Function(Pointer<Void>, Pointer<Void>, Pointer<Void>), void Function(Pointer<Void>, Pointer<Void>, Pointer<Void>)>(
+        'nio_midi_set_sinks',
+      );
   late final _inject = lib.lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Uint8>, Int32), int Function(Pointer<Utf8>, Pointer<Uint8>, int)>(
-    'sa_midi_inject',
+    'nio_midi_inject',
   );
-  late final _events = lib.lookupFunction<Int32 Function(Pointer<SaMidiEvent>, Int32), int Function(Pointer<SaMidiEvent>, int)>('sa_midi_events');
-  late final _eventsLost = lib.lookupFunction<Uint32 Function(), int Function()>('sa_midi_events_lost');
-  late final _sinkLost = lib.lookupFunction<Uint32 Function(), int Function()>('sa_midi_sink_lost');
-  late final _clock = lib.lookupFunction<Int64 Function(), int Function()>('sa_clock_us');
-  late final _testRead = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi_test_sink_read');
-  late final _setUmpSink = lib.lookupFunction<Void Function(Pointer<Void>, Pointer<Void>), void Function(Pointer<Void>, Pointer<Void>)>(
-    'sa_midi_set_ump_sink',
-  );
+  late final _events = lib.lookupFunction<Int32 Function(Pointer<SaMidiEvent>, Int32), int Function(Pointer<SaMidiEvent>, int)>('nio_midi_events');
+  late final _eventsLost = lib.lookupFunction<Uint32 Function(), int Function()>('nio_midi_events_lost');
+  late final _sinkLost = lib.lookupFunction<Uint32 Function(), int Function()>('nio_midi_sink_lost');
+  late final _clock = lib.lookupFunction<Int64 Function(), int Function()>('nio_clock_us');
+  late final _testRead = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('nio_midi_test_sink_read');
   late final _injectUmp = lib.lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Uint32>, Int32), int Function(Pointer<Utf8>, Pointer<Uint32>, int)>(
-    'sa_midi_inject_ump',
+    'nio_midi_inject_ump',
   );
-  late final _midi2Status = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi2_status');
+  late final _midi2Status = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('nio_midi2_status');
   late final _testUmpRead = lib.lookupFunction<Int32 Function(Pointer<Uint32>, Int32), int Function(Pointer<Uint32>, int)>(
-    'sa_midi_test_ump_sink_read',
+    'nio_midi_test_ump_sink_read',
   );
-  late final _testUmpSource = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi_test_ump_source');
-  late final _testUmpSend = lib.lookupFunction<Int32 Function(Pointer<Uint32>, Int32), int Function(Pointer<Uint32>, int)>('sa_midi_test_ump_send');
+  late final _testUmpSource = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('nio_midi_test_ump_source');
+  late final _testUmpSend = lib.lookupFunction<Int32 Function(Pointer<Uint32>, Int32), int Function(Pointer<Uint32>, int)>('nio_midi_test_ump_send');
 
   // one buffer each, for the life of the binding (the calls are synchronous)
   static const _evMax = 512;
@@ -131,7 +132,7 @@ class NativeMidiBackend implements MidiBackend {
   }
 
   @override
-  bool init() => _init() == midiOk;
+  bool init() => _withStr(_clientName, _init) == midiOk;
 
   @override
   void shutdown() => _shutdown();
@@ -176,7 +177,8 @@ class NativeMidiBackend implements MidiBackend {
   void closeAll() => _closeAll();
 
   @override
-  void setSink(int fnAddress, int userAddress) => _setSink(Pointer<Void>.fromAddress(fnAddress), Pointer<Void>.fromAddress(userAddress));
+  void setSinks(int midi1Fn, int umpFn, int userAddress) =>
+      _setSinks(Pointer<Void>.fromAddress(midi1Fn), Pointer<Void>.fromAddress(umpFn), Pointer<Void>.fromAddress(userAddress));
 
   @override
   int inject(String id, List<int> bytes) {
@@ -205,7 +207,7 @@ class NativeMidiBackend implements MidiBackend {
     return out;
   }
 
-  /// Monitor events dropped because the ring was full (since sa_midi_init).
+  /// Monitor events dropped because the ring was full (since nio_midi_init).
   int get eventsLost => _eventsLost();
 
   /// Packets the sink never took (its board's unsent MIDI stayed full past SA_MIDI_SINK_WAIT_MS).
@@ -213,9 +215,6 @@ class NativeMidiBackend implements MidiBackend {
 
   @override
   int clockUs() => _clock();
-
-  @override
-  void setUmpSink(int fnAddress, int userAddress) => _setUmpSink(Pointer<Void>.fromAddress(fnAddress), Pointer<Void>.fromAddress(userAddress));
 
   @override
   int injectUmp(String id, List<int> words) {
@@ -241,8 +240,8 @@ class NativeMidiBackend implements MidiBackend {
     }
   }
 
-  /// The address of sa_midi_test_ump_sink (tests): records the words it gets.
-  int get testUmpSinkAddress => lib.lookup<Void>('sa_midi_test_ump_sink').address;
+  /// The address of nio_midi_test_ump_sink (tests): records the words it gets.
+  int get testUmpSinkAddress => lib.lookup<Void>('nio_midi_test_ump_sink').address;
 
   List<int> testUmpSinkRead() {
     const max = 16384;
@@ -279,10 +278,10 @@ class NativeMidiBackend implements MidiBackend {
     }
   }
 
-  /// The address of sa_midi_test_sink: a sink that records what it gets (tests).
-  int get testSinkAddress => lib.lookup<NativeFunction<_SinkN>>('sa_midi_test_sink').address;
+  /// The address of nio_midi_test_sink: a sink that records what it gets (tests).
+  int get testSinkAddress => lib.lookup<NativeFunction<_SinkN>>('nio_midi_test_sink').address;
 
-  /// Takes what sa_midi_test_sink recorded (the packets, 4 bytes each).
+  /// Takes what nio_midi_test_sink recorded (the packets, 4 bytes each).
   List<int> testSinkRead() {
     const max = 65536;
     final b = calloc<Uint8>(max);

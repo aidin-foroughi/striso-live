@@ -142,7 +142,7 @@ headphone jack keeps working at the same time.
 - A board that restarts (a firmware update, Save to Striso) or is replugged comes back by itself;
   a recording ends with a note when the input goes away. Firmware without USB audio: Setup says
   so.
-- The audio runs in a small native library (`striso_audio`: miniaudio on WASAPI / Core Audio) on
+- The audio runs in a small native library (`striso_audio`, on native-io: WASAPI / Core Audio) on
   its own threads; the app only sets it up and reads levels, counters and the event log (no lock
   the audio callbacks take, no allocation in them). Drift between the Striso's clock and the
   output's is corrected continuously (a resampler steered by the buffer's fill: a few ppm,
@@ -363,12 +363,15 @@ over 3 minutes.
   map, and the save flow (the firmware's Stcc to the update drive). `dart test`: the parsers on
   the firmware's own replies (`test/fixtures/`), the settings map against the firmware source when
   it is checked out (see Firmware cross-checks).
-- `packages/striso_audio`: Through PC and Record. `native/`: the C library (miniaudio 0.11.25 with one local patch,
-  vendored with its licence in `native/third_party/miniaudio`; the passthrough with its drift servo
-  and resampler, the WAV writer, the self-test; `build_macos.sh`, `CMakeLists.txt`), `lib/`: its
-  `dart:ffi` binding and the Through PC state machine (`ThroughPc`), with a fake backend for tests.
-  miniaudio rather than a Dart package: no maintained Dart package does low-latency duplex
-  capture to playback on both WASAPI and Core Audio, and none keeps the audio off the Dart thread.
+- `packages/striso_audio`: Through PC and Record. `native/`: the C library (the passthrough with
+  its drift servo and resampler, the WAV writer, the `sa_*` API, the self-test; `build_macos.sh`,
+  `CMakeLists.txt`) on native-io (`native/third_party/native-io`: Sorbet AI's native audio and MIDI
+  library, shared with the awva app, a submodule pinned by commit; on Sorbet AI's miniaudio fork):
+  the devices and their bus and USB IDs, the streams, the exclusive volume, the glitch accounting,
+  MMCSS, and the MIDI inputs (`nio_midi_*`, exported by `striso_audio`). `lib/`: its `dart:ffi`
+  binding and the Through PC state machine (`ThroughPc`), with a fake backend for tests. A native
+  library rather than a Dart package: no maintained Dart package does low-latency duplex capture to
+  playback on both WASAPI and Core Audio, and none keeps the audio off the Dart thread.
 - `packages/striso_usb`: libusb-1.0 through `dart:ffi` (own thin bindings: no maintained package
   fits), the I/O in a background isolate with 16 bulk IN transfers in flight; the UI never waits
   on USB.

@@ -107,11 +107,11 @@ sense (e.g. `ready` while Idle) and says so in the log.
   not open or stalls, it runs on its own real-time thread and the status says "No sound: …".
   Detaching the source waits until the callback has left it (`sa_set_source` returns then), so
   the board can be destroyed right after.
-- **MIDI**: the chosen inputs are opened while Virtual is live (WinMM / CoreMIDI in the
-  `striso_audio` library). Bytes go from the driver thread through a parser to
+- **MIDI**: the chosen inputs are opened while Virtual is live (WinMM, Windows MIDI Services /
+  CoreMIDI: native-io's, in the `striso_audio` library). Bytes go from the driver thread through a parser to
   `sv_midi_write` (USB-MIDI packets) with no Dart on the path. The firmware's own MIDI input
   handles them. The app maps nothing. Hot-plug: re-enumerated every second while live; a chosen
-  input that comes back is reopened. Two views of one port (`sa_midi_device.link`: a MIDI 2.0
+  input that comes back is reopened. Two views of one port (`nio_midi_device.link`: a MIDI 2.0
   endpoint and its WinMM port on Windows, by the service's association; the entity on macOS)
   are one input: the MIDI 2.0 view is listed, chosen and opened, the other stays closed.
 

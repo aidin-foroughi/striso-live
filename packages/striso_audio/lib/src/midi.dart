@@ -1,11 +1,11 @@
-// MIDI input for Virtual (striso_midi.h in the native library): the devices, the backend
+// MIDI input for Virtual (native-io's nio_midi.h, in the native library): the devices, the backend
 // interface the app's selection logic (MidiInputs) runs on, and a scriptable fake for tests.
 //
 // The MIDI itself never passes through Dart: the native library hands the open inputs' messages,
-// on the MIDI driver's thread, to one sink (striso_virtual's sv_midi_write). Dart only picks the
+// on the MIDI driver's thread, to the sinks (striso_virtual's sv_midi_write, sv_ump_write). Dart only picks the
 // inputs, attaches the sink by its address and reads counters and the monitor.
 
-/// striso_midi.h's error codes.
+/// nio_midi.h's error codes.
 const midiOk = 0;
 const midiErrNotFound = -2;
 const midiErrBadArg = -10;
@@ -16,7 +16,7 @@ const midiErrGone = -22;
 const midiErrSystem = -23;
 const midiErrFull = -24;
 
-/// A short text for a striso_midi error code.
+/// A short text for a native-io MIDI error code.
 String midiErrorText(int code) => switch (code) {
   midiOk => 'ok',
   midiErrNotFound => 'not connected',
@@ -30,7 +30,7 @@ String midiErrorText(int code) => switch (code) {
   _ => 'error $code',
 };
 
-/// One input of the list (sa_midi_device).
+/// One input of the list (nio_midi_device).
 class MidiDevice {
   final String name;
 
@@ -88,7 +88,7 @@ class MidiDevice {
       'MidiDevice($id "$name"${midi2 ? ' MIDI 2.0' : ''}${open ? ' open' : ''}${present ? '' : ' gone'}${isVirtual ? ' virtual' : ''}, error $error, $messages msgs)';
 }
 
-/// One channel message the sink got (sa_midi_event).
+/// One channel message the sink got (nio_midi_event).
 class MidiEvent {
   final int tUs;
 
@@ -125,10 +125,12 @@ abstract class MidiBackend {
   void close(String id);
   void closeAll();
 
-  /// The sink by address: a C function `int32_t (*)(void* user, const uint8_t* packets, int32_t n)`
-  /// (striso_virtual's sv_midi_write) and its user (the sv_board*). 0: none. Returns only when no
-  /// call to the previous sink is still running.
-  void setSink(int fnAddress, int userAddress);
+  /// The sinks by address, called on the MIDI driver's thread with one user (the sv_board*):
+  /// [midi1Fn] `int32_t (*)(void* user, const uint8_t* packets, int32_t n)` for MIDI 1.0 inputs
+  /// (striso_virtual's sv_midi_write), [umpFn] `int32_t (*)(void* user, const uint32_t* words,
+  /// int32_t n)` for MIDI 2.0 inputs (sv_ump_write). 0: none. Returns only when no call to the
+  /// previous sinks is still running (native-io's nio_midi_set_sinks).
+  void setSinks(int midi1Fn, int umpFn, int userAddress);
 
   /// Raw MIDI bytes through the parser, sink and monitor as the device with that id (an unknown id:
   /// a virtual device). Returns the channel messages produced, or an error code.
@@ -140,9 +142,6 @@ abstract class MidiBackend {
   /// The library's clock (`sa_clock_us`): [MidiDevice.lastUs] and [MidiEvent.tUs] are on it.
   int clockUs();
 
-  /// The UMP sink (sa_midi_set_ump_sink: striso_virtual's sv_ump_write and its board), by address,
-  /// for MIDI 2.0 inputs; 0 detaches.
-  void setUmpSink(int fnAddress, int userAddress);
 
   /// UMP words, untouched, as the MIDI 2.0 input [id] (a test device when it is no system input).
   int injectUmp(String id, List<int> words);
@@ -151,7 +150,7 @@ abstract class MidiBackend {
   String midi2Status();
 }
 
-/// The native parser's rules in Dart (striso_midi.c, sa_midi_parse), for the fake: one USB-MIDI
+/// The native parser's rules in Dart (native-io's midi.c, nio_midi_parse), for the fake: one USB-MIDI
 /// packet (cable 0) per channel message; running status; real-time, system common and SysEx
 /// dropped; a note-on with velocity 0 kept.
 class MidiParser {
@@ -434,11 +433,6 @@ class FakeMidiBackend implements MidiBackend {
     refresh();
   }
 
-  @override
-  void setUmpSink(int fnAddress, int userAddress) {
-    umpSinkFn = fnAddress;
-    umpSinkUser = userAddress;
-  }
 
   @override
   int injectUmp(String id, List<int> words) {
@@ -456,9 +450,11 @@ class FakeMidiBackend implements MidiBackend {
   String midi2Status() => midi2Why;
 
   @override
-  void setSink(int fnAddress, int userAddress) {
-    sinkFn = fnAddress;
-    sinkUser = fnAddress == 0 ? 0 : userAddress;
+  void setSinks(int midi1Fn, int umpFn, int userAddress) {
+    sinkFn = midi1Fn;
+    sinkUser = midi1Fn == 0 ? 0 : userAddress;
+    umpSinkFn = umpFn;
+    umpSinkUser = umpFn == 0 ? 0 : userAddress;
   }
 
   @override

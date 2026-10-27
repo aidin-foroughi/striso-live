@@ -76,14 +76,12 @@ class SoundRouting {
       if (m != null) {
         if (midiWanted) {
           if (v != null) {
-            m.setSink(v.midiFn, v.midiUser);
-            m.setUmpSink(v.umpFn, v.midiUser);
+            m.setSinks(v.midiFn, v.umpFn, v.midiUser);
           }
           m.start();
         } else {
           m.stop();
-          m.setSink(0, 0);
-          m.setUmpSink(0, 0);
+          m.setSinks(0, 0, 0);
         }
       }
     }
@@ -100,8 +98,7 @@ class SoundRouting {
       audio.setSource(0, 0);
       if (old.alive) old.startRealtime();
       if (_midiOn) {
-        midi?.setSink(0, 0);
-        midi?.setUmpSink(0, 0);
+        midi?.setSinks(0, 0, 0);
       }
     }
     _silent = null;
@@ -112,8 +109,7 @@ class SoundRouting {
       _silent = audio.backend == null ? 'audio is off in this run' : 'the audio engine cannot play the virtual Striso';
     }
     if (_midiOn) {
-      midi?.setSink(v.midiFn, v.midiUser);
-      midi?.setUmpSink(v.umpFn, v.midiUser);
+      midi?.setSinks(v.midiFn, v.umpFn, v.midiUser);
     }
     _lastFrames = v.timeFrames;
     _lastMove = _now();
@@ -167,8 +163,7 @@ class SoundRouting {
     _v = null;
     if (_midiOn) {
       midi?.stop();
-      midi?.setSink(0, 0);
-      midi?.setUmpSink(0, 0);
+      midi?.setSinks(0, 0, 0);
       _midiOn = false;
     }
   }

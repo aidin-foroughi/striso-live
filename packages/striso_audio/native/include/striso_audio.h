@@ -1,10 +1,11 @@
 /* striso_audio: the Striso's USB audio input through the computer, for Striso Live.
  *
- * A small native library around miniaudio (WASAPI on Windows, Core Audio on macOS):
+ * A small native library on native-io (third_party/native-io: WASAPI on Windows, Core Audio on
+ * macOS, miniaudio underneath):
  *   - capture from the Striso Synth input (found by USB VID/PID where the OS says, else by name),
  *   - play it to an output device (duplex passthrough with drift compensation),
  *   - record it to a WAV file.
- * All audio work runs on miniaudio's device threads and one control thread of this library. The
+ * All audio work runs on native-io's device threads and one control thread of this library. The
  * caller (Dart through dart:ffi) only sets the wanted state and reads the status; no call blocks
  * on a device except sa_init and sa_shutdown.
  *

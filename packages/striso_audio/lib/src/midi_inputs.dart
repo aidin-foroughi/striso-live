@@ -225,12 +225,9 @@ class MidiInputs {
     }
   }
 
-  /// The native sink (striso_virtual's sv_midi_write and its board), by address; 0 detaches
-  /// (returns once no call to the previous one runs).
-  void setSink(int fnAddress, int userAddress) => backend.setSink(fnAddress, userAddress);
-
-  /// The native UMP sink for MIDI 2.0 inputs (striso_virtual's sv_ump_write), by address.
-  void setUmpSink(int fnAddress, int userAddress) => backend.setUmpSink(fnAddress, userAddress);
+  /// The native sinks (striso_virtual's sv_midi_write for MIDI 1.0 inputs, sv_ump_write for MIDI 2.0
+  /// ones, and their board), by address; 0 detaches (returns once no call to the previous ones runs).
+  void setSinks(int midi1Fn, int umpFn, int userAddress) => backend.setSinks(midi1Fn, umpFn, userAddress);
 
   /// Why there is no MIDI 2.0 on this system ('' when there is).
   String get midi2Status => backend.midi2Status();
