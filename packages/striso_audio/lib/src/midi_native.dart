@@ -100,6 +100,7 @@ class NativeMidiBackend implements MidiBackend {
   );
   late final _events = lib.lookupFunction<Int32 Function(Pointer<SaMidiEvent>, Int32), int Function(Pointer<SaMidiEvent>, int)>('sa_midi_events');
   late final _eventsLost = lib.lookupFunction<Uint32 Function(), int Function()>('sa_midi_events_lost');
+  late final _sinkLost = lib.lookupFunction<Uint32 Function(), int Function()>('sa_midi_sink_lost');
   late final _clock = lib.lookupFunction<Int64 Function(), int Function()>('sa_clock_us');
   late final _testRead = lib.lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi_test_sink_read');
   late final _setUmpSink = lib.lookupFunction<Void Function(Pointer<Void>, Pointer<Void>), void Function(Pointer<Void>, Pointer<Void>)>(
@@ -206,6 +207,9 @@ class NativeMidiBackend implements MidiBackend {
 
   /// Monitor events dropped because the ring was full (since sa_midi_init).
   int get eventsLost => _eventsLost();
+
+  /// Packets the sink never took (its board's unsent MIDI stayed full past SA_MIDI_SINK_WAIT_MS).
+  int get sinkLost => _sinkLost();
 
   @override
   int clockUs() => _clock();

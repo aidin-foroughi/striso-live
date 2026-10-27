@@ -123,13 +123,19 @@ SA_API int32_t sa_midi_close(const char* id);
 SA_API void sa_midi_close_all(void);
 
 /* The sink: called on the driver's thread with n bytes (a multiple of 4) of USB-MIDI packets, one
- * call per batch the driver delivered (WinMM: one message; CoreMIDI: up to a packet list). Its
- * return value is ignored. NULL: the messages are only counted and monitored.
+ * call per batch the driver delivered (WinMM: one message; CoreMIDI: up to a packet list). It
+ * takes all n bytes or none, as sv_midi_write does: 0 for n > 0 is "not taken" (the board's unsent
+ * MIDI is full). The packets are then kept and written again every millisecond while the board
+ * runs and drains, for up to SA_MIDI_SINK_WAIT_MS (the input waits meanwhile); only past that are
+ * they lost (sa_midi_sink_lost counts them). NULL: the messages are only counted and monitored.
  * sa_midi_set_sink returns only when no call to the previous sink is still running (it takes the
  * delivery lock, which every sink call holds), so the caller can destroy the previous user right
  * after. Works without sa_midi_init. */
 typedef int32_t (*sa_midi_sink_fn)(void* user, const uint8_t* packets, int32_t n);
 SA_API void sa_midi_set_sink(sa_midi_sink_fn fn, void* user);
+#define SA_MIDI_SINK_WAIT_MS 500
+/* Packets the sink never took in SA_MIDI_SINK_WAIT_MS, since the start. */
+SA_API uint32_t sa_midi_sink_lost(void);
 
 /* Feeds raw MIDI bytes (any mix: running status, real-time, SysEx) through the same parser, sink,
  * counters and monitor as the device with that id. An id that is no system input makes (or

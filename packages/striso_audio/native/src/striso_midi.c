@@ -141,7 +141,7 @@ static struct {
     sa_midi_ump_sink_fn ump_sink;
     void* ump_user;
     sa_midi_event ring[SA_MIDI_RING];
-    uint32_t rw, rr, lost;
+    uint32_t rw, rr, lost, sink_lost;
 #if defined(__APPLE__)
     MIDIClientRef client;
     MIDIPortRef port, port2; /* MIDI 1.0 bytes; MIDI 2.0 UMP */
@@ -181,6 +181,22 @@ static void ring_push(int slot, const uint8_t* pk, int64_t t) {
     M.rw++;
 }
 
+/* n bytes of packets to the sink (g_deliver held): it takes all or none; none (0) is the board's
+   unsent MIDI full, so they are written again once it has run, the lock let go of meanwhile (a
+   sink switched in between gets them; the previous one is no longer called) */
+static void to_sink(const uint8_t* pk, int n) {
+    for (int waited = 0; M.sink; waited++) {
+        if (M.sink(M.sink_user, pk, n) != 0) return;
+        if (waited >= SA_MIDI_SINK_WAIT_MS) {
+            M.sink_lost += (uint32_t)(n / 4);
+            return;
+        }
+        ulk(&g_deliver);
+        sa_sleep_ms(1);
+        lk(&g_deliver);
+    }
+}
+
 /* bytes of one input (slot, session) through its parser to the sink and the monitor */
 static int deliver(int slot, uint32_t session, const uint8_t* bytes, int n, int64_t t) {
     if (slot < 0 || slot >= SA_MIDI_MAX) return 0;
@@ -199,7 +215,7 @@ static int deliver(int slot, uint32_t session, const uint8_t* bytes, int n, int6
             d->messages += (uint32_t)k;
             d->last_us = t;
             total += k;
-            if (M.sink) M.sink(M.sink_user, pk, 4 * k);
+            to_sink(pk, 4 * k);
         }
     }
     ulk(&g_deliver);
@@ -983,16 +999,23 @@ SA_API uint32_t sa_midi_events_lost(void) {
 static uint8_t g_tbuf[SA_TEST_SINK];
 static int g_tlen;
 
+/* all or none, as sv_midi_write: 0 when the packets do not fit */
 SA_API int32_t sa_midi_test_sink(void* user, const uint8_t* packets, int32_t n) {
     (void)user;
     lk(&g_test);
-    int c = n;
-    if (c > SA_TEST_SINK - g_tlen) c = SA_TEST_SINK - g_tlen;
-    if (c > 0) {
-        memcpy(g_tbuf + g_tlen, packets, (size_t)c);
-        g_tlen += c;
+    const int fits = n > 0 && n <= SA_TEST_SINK - g_tlen;
+    if (fits) {
+        memcpy(g_tbuf + g_tlen, packets, (size_t)n);
+        g_tlen += n;
     }
     ulk(&g_test);
+    return fits ? n : 0;
+}
+
+SA_API uint32_t sa_midi_sink_lost(void) {
+    lk(&g_deliver);
+    const uint32_t n = M.sink_lost;
+    ulk(&g_deliver);
     return n;
 }
 

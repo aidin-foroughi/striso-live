@@ -4,12 +4,26 @@
 // Dart parser of the fake against the native one on a random byte stream. No MIDI device needed:
 //   cmake -S native -B ../../build/striso_audio && cmake --build ../../build/striso_audio --config Release
 // (Windows; macOS: sh native/build_macos.sh), or STRISO_AUDIO_LIB=<path to the library>.
+import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:ffi/ffi.dart';
 import 'package:striso_audio/striso_audio.dart';
 import 'package:test/test.dart';
+
+/// Tests: once started, empties sa_midi_test_sink 50 ms later (from its own isolate, as a board
+/// drains while the driver's thread waits).
+void _drainLater((SendPort, String) a) {
+  final read = DynamicLibrary.open(a.$2).lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi_test_sink_read');
+  final b = calloc<Uint8>(65536);
+  a.$1.send(true);
+  sleep(const Duration(milliseconds: 50));
+  read(b, 65536);
+  calloc.free(b);
+}
 
 String? findLib() {
   final env = Platform.environment['STRISO_AUDIO_LIB'];
@@ -308,6 +322,32 @@ void main() {
       print('MIDI inputs: ${list.isEmpty ? 'none' : list.join(', ')}');
       expect(list.where((d) => d.open && !d.isVirtual), isEmpty);
       expect(m.open('dart test: no such input'), midiErrNotFound);
+    }, skip: skip);
+
+    test('a sink that takes nothing (its board\'s MIDI full): the packets wait and go once it drains; past the wait they are lost, never cut', () async {
+      m.init();
+      m.setSink(m.testSinkAddress, 0);
+      m.testSinkRead();
+      // the test sink holds 64 KB, all or none: fill it
+      final note = [0x90, 60, 100];
+      for (var i = 0; i < 16384; i++) {
+        m.inject('dart-full', note);
+      }
+      final lost0 = m.sinkLost;
+      // nobody drains: after the wait the note is lost, and nothing of it went in
+      final sw = Stopwatch()..start();
+      m.inject('dart-full', [0x80, 60, 0]);
+      expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(400));
+      expect(m.sinkLost, lost0 + 1);
+      // another isolate drains it 50 ms into the wait: the Note Off gets there
+      final ready = ReceivePort();
+      final iso = await Isolate.spawn(_drainLater, (ready.sendPort, path!));
+      await ready.first;
+      m.inject('dart-full', [0x80, 60, 0]);
+      expect(m.sinkLost, lost0 + 1, reason: 'taken once the board had room');
+      iso.kill();
+      expect(m.testSinkRead(), [0x08, 0x80, 60, 0]);
+      m.setSink(0, 0);
     }, skip: skip);
 
     test('inject without a device: exact packets to the sink, the monitor, the virtual device', () {
