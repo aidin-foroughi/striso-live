@@ -9,6 +9,10 @@ The reference is the last build the user approved by ear (the release); both nee
 (sa_probe tap 2: every gain applied, before the conversion to the device's format) and
 sa_test_input. Each build runs in its own process, once per scenario:
 
+(The 1.3.0 official build has no sa_test_input, so it cannot be the reference. The reference is
+the installed fdf0dca build, which passed this gate against 1.3.0 itself: the chain of trust from
+the release holds. Decided 2026-10-27, for the native-io migration.)
+
   monitor  the board's USB audio monitor (Through PC): a 440 Hz sine of amplitude 0.25 as the
            input, the passthrough to the output at the gain;
   virtual  Virtual: a 440 Hz sine of 0.25 as the output's source (sa_set_source, as the virtual
