@@ -86,7 +86,8 @@ try {
       $style = [Alive]::GetWindowLongPtrW($h, -16).ToInt64()
       if (($style -band 0xC00000) -ne 0xC00000 -or -not ($style -band 0x40000) -or -not ($style -band 0x80000)) { Fail ('the window lost its caption, sizing or system-menu style: 0x{0:X}' -f $style) }
       if ($o.Y -ne $r.T) { Fail "the client area starts $($o.Y - $r.T) px under the window's top: a system title bar is there" }
-      if ($c.R -ne $wide - 2 * ($o.X - $r.L)) { Fail "the client area is $($c.R) px wide in a $wide px window" }
+      # (the window's own width: a small screen caps the size asked for)
+      if ($c.R -ne ($r.R - $r.L) - 2 * ($o.X - $r.L)) { Fail "the client area is $($c.R) px wide in a $($r.R - $r.L) px window" }
       $want = [ordered]@{ 'the top edge' = 12; 'the bar' = 1; 'minimize' = 1; 'maximize' = 9; 'close' = 1; 'the left edge' = 10; 'the right edge' = 11; 'the bottom edge' = 15; 'the content' = 1 }
       foreach ($k in $want.Keys) { if ($hits[$k] -ne $want[$k]) { Fail "hit test on ${k}: $($hits[$k]), expected $($want[$k])" } }
       Write-Host "frame: window $($r.R - $r.L)x$($r.B - $r.T), client $($c.R)x$($c.B) from the top; hit tests $(($hits.Keys | ForEach-Object { "$_ $($hits[$_])" }) -join ', ')"
