@@ -148,7 +148,8 @@ void main() {
       expect(crc32('123456789'.codeUnits), 0xCBF43926, reason: "zlib's check value");
       expect(crc32('456789'.codeUnits, crc: crc32('123'.codeUnits)), 0xCBF43926, reason: 'resumable');
       expect(moduleInstallCommand(List.filled(70000, 7)).sublist(0, 10), [0x53, 0x74, 0x63, 0x69, 0x73, 0x70, 0x11, 0x01, 0x00, 7]);
-      expect(moduleEraseCommand(3), [0x53, 0x74, 0x63, 0x7a, 0x33]);
+      expect(moduleEraseCommand(3), [0x53, 0x74, 0x63, 0x7a, 0x30, 0x33]);
+      expect(moduleEraseCommand(14), [0x53, 0x74, 0x63, 0x7a, 0x31, 0x34]);
     });
 
     test('a firmware without engine slots (the stock one) does not answer Stco', () async {

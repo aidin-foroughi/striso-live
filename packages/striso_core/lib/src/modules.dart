@@ -34,9 +34,10 @@ Uint8List moduleInstallCommand(List<int> package) {
 
 Uint8List moduleSlotsCommand() => _cmd(ModuleCodes.slots, const []);
 
+/// Stcz with the slot as two digits (Stcz07): the firmware's slots are 0..14.
 Uint8List moduleEraseCommand(int slot) {
-  if (slot < 0 || slot > 9) throw RangeError('bad slot $slot');
-  return _cmd(ModuleCodes.erase, [0x30 + slot]);
+  if (slot < 0 || slot > 99) throw RangeError('bad slot $slot');
+  return _cmd(ModuleCodes.erase, [0x30 + slot ~/ 10, 0x30 + slot % 10]);
 }
 
 enum SlotState { empty, partial, ok, disabled }
