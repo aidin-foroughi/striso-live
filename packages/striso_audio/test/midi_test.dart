@@ -14,10 +14,10 @@ import 'package:ffi/ffi.dart';
 import 'package:striso_audio/striso_audio.dart';
 import 'package:test/test.dart';
 
-/// Tests: once started, empties sa_midi_test_sink 50 ms later (from its own isolate, as a board
+/// Tests: once started, empties nio_midi_test_sink 50 ms later (from its own isolate, as a board
 /// drains while the driver's thread waits).
 void _drainLater((SendPort, String) a) {
-  final read = DynamicLibrary.open(a.$2).lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('sa_midi_test_sink_read');
+  final read = DynamicLibrary.open(a.$2).lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('nio_midi_test_sink_read');
   final b = calloc<Uint8>(65536);
   a.$1.send(true);
   sleep(const Duration(milliseconds: 50));
@@ -326,7 +326,7 @@ void main() {
 
     test('a sink that takes nothing (its board\'s MIDI full): the packets wait and go once it drains; past the wait they are lost, never cut', () async {
       m.init();
-      m.setSink(m.testSinkAddress, 0);
+      m.setSinks(m.testSinkAddress, 0, 0);
       m.testSinkRead();
       // the test sink holds 64 KB, all or none: fill it
       final note = [0x90, 60, 100];
@@ -347,7 +347,7 @@ void main() {
       expect(m.sinkLost, lost0 + 1, reason: 'taken once the board had room');
       iso.kill();
       expect(m.testSinkRead(), [0x08, 0x80, 60, 0]);
-      m.setSink(0, 0);
+      m.setSinks(0, 0, 0);
     }, skip: skip);
 
     test('inject without a device: exact packets to the sink, the monitor, the virtual device', () {

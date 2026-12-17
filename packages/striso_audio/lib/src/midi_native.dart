@@ -9,7 +9,7 @@ import 'midi.dart';
 import 'native.dart' show StrisoAudioLib;
 
 /// nio_midi.h's NIO_MIDI_API_VERSION this binding is written for.
-const midiApiVersion = 1;
+const midiApiVersion = 2;
 
 /// The name of this app's MIDI client (CoreMIDI, Windows MIDI Services, the ALSA sequencer).
 const _clientName = 'Striso Live';
@@ -210,7 +210,7 @@ class NativeMidiBackend implements MidiBackend {
   /// Monitor events dropped because the ring was full (since nio_midi_init).
   int get eventsLost => _eventsLost();
 
-  /// Packets the sink never took (its board's unsent MIDI stayed full past SA_MIDI_SINK_WAIT_MS).
+  /// Packets the sink never took (its board's unsent MIDI stayed full past NIO_MIDI_SINK_WAIT_MS: nio_midi_sink_lost).
   int get sinkLost => _sinkLost();
 
   @override
