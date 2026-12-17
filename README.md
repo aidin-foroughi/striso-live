@@ -250,8 +250,8 @@ knob names, the settings map). They look for a
 `$STRISO_FW_DIR`, else in `../striso-control-firmware` next to this repository, and skip with a
 message when there is none. Both firmware layouts work: the flat one (`voice_*.h`, `fx.h`,
 `synth_control.cpp` at the root) and the split one (`dsp/include/striso_dsp/`, `src/synth/`).
-An engine newer than the checkout (the trumpet before its merge) is skipped with a message; its
-voice key may be missing from the checkout's `synth_control.cpp`.
+An engine newer than the checkout is skipped with a message; its voice key may be missing from
+the checkout's `synth_control.cpp`.
 
 **CI.** `.github/workflows/striso-live-flutter.yml` runs the tests (with the audio engine's native
 self-test and package tests) and builds both platforms on

@@ -1,7 +1,7 @@
 // The engine library (research/package_format.md: awva-package/2): awva engine packages, one
 // file per engine build, `<id>-<slug>.awvapkg`, kept in <app data>/engines/ to put on a board's
 // engine slots, the Striso's or Virtual's, over the console (Stci), e.g.
-//   %APPDATA%\Striso Live\engines\clarinet-v3-fit.awvapkg
+//   %APPDATA%\Striso Live\engines\va-fit.awvapkg
 // The app reads nothing of a package: the firmware checks it, keeps it in a slot and says what it
 // is (Stci, Stco); a package carries an image for the board and one for each computer Virtual runs
 // on.

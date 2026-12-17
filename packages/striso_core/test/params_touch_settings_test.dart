@@ -215,8 +215,7 @@ void main() {
       expect(l[36]!.title, startsWith('Tuning 1: '));
       expect(l[67]!.danger, isTrue);
       expect(l[67]!.switchable, isFalse);
-      expect(l.voiceKeyOf('trumpet'), 15);
-      expect(l.voiceKeys.map((v) => v.$2), containsAll(['strisy', 'va', 'modal', 'bowed', 'wind', 'ep', 'brass', 'trumpet']));
+      expect(l.voiceKeys.map((v) => v.$2), containsAll(['strisy', 'va', 'modal', 'bowed', 'wind', 'ep', 'brass', 'accordion']));
       expect(ledColor(l[20]!.led!), 0xff5000);
     });
 

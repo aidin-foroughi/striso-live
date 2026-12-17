@@ -51,13 +51,13 @@ void main() {
     expect(isEngineSource(sax), isTrue);
     expect(installEngine(sax, out), ['$out${sep}sax.awvapkg']);
     final zip = Archive()
-      ..addFile(ArchiveFile('pkgs/clarinet.awvapkg', 4, [1, 2, 3, 4]))
+      ..addFile(ArchiveFile('pkgs/bowed.awvapkg', 4, [1, 2, 3, 4]))
       ..addFile(ArchiveFile('pkgs/sine.awvapkg', 2, [5, 6]))
       ..addFile(ArchiveFile.string('pkgs/readme.txt', 'not a package'));
     final zf = File('${tmp.path}${sep}engines.zip')..writeAsBytesSync(ZipEncoder().encode(zip));
     expect(isEngineSource(zf.path), isTrue);
     expect(installEngine(zf.path, out), hasLength(2));
-    expect(findEngines(out).map((e) => e.name), ['clarinet', 'sax', 'sine']);
+    expect(findEngines(out).map((e) => e.name), ['bowed', 'sax', 'sine']);
     File(sax).writeAsBytesSync([9, 9]);
     installEngine(sax, out);
     expect(findEngines(out), hasLength(3), reason: 'replaced, not added');

@@ -433,8 +433,8 @@ void main() {
   // link in, the first of these the board takes) put on a free key, played from it, the board's
   // config (Stcc) saved through its drive with saveTouch, and the key still holds it after the restart; a
   // board without the module shows the key missing.
-  final candidates = [for (final id in ['reed', 'clarinet', 'flute', 'doublereed', 'sine']) ?_package(id)];
-  test('voice keys: an engine from a slot on a key, kept by Save to Striso, missing without it', skip: skip ?? (candidates.isEmpty ? 'no package of an engine the build lacks (reed.awvapkg, clarinet.awvapkg, ... in \$STRISO_PACKAGE_DIR)' : null), () async {
+  final candidates = [for (final id in ['reed', 'sine']) ?_package(id)];
+  test('voice keys: an engine from a slot on a key, kept by Save to Striso, missing without it', skip: skip ?? (candidates.isEmpty ? 'no package of an engine the build lacks (reed.awvapkg or sine.awvapkg in \$STRISO_PACKAGE_DIR)' : null), () async {
     final dir = Directory.systemTemp.createTempSync('sv-keys');
     final store = '${dir.path}${Platform.pathSeparator}modules.bin';
     var b = VirtualBoard(moduleStore: store)..startRealtime();

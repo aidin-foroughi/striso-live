@@ -552,9 +552,9 @@ void main() {
     final junk = File('${dir.path}${sep}junk.json')..writeAsStringSync('{not json');
     expect(await run(tester, ctl.installPresetFile(junk.path)), isNull);
     expect(ctl.toasts.value.last.text, contains('not a preset file (syntax)'));
-    final flute = File('${dir.path}${sep}flute.json')..writeAsStringSync(file.replaceAll('"va"', '"flute"'));
-    expect(await run(tester, ctl.installPresetFile(flute.path)), isNull);
-    expect(ctl.toasts.value.last.text, contains('its engine (flute) is not on this Striso'));
+    final other = File('${dir.path}${sep}nosuch.json')..writeAsStringSync(file.replaceAll('"va"', '"nosuch"'));
+    expect(await run(tester, ctl.installPresetFile(other.path)), isNull);
+    expect(ctl.toasts.value.last.text, contains('its engine (nosuch) is not on this Striso'));
     expect(await run(tester, ctl.savePresetAs('x' * 64, '')), isNull, reason: 'refused before it is sent');
     final long = await run(tester, c.savePresetAs('x' * 64, ''));
     expect(long!.why, 'fields');

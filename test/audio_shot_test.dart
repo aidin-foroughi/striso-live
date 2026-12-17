@@ -1,8 +1,8 @@
 // Not a test: renders Setup › Audio (Through PC on, the fake audio backend's outputs), the Play
-// tab with the trumpet, and the settings overlay into PNGs, on Virtual (the firmware's own code,
+// tab with the brass, and the settings overlay into PNGs, on Virtual (the firmware's own code,
 // striso_virtual; headless, no window, no audio device):
 //   flutter test test/audio_shot_test.dart --dart-define=SHOT=path/to/prefix
-// writes prefix_setup.png, prefix_play_trumpet.png, prefix_settings.png.
+// writes prefix_setup.png, prefix_play_brass.png, prefix_settings.png.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -54,13 +54,13 @@ void main() {
     ctl.audio.setThrough(true);
     await tick(60);
 
-    ctl.selectEngine('trumpet');
-    await waitFor(tester, () => ctl.voiceName.startsWith('trumpet') && !ctl.listsLoading);
+    ctl.selectEngine('brass');
+    await waitFor(tester, () => ctl.voiceName.startsWith('brass') && !ctl.listsLoading);
     await tick(20);
     const chord = [25, 29, 32];
     press(ctl, chord, pres: 0.6, x: 0.2, y: -0.1, strike: 0.4);
     await tick(20);
-    await save('play_trumpet');
+    await save('play_brass');
     release(ctl, chord);
 
     ctl.setTab(AppTab.setup);
@@ -68,7 +68,7 @@ void main() {
     await save('setup');
 
     ctl.setSetupMode(SetupMode.settings);
-    ctl.settingsClick(ctl.settingsLayout.keys.entries.firstWhere((e) => e.value.engine == 'trumpet').key);
+    ctl.settingsClick(ctl.settingsLayout.keys.entries.firstWhere((e) => e.value.engine == 'brass').key);
     await tick(10);
     await save('settings');
 

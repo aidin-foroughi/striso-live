@@ -38,15 +38,14 @@ index numbers on presets, the footer shortcut line, the stats line ("0 keys down
 | error | `#FF6B6B` | lost connection, destructive, failed save |
 | demo | `#7FB2FF` | demo dot and demo chip only |
 
-Engine colours (tuned to near-equal lightness, L* ≈ 68–74, on bg0; trumpet's cyan is ΔE ≥ 31 from
-modal, ≥ 54 from wind and ≥ 70 from the accent for normal, protan and deutan vision):
+Engine colours (tuned to near-equal lightness, L* ≈ 68–74, on bg0):
 
 | engine | value | | engine | value |
 |---|---|---|---|---|
 | strisy | `#B9B9C2` | | wind | `#5FD37A` |
 | va | `#FF8A3D` | | ep | `#B48CFF` |
 | modal | `#5CA8FF` | | brass | `#E9A23B` |
-| bowed | `#FF5A5A` | | trumpet | `#2BB7C9` |
+| bowed | `#FF5A5A` | | | |
 
 Rule: engine colours appear only on the engine selector, the current preset's dot, the current
 sound's name in headers, and the settings-key overlay. The accent is never placed in the same row

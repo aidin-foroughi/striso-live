@@ -29,7 +29,7 @@ String firmwarePath() {
 /// Where a source file may live, relative to the checkout: flat, then the split layout.
 const firmwareSourceDirs = ['', 'dsp/include/striso_dsp', 'src/synth', 'src', 'dsp/include'];
 
-/// A firmware source file by its name (voice_trumpet.h, fx.h, synth_control.cpp) in either
+/// A firmware source file by its name (voice_brass.h, fx.h, synth_control.cpp) in either
 /// layout, or null when this checkout has none.
 File? firmwareFile(String name, {Directory? dir}) {
   final d = dir ?? Directory(firmwarePath());

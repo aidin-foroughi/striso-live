@@ -184,13 +184,9 @@ the build chooser (under the Virtual control)
 │ VIRTUAL · PLAY A BUILD                                          │
 │ ● Sax v1                                           56f7266     │  ← plays now; focused: Enter plays it
 │   Soprano, alto, tenor, baritone on the wind key               │
-│   Trumpet stage 2-3                                409b011     │
-│   Flute v1                                         bee9528     │
-│   Double reed v1                                   58e702f     │
-│   Clarinet v1                                      7cd0c3a     │
 │   Accordion v3                                     a6b2b05     │
 │   v2.2.4-308                           3e05282 · on your Striso│
-│   2026-10-24_audition trumpet (20a9151)  built for another Striso Live (API 1) │  ← greyed
+│   2026-10-24_audition accordion (20a9151)  built for another Striso Live (API 1) │  ← greyed
 │ ─────────────────────────────────────────────────────────────── │
 │   Install a release zip…                                        │
 │   Open the firmware folder                                      │
@@ -316,13 +312,13 @@ per computer Virtual runs on, and each takes its own. There is no other way in (
 ```
 │ ENGINES ON VIRTUAL                                        │
 │ slot 2  accordion 0.1.0                  81 KB       🗑   │
-│ slot 3  trumpet 1.2      disabled: faulted (pc 0x…)     🗑 │  ← the firmware's reason
+│ slot 3  bowed 1.2        disabled: faulted (pc 0x…)     🗑 │  ← the firmware's reason
 │ slot 4  empty                                              │
 │ …                                                          │
-│ Putting clarinet-v3-fit on Virtual · 40 of 84 KB ▬▬▬───    │  ← the firmware's progress
-│ trumpet is not on Virtual: trumpet: abi 6, the host has 5  │  ← a refusal, in the firmware's words
+│ Putting va-fit on Virtual · 40 of 84 KB ▬▬▬───             │  ← the firmware's progress
+│ bowed is not on Virtual: bowed: abi 6, the host has 5      │  ← a refusal, in the firmware's words
 │ ENGINE LIBRARY                                             │
-│ clarinet-v3-fit                       [Put on Virtual]     │
+│ va-fit                                [Put on Virtual]     │
 │ [Add an engine…]                                           │
 ```
 

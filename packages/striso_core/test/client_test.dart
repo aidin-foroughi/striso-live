@@ -131,7 +131,7 @@ void main() {
       final l = parseModuleSlots([
         'slot 2 partial',
         'slot 3 accordion 0.1.0 2 61440 ok',
-        'slot 4 trumpet 1.2 1 50000 disabled: abi 1, firmware has 2',
+        'slot 4 bowed 1.2 1 50000 disabled: abi 1, firmware has 2',
         'slot 5 - - - - disabled: header crc',
         'slot end',
       ])!;

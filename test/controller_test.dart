@@ -2,12 +2,10 @@
 // USB backend whose Striso is the virtual board (striso_virtual; no window). Unplugged: USB says
 // nothing is there and the board restarts. What it cannot be (busy, an old firmware, a reply its
 // firmware never gives) is a canned reply (support/app2.dart).
-import 'package:flutter/material.dart' show Color;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_core/striso_core.dart';
 import 'package:striso_live/src/controller.dart';
 import 'package:striso_live/src/store.dart';
-import 'package:striso_live/src/theme.dart';
 import 'package:striso_live/src/virtual_support.dart' show shortVersion;
 
 import 'support/app2.dart';
@@ -35,25 +33,6 @@ void main() {
     expect(ctl.status, 'Connected');
     expect(ctl.trace!.keys, containsAll(['connect', 'version', 'live']));
     expect(ctl.voices.length, b.state.voices);
-    await finish(tester, ctl);
-    await disposeBoard(tester, b);
-  });
-
-  testWidgets('the trumpet: the eighth engine button in cyan, its hero knobs from the board', skip: skip, (tester) async {
-    final b = await startBoard(tester);
-    final ctl = make(VirtualUsb(b), intent: 'connected');
-    await run(tester, ctl.start());
-    await live(tester, ctl);
-    final row = ctl.engines();
-    expect(row.map((e) => e.engine).take(8), ['strisy', 'va', 'modal', 'bowed', 'wind', 'ep', 'brass', 'trumpet']);
-    expect(engineColor('trumpet'), const Color(0xFF2BB7C9));
-    expect(engineInfo('trumpet').label, 'Trumpet');
-    expect(engineInfo('trumpet').blurb, 'physical model, valves and mutes');
-    expect(ctl.settingsLayout[15]!.engine, 'trumpet', reason: 'the board lists its voice keys (StcX)');
-    expect(ctl.settingsLayout[15]!.switchable, isTrue);
-    ctl.selectEngine('trumpet');
-    await waitFor(tester, () => ctl.voiceName == 'trumpet:trumpet' && ctl.mainKnobs().isNotEmpty);
-    expect(ctl.mainKnobs().map((p) => p.name), ['brassiness', 'bell_hz', 'tone_hz', 'tongue', 'p_loud', 'breath', 'lip_tilt', 'release']);
     await finish(tester, ctl);
     await disposeBoard(tester, b);
   });

@@ -39,9 +39,9 @@ void main() {
       expect((r.clamped, r.skipped, r.missing), (2, 1, 4));
       expect(r.clampedNames, ['gain', 'cutoff']);
       expect(r.skippedNames, ['old_knob']);
-      final err = parseOpenReport(['O err engine flute'])!;
+      final err = parseOpenReport(['O err engine nosuch'])!;
       expect(err.ok, isFalse);
-      expect(err.why, 'engine flute');
+      expect(err.why, 'engine nosuch');
     });
 
     test('j: the text as stored, its final newline from the byte count; errors', () {

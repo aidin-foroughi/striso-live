@@ -174,7 +174,6 @@ const _engineInfo = {
   'reed': EngineInfo('Reed', 'blown reed', 100),
   'wind': EngineInfo('Wind', 'clarinets, saxes, flute', 130),
   'brass': EngineInfo('Brass', 'trumpet to tuba', 32),
-  'trumpet': EngineInfo('Trumpet', 'physical model, valves and mutes', 180),
   'ep': EngineInfo('Electric piano', 'tines and reeds', 260),
   'epiano': EngineInfo('Electric piano', 'tines and reeds', 260),
   'sine': EngineInfo('Sine', 'test voice', 220),

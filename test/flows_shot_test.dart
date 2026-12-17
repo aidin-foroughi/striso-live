@@ -67,10 +67,9 @@ void main() {
       description: 'Soprano, alto, tenor and baritone on the wind key; the wind engine on key 16 for comparison.',
       real: true,
     );
-    build('2026-10-25_audition trumpet stage2-3 (409b011)', title: 'Trumpet stage 2-3', fwv: '2026-10-25_v2.2.4-315-g409b011_all');
-    build('2026-10-24_audition flute v1 (bee9528)', title: 'Flute v1', fwv: '2026-10-25_v2.2.4-299-gbee9528_all');
+    build('2026-10-25_audition accordion v3 (a6b2b05)', title: 'Accordion v3', fwv: '2026-10-25_v2.2.4-315-ga6b2b05_all');
     build('2026-10-25_v2.2.4-308-g3e05282_all');
-    build('2026-10-24_audition trumpet stage2-1 (20a9151)');
+    build('2026-10-24_audition accordion v2 (20a9151)');
 
     final ctl = AppController(options: AppOptions(noUsb: true, virtualLib: sax), store: Store('${dir.path}${sep}settings.json'));
     await tester.pumpWidget(RepaintBoundary(key: const Key('shot'), child: StrisoLiveApp(ctl)));

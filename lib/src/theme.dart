@@ -46,10 +46,9 @@ const Map<String, Color> engineColors = {
   'ep': Color(0xFFB48CFF),
   'epiano': Color(0xFFB48CFF),
   'brass': Color(0xFFE9A23B),
-  'trumpet': Color(0xFF2BB7C9), // cyan, L* 68.5: dE >= 31 from modal, 54 from wind, 70 from the accent (also protan/deutan)
 };
 
-/// The design's colour of an engine; an engine outside the eight (one from a slot) gets
+/// The design's colour of an engine; an engine outside these (one from a slot) gets
 /// [fallback], its voice key's led colour as the board reports it (0xRRGGBB), else text2.
 Color engineColor(String engine, [int? fallback]) => engineColors[engine] ?? (fallback != null ? Color(0xFF000000 | fallback) : Pal.text2);
 

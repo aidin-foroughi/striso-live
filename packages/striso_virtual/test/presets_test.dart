@@ -61,7 +61,7 @@ void main() {
       expect(o.missing, greaterThan(0));
       // refused, with the board's reason
       expect((await c.installPreset(utf8.encode('{not json')))!.why, 'syntax');
-      expect((await c.installPreset(utf8.encode(file.replaceAll('"va"', '"flute"'))))!.why, 'engine flute');
+      expect((await c.installPreset(utf8.encode(file.replaceAll('"va"', '"nosuch"'))))!.why, 'engine nosuch');
       expect((await c.installPreset(const []))!.why, 'empty');
       expect((await c.savePresetAs('x' * 64, ''))!.why, 'fields');
       expect((await c.presetText(32768))!.why, 'no text 32768', reason: 'strisy has no presets');

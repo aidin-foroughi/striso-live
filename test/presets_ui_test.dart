@@ -84,9 +84,9 @@ void main() {
     expect(ctl.banner?.text, contains('gain'));
     expect(ctl.banner?.text, contains('old_knob'));
     // refused with the board's reason, in words
-    final flute = File('${dir.path}${sep}flute.preset.json')..writeAsStringSync(File(old.path).readAsStringSync().replaceAll('"va"', '"flute"'));
-    expect(await run(tester, ctl.installPresetFile(flute.path)), isNull);
-    expect(ctl.toasts.value.last.text, contains('its engine (flute) is not on this Striso'));
+    final other = File('${dir.path}${sep}nosuch.preset.json')..writeAsStringSync(File(old.path).readAsStringSync().replaceAll('"va"', '"nosuch"'));
+    expect(await run(tester, ctl.installPresetFile(other.path)), isNull);
+    expect(ctl.toasts.value.last.text, contains('its engine (nosuch) is not on this Striso'));
     final junk = File('${dir.path}${sep}junk.json')..writeAsStringSync('{not json');
     expect(await run(tester, ctl.installPresetFile(junk.path)), isNull);
     expect(ctl.toasts.value.last.text, contains('not a preset file'));
