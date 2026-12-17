@@ -2,7 +2,7 @@
 // shrinks to a 24 px strip (dot, sound name, CPU), the chord sits over the bottom 80 px in the
 // stage type, labels are 1.3 times larger. Readable from two metres.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
 import '../theme.dart';

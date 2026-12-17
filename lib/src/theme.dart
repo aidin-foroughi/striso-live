@@ -3,7 +3,7 @@
 // (the engine colours and the pressure heat). Every colour, size, spacing and timing used by the
 // widgets and painters lives here.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:striso_core/striso_core.dart' show ChordRole, TonalFunction;
 

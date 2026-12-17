@@ -2,7 +2,7 @@
 // on hover), 240 px, mono 12 on bg1. The header row holds Clear, the log path and the Stc + field;
 // the diagnostics line sits above the log. Every app error lands here and in the log file.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_log.dart';
 import '../controller.dart';

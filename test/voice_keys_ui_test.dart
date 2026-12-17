@@ -2,7 +2,7 @@
 // firmware's own code (striso_virtual), which answers Stca and StcA: the keys, the engines on them
 // and the factory ones are the firmware's.
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_live/src/controller.dart';
 

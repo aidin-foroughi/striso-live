@@ -1,7 +1,7 @@
 // Around the board: the harmony strip (DESIGN.md 4.4: chord, roman numeral and function, the
 // progression, the key), the hover readout, and the settings-keys detail for the Setup tab.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:striso_core/striso_core.dart';
 
 import '../controller.dart';

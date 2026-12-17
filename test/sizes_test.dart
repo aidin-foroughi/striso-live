@@ -2,7 +2,7 @@
 // 1000x700), on the virtual board as the USB Striso: no overflow, no exception from any panel,
 // and after the cable is pulled and the board comes back nothing stale stays on screen (the
 // pending bar of a voice row, the hover readout, a key selected in the key equalizer).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_live/src/controller.dart';

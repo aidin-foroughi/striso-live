@@ -207,7 +207,7 @@ resets; Alt+click locks against Mutate.
 
 ## Build
 
-Flutter 3.41.2 (Dart 3.11), Visual Studio 2022 with the C++ desktop workload on Windows, Xcode on
+Flutter 3.50.3 (Dart 3.14), Visual Studio 2022 with the C++ desktop workload on Windows, Xcode on
 macOS. From the repository root:
 
 ```

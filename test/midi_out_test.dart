@@ -2,7 +2,7 @@
 // board's settings keys (StcX's MIDI switches) with the one the board plays selected, the channels
 // and the bend range, the volume, sustain and rate; a mode switched over USB (StcK) and read back.
 // And the MIDI monitor's messages in words.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_live/src/controller.dart';
 import 'package:striso_live/src/theme.dart';

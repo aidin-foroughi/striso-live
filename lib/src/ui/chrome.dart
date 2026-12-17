@@ -1,7 +1,7 @@
 // Shared chrome (DESIGN.md 4.5, 4.6): brand mark, status dot, the persistent problem strip,
 // toasts, dialogs, the shortcut overlay and the inline invite on the board.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:striso_core/striso_core.dart';
 

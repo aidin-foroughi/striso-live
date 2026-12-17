@@ -1,7 +1,7 @@
 // The scale picker: about 66 scales in grouped sections, type to search, each row with its degree
 // formula ("1 2 ♭3 4 5 ♭6 ♮7") and a tooltip.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:striso_core/striso_core.dart';
 

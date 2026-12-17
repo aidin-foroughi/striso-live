@@ -15,7 +15,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:striso_audio/striso_audio.dart' show NativeAudioBackend;
 import 'package:striso_core/striso_core.dart' show Transport;

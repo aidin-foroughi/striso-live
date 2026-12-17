@@ -3,7 +3,7 @@
 // The bytes go from the driver straight into the virtual firmware's own USB-MIDI input; this only
 // chooses (MidiInputs).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:striso_audio/striso_audio.dart';
 
 import '../controller.dart';

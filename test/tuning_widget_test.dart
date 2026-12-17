@@ -3,7 +3,7 @@
 // and what each key does are the firmware's.
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_core/striso_core.dart';
 import 'package:striso_live/src/controller.dart';

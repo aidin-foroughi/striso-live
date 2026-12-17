@@ -5,7 +5,7 @@
 // writes prefix_setup.png, prefix_play_brass.png, prefix_settings.png.
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_audio/striso_audio.dart';
 import 'package:striso_live/main.dart';

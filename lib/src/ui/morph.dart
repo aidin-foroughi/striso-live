@@ -2,7 +2,7 @@
 // Open: a 220x220 pad, four corner slots, the source (Hand, Orbit, Tilt), orbit speed and the
 // Include effects toggle. One undo entry per gesture.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:striso_core/striso_core.dart';
 

@@ -1,6 +1,6 @@
 // Widget tests of the main panels on Virtual, the firmware's own code (striso_virtual; no USB, no
 // window, no audio): what they show is what the firmware lists and reports.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_core/striso_core.dart';
