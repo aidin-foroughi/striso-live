@@ -75,6 +75,11 @@ jobs:
         if: env.NO_FIRMWARE != '1'
         run: git clone --quiet --depth 1 --branch "$FIRMWARE_TAG" "https://github.com/$FIRMWARE_REPO.git" ../striso-control-firmware
 
+      - name: unzip for the Flutter setup (the Windows image's bash has none; a Flutter not in the cache is unpacked with it)
+        if: runner.os == 'Windows' && env.NO_FIRMWARE != '1'
+        shell: pwsh
+        run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
+
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: env.NO_FIRMWARE != '1'
         with:
