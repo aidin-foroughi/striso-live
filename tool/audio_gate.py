@@ -11,7 +11,7 @@ sa_test_input. Each build runs in its own process, once per scenario:
 
 (The 1.3.0 official build has no sa_test_input, so it cannot be the reference. The reference is
 the installed fdf0dca build, which passed this gate against 1.3.0 itself: the chain of trust from
-the release holds. Decided 2026-10-27, for the native-io migration.)
+the release holds. Decided 2026-10-27, for the ioquay migration.)
 
   monitor  the board's USB audio monitor (Through PC): a 440 Hz sine of amplitude 0.25 as the
            input, the passthrough to the output at the gain;

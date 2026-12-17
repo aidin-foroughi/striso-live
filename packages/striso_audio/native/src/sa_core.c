@@ -67,7 +67,7 @@ static void rs_reset(sa_pass* p) {
 int sa_pass_init(sa_pass* p, double fs_in, double fs_out, uint32_t in_hint) {
     memset(p, 0, sizeof(*p));
     if (fs_in <= 0 || fs_out <= 0) return -1;
-    if (nio_ring_init(&p->ring, 16384) != 0) return -1;
+    if (ioq_ring_init(&p->ring, 16384) != 0) return -1;
     p->fs_in = fs_in;
     p->fs_out = fs_out;
     p->ratio_nom = fs_in / fs_out;
@@ -97,7 +97,7 @@ void sa_pass_set_output(sa_pass* p, uint32_t out_hint, double out_slack_us) {
 }
 
 void sa_pass_free(sa_pass* p) {
-    nio_ring_free(&p->ring);
+    ioq_ring_free(&p->ring);
     free(p->table);
     free(p->x);
     p->table = NULL;
@@ -105,48 +105,48 @@ void sa_pass_free(sa_pass* p) {
 }
 
 void sa_pass_push(sa_pass* p, const float* in, uint32_t frames, uint32_t now_us) {
-    uint32_t gap = nio_timing_cb(&p->tin, frames, now_us);
+    uint32_t gap = ioq_timing_cb(&p->tin, frames, now_us);
     if (gap) {
-        nio_st(&p->last_in_gap_us, gap);
+        ioq_st(&p->last_in_gap_us, gap);
         double nom = p->tin.nominal_us;
         if (nom > 0 && p->tin.bursts > 4 && gap > 1.5 * nom + 500) {
-            nio_inc(&p->in_late);
-            nio_evq_push(&p->ev_in, SA_EV_IN_LATE, now_us, (int32_t)gap, (int32_t)nom, (int32_t)nio_ring_fill(&p->ring));
+            ioq_inc(&p->in_late);
+            ioq_evq_push(&p->ev_in, SA_EV_IN_LATE, now_us, (int32_t)gap, (int32_t)nom, (int32_t)ioq_ring_fill(&p->ring));
         }
     }
     /* what the output side plans for: the longest wait for the input, its biggest burst */
-    double wait = nio_wmax_get(&p->tin.gap_w) * 1e-6 * p->fs_in;
-    double burst = nio_wmax_get(&p->tin.burst_w);
+    double wait = ioq_wmax_get(&p->tin.gap_w) * 1e-6 * p->fs_in;
+    double burst = ioq_wmax_get(&p->tin.burst_w);
     if (p->tin.frames > burst) burst = p->tin.frames;
-    nio_stf(&p->st_in_gap, (float)wait);
-    nio_stf(&p->st_in_burst, (float)burst);
+    ioq_stf(&p->st_in_gap, (float)wait);
+    ioq_stf(&p->st_in_burst, (float)burst);
 
-    uint32_t n = nio_ring_write(&p->ring, in, frames);
+    uint32_t n = ioq_ring_write(&p->ring, in, frames);
     if (n < frames) {
-        nio_inc(&p->overruns);
-        nio_evq_push(&p->ev_in, SA_EV_IN_OVERRUN, now_us, (int32_t)(frames - n), (int32_t)nio_ring_fill(&p->ring), 0);
+        ioq_inc(&p->overruns);
+        ioq_evq_push(&p->ev_in, SA_EV_IN_OVERRUN, now_us, (int32_t)(frames - n), (int32_t)ioq_ring_fill(&p->ring), 0);
     }
-    nio_st(&p->last_block, frames);
-    nio_st(&p->stamp_us, now_us);
-    nio_inc(&p->pushes);
+    ioq_st(&p->last_block, frames);
+    ioq_st(&p->stamp_us, now_us);
+    ioq_inc(&p->pushes);
 }
 
 static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, float gain, double out_burst) {
     const double fs_in = p->fs_in, fs_out = p->fs_out;
     /* a consistent (stamp, fill) pair */
-    uint32_t s1 = nio_ld(&p->stamp_us), fill = nio_ring_fill(&p->ring);
-    uint32_t s2 = nio_ld(&p->stamp_us);
+    uint32_t s1 = ioq_ld(&p->stamp_us), fill = ioq_ring_fill(&p->ring);
+    uint32_t s2 = ioq_ld(&p->stamp_us);
     if (s1 != s2) {
-        fill = nio_ring_fill(&p->ring);
+        fill = ioq_ring_fill(&p->ring);
         s1 = s2;
     }
     /* the input: the longest wait and the biggest burst it showed (at least what its device said) */
-    double wait = nio_ldf(&p->st_in_gap), in_burst = nio_ldf(&p->st_in_burst);
+    double wait = ioq_ldf(&p->st_in_gap), in_burst = ioq_ldf(&p->st_in_burst);
     if (wait < p->in_hint) wait = p->in_hint;
     if (in_burst < 1) in_burst = p->in_hint;
     /* frames the input has produced since its last block (at most one longest wait) */
     double el = 0;
-    if (nio_ld(&p->pushes) > 0) {
+    if (ioq_ld(&p->pushes) > 0) {
         el = (double)(int32_t)(now_us - s1) * 1e-6 * fs_in;
         if (el < 0) el = 0;
         if (el > wait) el = wait;
@@ -171,8 +171,8 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     if (computed > p->target_used || computed < p->target_used - hyst) p->target_used = computed;
     double target = p->target_used;
     if (p->started && fabs(target - p->target) >= 24 * fs_in / 48000) {
-        nio_inc(&p->retargets);
-        nio_evq_push(&p->ev_out, SA_EV_TARGET, now_us, (int32_t)target, (int32_t)p->target, target < p->target ? 1 : 0);
+        ioq_inc(&p->retargets);
+        ioq_evq_push(&p->ev_out, SA_EV_TARGET, now_us, (int32_t)target, (int32_t)p->target, target < p->target ? 1 : 0);
         p->target = target;
     } else if (!p->started) {
         p->target = target;
@@ -190,8 +190,8 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
             double extra = fv - target;
             if (extra > fill - need0) extra = fill - need0;
             if (extra >= 1) {
-                nio_ring_skip(&p->ring, (uint32_t)extra);
-                fill = nio_ring_fill(&p->ring);
+                ioq_ring_skip(&p->ring, (uint32_t)extra);
+                fill = ioq_ring_fill(&p->ring);
                 fv = fill + backlog + el;
             }
             rs_reset(p);
@@ -207,17 +207,17 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
             p->min_slack = 1e9;
             p->started = 1;
             p->target = target;
-            nio_evq_push(&p->ev_out, SA_EV_STREAM, now_us, (int32_t)target, (int32_t)p->margin, 0);
+            ioq_evq_push(&p->ev_out, SA_EV_STREAM, now_us, (int32_t)target, (int32_t)p->margin, 0);
             /* the history was reset: the backlog changed */
             backlog = (double)p->have - p->pos;
         } else {
             memset(out, 0, (size_t)n * 2 * sizeof(float));
             if (p->tap) memset(p->tap, 0, (size_t)n * 2 * sizeof(float));
             p->peak *= (float)exp(-dt / 0.3);
-            nio_stf(&p->st_peak, p->peak);
-            nio_st(&p->streaming, 0);
-            nio_stf(&p->st_target, (float)target);
-            nio_stf(&p->st_margin, (float)p->margin);
+            ioq_stf(&p->st_peak, p->peak);
+            ioq_st(&p->streaming, 0);
+            ioq_stf(&p->st_target, (float)target);
+            ioq_stf(&p->st_margin, (float)p->margin);
             return;
         }
     }
@@ -243,8 +243,8 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     /* (right after priming the fill overshoots by up to an input burst: not worth a word) */
     if (at_limit && p->fixed_ratio <= 0 && (uint32_t)(now_us - p->stream_us) > 1000000u) {
         if (!p->clamped || (uint32_t)(now_us - p->clamp_us) > 1000000u) {
-            nio_inc(&p->clamps);
-            nio_evq_push(&p->ev_out, SA_EV_SERVO_LIMIT, now_us, (int32_t)(corr * 1e6), (int32_t)(fv - target), 0);
+            ioq_inc(&p->clamps);
+            ioq_evq_push(&p->ev_out, SA_EV_SERVO_LIMIT, now_us, (int32_t)(corr * 1e6), (int32_t)(fv - target), 0);
             p->clamp_us = now_us;
         }
         p->clamped = 1;
@@ -262,7 +262,7 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     /* how much was to spare: the ring's real slack at this pull (the margin follows it) */
     double slack = fill + (double)p->have - need_have;
     if (slack < p->min_slack) p->min_slack = slack;
-    if (p->running) nio_wmax_put(&p->slack_w, (float)(SA_SLACK_BIG - slack), now_us); /* a windowed minimum */
+    if (p->running) ioq_wmax_put(&p->slack_w, (float)(SA_SLACK_BIG - slack), now_us); /* a windowed minimum */
     /* the ring's real delay, for the latency: what waits beyond the read point, mid-take */
     p->ring_s += a * ((fill + backlog - 0.5 * n * r) - p->ring_s);
 
@@ -274,7 +274,7 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     if (fade_out < 1) fade_out = 1;
     uint32_t need = need_have > p->have ? need_have - p->have : 0;
     if (need > 0) {
-        uint32_t got = nio_ring_read(&p->ring, p->x + (size_t)p->have * 2, need);
+        uint32_t got = ioq_ring_read(&p->ring, p->x + (size_t)p->have * 2, need);
         p->have += got;
         if (got < need) {
             /* the ring ran dry (a replug, a stalled input): stretch what is left over this block
@@ -373,23 +373,23 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
         if (grow > 3e-3 * fs_in) grow = 3e-3 * fs_in;
         double cap = 0.05 * fs_in; /* 50 ms */
         p->margin = p->margin + grow > cap ? cap : p->margin + grow;
-        nio_inc(&p->underruns);
+        ioq_inc(&p->underruns);
         /* the cause: the input is late right now (its last block is older than its interval allows), or not */
         uint32_t since = now_us - s1, nom = (uint32_t)p->tin.nominal_us;
         int input_late = nom > 0 && since > 1.5 * nom + 500;
-        nio_evq_push(&p->ev_out, SA_EV_RING_EMPTY, now_us, (int32_t)deficit, (int32_t)since, input_late);
+        ioq_evq_push(&p->ev_out, SA_EV_RING_EMPTY, now_us, (int32_t)deficit, (int32_t)since, input_late);
         p->calm_t0 = now_us;
         p->min_slack = 1e9;
     } else if (resync) {
-        uint32_t f = nio_ring_fill(&p->ring);
+        uint32_t f = ioq_ring_fill(&p->ring);
         double keep = target - wait;
         if (keep < 0) keep = 0;
-        if (f > keep) nio_ring_skip(&p->ring, f - (uint32_t)keep);
+        if (f > keep) ioq_ring_skip(&p->ring, f - (uint32_t)keep);
         rs_reset(p);
         p->fade = 0;
         p->fill_s = target;
-        nio_inc(&p->resyncs);
-        nio_evq_push(&p->ev_out, SA_EV_RESYNC, now_us, (int32_t)(f > keep ? f - (uint32_t)keep : 0), (int32_t)f, 0);
+        ioq_inc(&p->resyncs);
+        ioq_evq_push(&p->ev_out, SA_EV_RESYNC, now_us, (int32_t)(f > keep ? f - (uint32_t)keep : 0), (int32_t)f, 0);
     } else if (p->running && slack < keep && (uint32_t)(now_us - p->grow_us) >= SA_GROW_US && (uint32_t)(now_us - p->stream_us) > SA_GROW_US) {
         /* the slack came close to nothing (the input late while the output took): more margin at
            once, as much as was missing, before it becomes a dropout (once a second at most: the
@@ -402,7 +402,7 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     } else if ((uint32_t)(now_us - p->calm_t0) >= SA_SHRINK_US) {
         /* every 10 s: give back a quarter of what the lowest slack of the last half minute left over
            the slack to keep (at most 8 frames) */
-        float w = nio_wmax_get(&p->slack_w);
+        float w = ioq_wmax_get(&p->slack_w);
         double lo = SA_SLACK_BIG - w;
         if (w > 0 && (uint32_t)(now_us - p->stream_us) > 30000000u && p->margin > 0 && lo > keep + 8) {
             double dec = 0.25 * (lo - keep);
@@ -416,17 +416,17 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
 
     float decay = (float)exp(-dt / 0.3);
     p->peak = peak > p->peak * decay ? peak : p->peak * decay;
-    nio_stf(&p->st_peak, p->peak);
-    nio_stf(&p->st_fill, (float)p->fill_s);
-    nio_stf(&p->st_ring, (float)(p->ring_s > 0 ? p->ring_s : 0));
-    nio_stf(&p->st_target, (float)target);
-    nio_stf(&p->st_margin, (float)p->margin);
-    nio_stf(&p->st_ppm, (float)(corr * 1e6));
-    nio_st(&p->streaming, p->running ? 1u : 0u);
+    ioq_stf(&p->st_peak, p->peak);
+    ioq_stf(&p->st_fill, (float)p->fill_s);
+    ioq_stf(&p->st_ring, (float)(p->ring_s > 0 ? p->ring_s : 0));
+    ioq_stf(&p->st_target, (float)target);
+    ioq_stf(&p->st_margin, (float)p->margin);
+    ioq_stf(&p->st_ppm, (float)(corr * 1e6));
+    ioq_st(&p->streaming, p->running ? 1u : 0u);
 }
 
 void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, float gain) {
-    uint32_t gap = nio_timing_cb(&p->tout, frames, now_us);
+    uint32_t gap = ioq_timing_cb(&p->tout, frames, now_us);
     if (gap) {
         double nom = p->tout.nominal_us;
         if (nom > 0 && p->tout.bursts > 4 && gap > 1.5 * nom + 500) {
@@ -434,9 +434,9 @@ void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, floa
                period late; shared: more than the rest of its buffer) */
             double slack = p->out_slack_us > 0 ? p->out_slack_us : nom;
             int glitch = p->running && gap > nom + slack + 250;
-            nio_inc(&p->out_late);
-            if (glitch) nio_inc(&p->out_glitches);
-            nio_evq_push(&p->ev_out, SA_EV_OUT_LATE, now_us, (int32_t)gap, (int32_t)nom, glitch);
+            ioq_inc(&p->out_late);
+            if (glitch) ioq_inc(&p->out_glitches);
+            ioq_evq_push(&p->ev_out, SA_EV_OUT_LATE, now_us, (int32_t)gap, (int32_t)nom, glitch);
         }
     }
     /* the output's typical take: its bursts (smoothed), at least its device buffer and this pull (a
@@ -445,7 +445,7 @@ void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, floa
     /* until it has played a moment (and while priming), its biggest burst so far: a device's first
        bursts are often larger than its usual ones */
     if (!p->running || (uint32_t)(now_us - p->stream_us) < 2000000u) {
-        double mx = nio_wmax_get(&p->tout.burst_w);
+        double mx = ioq_wmax_get(&p->tout.burst_w);
         if (!p->tout.preroll && p->tout.frames > mx) mx = p->tout.frames; /* (not the pre-roll under way) */
         if (mx > ob) ob = mx;
     }

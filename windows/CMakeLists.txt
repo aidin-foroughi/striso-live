@@ -53,7 +53,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 # striso_audio (packages/striso_audio/native): the Striso's USB audio through the computer
-# (on native-io: WASAPI, WinMM, Windows MIDI Services), built with the app; its self-test tool is
+# (on ioquay: WASAPI, WinMM, Windows MIDI Services), built with the app; its self-test tool is
 # built on its own (README).
 set(STRISO_AUDIO_CHECK OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../packages/striso_audio/native" "striso_audio")

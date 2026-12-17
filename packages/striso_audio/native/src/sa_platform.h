@@ -1,4 +1,4 @@
-/* The few operating-system bits striso_audio keeps beside native-io (which has the devices, the
+/* The few operating-system bits striso_audio keeps beside ioquay (which has the devices, the
  * clock and the real-time scheduling): its control thread, UTF-8 file names, the Documents folder. */
 #ifndef SA_PLATFORM_H
 #define SA_PLATFORM_H

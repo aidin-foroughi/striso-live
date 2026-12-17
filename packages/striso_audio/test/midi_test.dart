@@ -1,6 +1,6 @@
 // MIDI input: MidiInputs (the choice, hot-plug, "in use", stop) against FakeMidiBackend on
-// fake_async's clock, and the native binding (native-io's nio_midi.h) when the library is built: init and
-// the list (opens nothing), nio_midi_inject through the recording test sink, the monitor, and the
+// fake_async's clock, and the native binding (ioquay's ioquay_midi.h) when the library is built: init and
+// the list (opens nothing), ioq_midi_inject through the recording test sink, the monitor, and the
 // Dart parser of the fake against the native one on a random byte stream. No MIDI device needed:
 //   cmake -S native -B ../../build/striso_audio && cmake --build ../../build/striso_audio --config Release
 // (Windows; macOS: sh native/build_macos.sh), or STRISO_AUDIO_LIB=<path to the library>.
@@ -14,10 +14,10 @@ import 'package:ffi/ffi.dart';
 import 'package:striso_audio/striso_audio.dart';
 import 'package:test/test.dart';
 
-/// Tests: once started, empties nio_midi_test_sink 50 ms later (from its own isolate, as a board
+/// Tests: once started, empties ioq_midi_test_sink 50 ms later (from its own isolate, as a board
 /// drains while the driver's thread waits).
 void _drainLater((SendPort, String) a) {
-  final read = DynamicLibrary.open(a.$2).lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('nio_midi_test_sink_read');
+  final read = DynamicLibrary.open(a.$2).lookupFunction<Int32 Function(Pointer<Uint8>, Int32), int Function(Pointer<Uint8>, int)>('ioq_midi_test_sink_read');
   final b = calloc<Uint8>(65536);
   a.$1.send(true);
   sleep(const Duration(milliseconds: 50));

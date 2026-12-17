@@ -1,0 +1,3 @@
+[submodule "packages/striso_audio/native/third_party/ioquay"]
+	path = packages/striso_audio/native/third_party/ioquay
+	url = https://github.com/sorbet-ai/ioquay.git

@@ -222,11 +222,11 @@ class StrisoVirtualLib {
   Pointer<Void> get audioSource => _l.lookup<Void>('sv_audio_source');
 
   /// The address of sv_midi_write (the board's USB-MIDI input): a sink for striso_audio's MIDI
-  /// inputs (native-io's nio_midi_set_sinks), the board as its user pointer.
+  /// inputs (ioquay's ioq_midi_set_sinks), the board as its user pointer.
   Pointer<Void> get midiSink => _l.lookup<Void>('sv_midi_write');
 
   /// The address of sv_ump_write (the board's MIDI 2.0 input): the UMP sink for MIDI 2.0 inputs
-  /// (native-io's nio_midi_set_sinks), the board as its user pointer.
+  /// (ioquay's ioq_midi_set_sinks), the board as its user pointer.
   Pointer<Void> get umpSink => _l.lookup<Void>('sv_ump_write');
 
   /// The library, or throws (the candidates tried in the message). With [explicit], that file

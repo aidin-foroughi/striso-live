@@ -4,7 +4,7 @@
 #include "sa_core.h"
 #include "sa_platform.h"
 #include "striso_audio.h"
-#include "nio_midi.h"
+#include "ioquay_midi.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -44,8 +44,8 @@ static void check(int ok, const char* what) {
 /* ---------------------------------------------------------------- ring */
 
 static void test_ring(void) {
-    nio_ring rb;
-    int ok = nio_ring_init(&rb, 100) == 0 && rb.cap == 128;
+    ioq_ring rb;
+    int ok = ioq_ring_init(&rb, 100) == 0 && rb.cap == 128;
     float in[2 * 50], out[2 * 50];
     uint32_t next_w = 0, next_r = 0;
     for (int round = 0; round < 200 && ok; round++) {
@@ -54,20 +54,20 @@ static void test_ring(void) {
             in[2 * i] = (float)(next_w + i);
             in[2 * i + 1] = -(float)(next_w + i);
         }
-        uint32_t w = nio_ring_write(&rb, in, nw);
+        uint32_t w = ioq_ring_write(&rb, in, nw);
         next_w += w;
         uint32_t nr = (uint32_t)(round * 5 % 47) + 1;
-        uint32_t r = nio_ring_read(&rb, out, nr);
+        uint32_t r = ioq_ring_read(&rb, out, nr);
         for (uint32_t i = 0; i < r; i++)
             if (out[2 * i] != (float)(next_r + i) || out[2 * i + 1] != -(float)(next_r + i)) ok = 0;
         next_r += r;
-        if (nio_ring_fill(&rb) != next_w - next_r || nio_ring_fill(&rb) > rb.cap) ok = 0;
+        if (ioq_ring_fill(&rb) != next_w - next_r || ioq_ring_fill(&rb) > rb.cap) ok = 0;
     }
     /* full ring refuses the rest */
-    nio_ring_skip(&rb, rb.cap);
+    ioq_ring_skip(&rb, rb.cap);
     float big[2 * 200] = {0};
-    ok = ok && nio_ring_write(&rb, big, 200) == rb.cap && nio_ring_write(&rb, big, 1) == 0;
-    nio_ring_free(&rb);
+    ok = ok && ioq_ring_write(&rb, big, 200) == rb.cap && ioq_ring_write(&rb, big, 1) == 0;
+    ioq_ring_free(&rb);
     check(ok, "ring: wrap-around order, fill, full ring refuses frames");
 }
 
@@ -150,9 +150,9 @@ static void simulate(const sim_cfg* c, sim_res* r) {
         } else {
             int stalled = c->stall_len > 0 && t_play_nom >= c->stall_at && t_play_nom < c->stall_at + c->stall_len;
             if (!stalled) {
-                uint32_t before = nio_ld(&p.underruns);
+                uint32_t before = ioq_ld(&p.underruns);
                 sa_pass_pull(&p, out, c->pp, (uint32_t)(t_play * 1e6), 1.0f);
-                uint32_t now_u = nio_ld(&p.underruns);
+                uint32_t now_u = ioq_ld(&p.underruns);
                 if (t_play_nom > warm && now_u != before) r->underruns_late += now_u - before;
                 if (now_u != before && now_u <= 4) r->under_t[now_u - 1] = t_play_nom;
                 for (uint32_t i = 0; i < c->pp; i++) {
@@ -170,9 +170,9 @@ static void simulate(const sim_cfg* c, sim_res* r) {
                     nout++;
                 }
                 if (t_play_nom > warm) {
-                    ring_sum += nio_ldf(&p.st_ring) / fs_in * 1000;
-                    target_sum += nio_ldf(&p.st_target) / fs_in * 1000;
-                    ppm_sum += nio_ldf(&p.st_ppm);
+                    ring_sum += ioq_ldf(&p.st_ring) / fs_in * 1000;
+                    target_sum += ioq_ldf(&p.st_target) / fs_in * 1000;
+                    ppm_sum += ioq_ldf(&p.st_ppm);
                     late_n++;
                 }
             }
@@ -180,11 +180,11 @@ static void simulate(const sim_cfg* c, sim_res* r) {
             t_play = t_play_nom + (lcg(&seed) % 1000) / 1000.0 * c->jitter_us * 1e-6;
         }
     }
-    r->underruns = nio_ld(&p.underruns);
-    r->resyncs = nio_ld(&p.resyncs);
-    r->overruns = nio_ld(&p.overruns);
-    r->final_ppm = late_n ? ppm_sum / late_n : nio_ldf(&p.st_ppm);
-    r->streaming = (int)nio_ld(&p.streaming);
+    r->underruns = ioq_ld(&p.underruns);
+    r->resyncs = ioq_ld(&p.resyncs);
+    r->overruns = ioq_ld(&p.overruns);
+    r->final_ppm = late_n ? ppm_sum / late_n : ioq_ldf(&p.st_ppm);
+    r->streaming = (int)ioq_ld(&p.streaming);
     r->ring_ms_late = late_n ? ring_sum / late_n : 0;
     r->target_ms_late = late_n ? target_sum / late_n : 0;
     free(in);
@@ -354,7 +354,7 @@ static void simulate_rt(const rt_cfg* c, rt_res* r) {
             have_delivery = 0;
         }
         /* the output wake-up, in out_split callbacks */
-        uint32_t e0 = nio_ld(&p.underruns), g0 = nio_ld(&p.out_glitches);
+        uint32_t e0 = ioq_ld(&p.underruns), g0 = ioq_ld(&p.out_glitches);
         for (int s = 0; s < c->out_split; s++) {
             uint32_t part = c->pp / c->out_split;
             if (s == c->out_split - 1) part = c->pp - part * (c->out_split - 1);
@@ -371,37 +371,37 @@ static void simulate_rt(const rt_cfg* c, rt_res* r) {
             }
         }
         if (t_out_nom > c->settle) {
-            r->ring_empty_after += nio_ld(&p.underruns) - e0;
-            r->glitches_after += nio_ld(&p.out_glitches) - g0;
-            double ring = nio_ldf(&p.st_ring) / fs * 1000;
-            double nom = nio_ld(&p.tin.st_nominal_us) * 1e-3;
+            r->ring_empty_after += ioq_ld(&p.underruns) - e0;
+            r->glitches_after += ioq_ld(&p.out_glitches) - g0;
+            double ring = ioq_ldf(&p.st_ring) / fs * 1000;
+            double nom = ioq_ld(&p.tin.st_nominal_us) * 1e-3;
             /* as the app shows it: the wait for the input's next delivery (half its interval),
                the ring, the output's buffer */
             lat_sum += nom / 2 + ring + c->pp / fs * 1000;
             ring_sum += ring;
-            tgt_sum += nio_ldf(&p.st_target) / fs * 1000;
-            mg_sum += nio_ldf(&p.st_margin) / fs * 1000;
+            tgt_sum += ioq_ldf(&p.st_target) / fs * 1000;
+            mg_sum += ioq_ldf(&p.st_margin) / fs * 1000;
             lat_n++;
         }
         t_out_nom += c->pp / fs;
     }
     /* the causes the events give */
-    nio_evq_item it;
-    while (nio_evq_pop(&p.ev_out, &it))
+    ioq_evq_item it;
+    while (ioq_evq_pop(&p.ev_out, &it))
         if (it.type == SA_EV_RING_EMPTY) {
             if (it.c) r->cause_input++;
             else r->cause_output++;
         }
-    while (nio_evq_pop(&p.ev_in, &it)) {
+    while (ioq_evq_pop(&p.ev_in, &it)) {
     }
-    r->ring_empty = nio_ld(&p.underruns);
-    r->glitches = nio_ld(&p.out_glitches);
-    r->in_late = nio_ld(&p.in_late);
-    r->out_late = nio_ld(&p.out_late);
-    r->overruns = nio_ld(&p.overruns);
-    r->resyncs = nio_ld(&p.resyncs);
-    r->retargets = nio_ld(&p.retargets);
-    r->clamps = nio_ld(&p.clamps);
+    r->ring_empty = ioq_ld(&p.underruns);
+    r->glitches = ioq_ld(&p.out_glitches);
+    r->in_late = ioq_ld(&p.in_late);
+    r->out_late = ioq_ld(&p.out_late);
+    r->overruns = ioq_ld(&p.overruns);
+    r->resyncs = ioq_ld(&p.resyncs);
+    r->retargets = ioq_ld(&p.retargets);
+    r->clamps = ioq_ld(&p.clamps);
     r->latency_ms = lat_n ? lat_sum / lat_n : 0;
     r->ring_ms = lat_n ? ring_sum / lat_n : 0;
     r->target_ms = lat_n ? tgt_sum / lat_n : 0;
@@ -682,7 +682,7 @@ static int wait_for(int (*cond)(const sa_status*), int ms, sa_status* s) {
     for (int t = 0; t < ms; t += 5) {
         sa_get_status(s);
         if (cond(s)) return 1;
-        nio_sleep_ms(5);
+        ioq_sleep_ms(5);
     }
     sa_get_status(s);
     return cond(s);
@@ -740,11 +740,11 @@ static void test_session(const char* dir) {
     snprintf(path, sizeof(path), "%s/selftest_session.wav", dir);
     sa_record_start(path);
     ok = wait_for(rec_on, 2000, &s);
-    uint32_t t0 = nio_now_us32();
-    nio_sleep_ms(700);
+    uint32_t t0 = ioq_now_us32();
+    ioq_sleep_ms(700);
     sa_record_stop();
     ok = ok && wait_for(rec_done, 2000, &s);
-    double secs = (nio_now_us32() - t0) / 1e6;
+    double secs = (ioq_now_us32() - t0) / 1e6;
     long len = 0;
     unsigned char* b = slurp(path, &len);
     int bytes = s.record_bits == 16 ? 2 : (s.record_bits == 24 ? 3 : 4);
@@ -759,7 +759,7 @@ static void test_session(const char* dir) {
     uint32_t cb = s.capture_callbacks;
     g_gen = sa_configure(1, cap.name, "", 256, 0, 0);
     wait_for(applied, 2000, &s);
-    nio_sleep_ms(100);
+    ioq_sleep_ms(100);
     sa_get_status(&s);
     check(s.capture_state == SA_DEV_RUNNING && s.playback_state == SA_DEV_CLOSED && s.capture_callbacks > cb, "session: monitor off keeps the input running");
 
@@ -781,7 +781,7 @@ static int has_event(const sa_event* ev, int n, int32_t type, int32_t a) {
     return 0;
 }
 
-/* the injected sleeps of 1-3 ms need a 1 ms timer (Windows: timeBeginPeriod; native-io holds one only
+/* the injected sleeps of 1-3 ms need a 1 ms timer (Windows: timeBeginPeriod; ioquay holds one only
  * while a system device is open) */
 static void timer_1ms(int on) {
 #if defined(_WIN32)
@@ -833,9 +833,9 @@ static void test_session_jitter(void) {
 
     /* every 20th input callback 1-16 ms late (the null backend wakes every 10 ms) */
     sa_test_jitter(16000, 20, 0);
-    nio_sleep_ms(2500);
+    ioq_sleep_ms(2500);
     sa_test_jitter(0, 0, 0);
-    nio_sleep_ms(100);
+    ioq_sleep_ms(100);
     sa_get_status(&s);
     n = sa_get_events(seq, ev, 512);
     snprintf(what, sizeof(what), "late input counted: %u late, %u ring-empty, input every %.2f ms (max %.2f ms), ring target %.1f ms", s.in_late, s.underruns,
@@ -848,9 +848,9 @@ static void test_session_jitter(void) {
     wait_for(streaming, 3000, &s);
     seq = s.event_seq;
     sa_test_jitter(16000, 20, 1);
-    nio_sleep_ms(2500);
+    ioq_sleep_ms(2500);
     sa_test_jitter(0, 0, 0);
-    nio_sleep_ms(100);
+    ioq_sleep_ms(100);
     sa_get_status(&s);
     n = sa_get_events(seq, ev, 512);
     snprintf(what, sizeof(what), "late output counted: %u late, %u beyond a period, output every %.2f ms (max %.2f ms), latency %.1f ms (in %.1f, ring %.1f, out %.1f)",
@@ -867,19 +867,19 @@ static void test_session_jitter(void) {
 static volatile uint32_t g_src_calls, g_src_inside, g_src_badpair, g_src2_calls;
 static int32_t count_src(void* user, float* stereo, int32_t frames, int32_t rate) {
     (void)rate;
-    nio_st(&g_src_inside, 1);
-    if (user != (void*)&g_src_calls) nio_inc(&g_src_badpair);
-    nio_sleep_ms(2); /* a source that takes a while: the detach has something to wait for */
+    ioq_st(&g_src_inside, 1);
+    if (user != (void*)&g_src_calls) ioq_inc(&g_src_badpair);
+    ioq_sleep_ms(2); /* a source that takes a while: the detach has something to wait for */
     memset(stereo, 0, sizeof(float) * 2 * (size_t)frames);
-    nio_inc(&g_src_calls);
-    nio_st(&g_src_inside, 0);
+    ioq_inc(&g_src_calls);
+    ioq_st(&g_src_inside, 0);
     return frames;
 }
 static int32_t count_src2(void* user, float* stereo, int32_t frames, int32_t rate) {
     (void)rate;
-    if (user != (void*)&g_src2_calls) nio_inc(&g_src_badpair);
+    if (user != (void*)&g_src2_calls) ioq_inc(&g_src_badpair);
     memset(stereo, 0, sizeof(float) * 2 * (size_t)frames);
-    nio_inc(&g_src2_calls);
+    ioq_inc(&g_src2_calls);
     return frames;
 }
 static int play_running(const sa_status* s) { return applied(s) && s->playback_state == SA_DEV_RUNNING; }
@@ -900,32 +900,32 @@ static void test_source_guard(void) {
     wait_for(enumerated, 2000, &s);
     g_gen = sa_configure(1, "", "", 256, 0, SA_OUTPUT_ONLY);
     int ok = wait_for(play_running, 3000, &s);
-    nio_st(&g_src_calls, 0);
-    nio_st(&g_src2_calls, 0);
-    nio_st(&g_src_badpair, 0);
+    ioq_st(&g_src_calls, 0);
+    ioq_st(&g_src2_calls, 0);
+    ioq_st(&g_src_badpair, 0);
     int bad = 0, rounds = 0, busy = 0;
     for (int r = 0; ok && r < 15; r++) {
         busy += sa_set_source(count_src, (void*)&g_src_calls) != SA_OK;
-        const uint32_t c0 = nio_ld(&g_src_calls);
-        for (int t = 0; t < 200 && nio_ld(&g_src_calls) < c0 + 2; t++) nio_sleep_ms(1);
+        const uint32_t c0 = ioq_ld(&g_src_calls);
+        for (int t = 0; t < 200 && ioq_ld(&g_src_calls) < c0 + 2; t++) ioq_sleep_ms(1);
         busy += sa_set_source(NULL, NULL) != SA_OK;
-        const uint32_t inside = nio_ld(&g_src_inside), c = nio_ld(&g_src_calls);
-        nio_sleep_ms(15);
-        if (inside || nio_ld(&g_src_calls) != c) bad++;
+        const uint32_t inside = ioq_ld(&g_src_inside), c = ioq_ld(&g_src_calls);
+        ioq_sleep_ms(15);
+        if (inside || ioq_ld(&g_src_calls) != c) bad++;
         rounds++;
     }
     char what[300];
     snprintf(what, sizeof(what), "source guard: %d detaches while the output plays (%u calls): none inside or after a detach returned", rounds,
-             nio_ld(&g_src_calls));
-    check(ok && rounds == 15 && bad == 0 && busy == 0 && nio_ld(&g_src_calls) >= 30, what);
+             ioq_ld(&g_src_calls));
+    check(ok && rounds == 15 && bad == 0 && busy == 0 && ioq_ld(&g_src_calls) >= 30, what);
 
     /* a swap from one source to another: the first is done when it returns, the second has its own user */
     sa_set_source(count_src, (void*)&g_src_calls);
-    nio_sleep_ms(30);
+    ioq_sleep_ms(30);
     const int32_t r = sa_set_source(count_src2, (void*)&g_src2_calls);
-    const uint32_t inside = nio_ld(&g_src_inside), c = nio_ld(&g_src_calls);
-    nio_sleep_ms(40);
-    check(r == SA_OK && !inside && nio_ld(&g_src_calls) == c && nio_ld(&g_src2_calls) > 2 && nio_ld(&g_src_badpair) == 0,
+    const uint32_t inside = ioq_ld(&g_src_inside), c = ioq_ld(&g_src_calls);
+    ioq_sleep_ms(40);
+    check(r == SA_OK && !inside && ioq_ld(&g_src_calls) == c && ioq_ld(&g_src2_calls) > 2 && ioq_ld(&g_src_badpair) == 0,
           "source guard: a swap leaves the previous source at once; each source gets its own user");
     sa_set_source(NULL, NULL);
     g_gen = sa_configure(0, "", "", 256, 0, 0);
@@ -933,10 +933,10 @@ static void test_source_guard(void) {
     sa_shutdown();
 }
 
-/* the MIDI layer is native-io's: its own self-test, its report in this one */
+/* the MIDI layer is ioquay's: its own self-test, its report in this one */
 static void test_midi(void) {
     static char rep[1 << 16];
-    const int fails = nio_midi_selftest(rep, (int32_t)sizeof(rep));
+    const int fails = ioq_midi_selftest(rep, (int32_t)sizeof(rep));
     for (char* line = strtok(rep, "\n"); line; line = strtok(NULL, "\n")) say("%s\n", line);
     g_fail += fails;
 }
@@ -949,7 +949,7 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     if (report && report_size > 0) report[0] = 0;
     const char* d = dir && dir[0] ? dir : ".";
     say("striso_audio %d self-test (miniaudio %s)\n", sa_api_version(), sa_miniaudio_version());
-    uint32_t t0 = nio_now_us32();
+    uint32_t t0 = ioq_now_us32();
     test_ring();
     test_wav(d);
     test_resampler();
@@ -964,6 +964,6 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     test_session_jitter();
     test_source_guard();
     test_midi();
-    say("%d failure%s, %.1f s\n", g_fail, g_fail == 1 ? "" : "s", (nio_now_us32() - t0) / 1e6);
+    say("%d failure%s, %.1f s\n", g_fail, g_fail == 1 ? "" : "s", (ioq_now_us32() - t0) / 1e6);
     return g_fail;
 }

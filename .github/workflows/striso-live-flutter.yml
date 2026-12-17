@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true # (packages/striso_audio/native/third_party/native-io)
+          submodules: recursive # (packages/striso_audio/native/third_party/ioquay, with its miniaudio fork)
 
       - name: Firmware source next to the app, for the cross-checks (optional)
         # parameter names, settings map; the tests look in

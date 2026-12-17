@@ -1,11 +1,11 @@
-// MIDI input for Virtual (native-io's nio_midi.h, in the native library): the devices, the backend
+// MIDI input for Virtual (ioquay's ioquay_midi.h, in the native library): the devices, the backend
 // interface the app's selection logic (MidiInputs) runs on, and a scriptable fake for tests.
 //
 // The MIDI itself never passes through Dart: the native library hands the open inputs' messages,
 // on the MIDI driver's thread, to the sinks (striso_virtual's sv_midi_write, sv_ump_write). Dart only picks the
 // inputs, attaches the sink by its address and reads counters and the monitor.
 
-/// nio_midi.h's error codes.
+/// ioquay_midi.h's error codes.
 const midiOk = 0;
 const midiErrNotFound = -2;
 const midiErrBadArg = -10;
@@ -16,7 +16,7 @@ const midiErrGone = -22;
 const midiErrSystem = -23;
 const midiErrFull = -24;
 
-/// A short text for a native-io MIDI error code.
+/// A short text for a ioquay MIDI error code.
 String midiErrorText(int code) => switch (code) {
   midiOk => 'ok',
   midiErrNotFound => 'not connected',
@@ -30,7 +30,7 @@ String midiErrorText(int code) => switch (code) {
   _ => 'error $code',
 };
 
-/// One input of the list (nio_midi_device).
+/// One input of the list (ioq_midi_device).
 class MidiDevice {
   final String name;
 
@@ -88,7 +88,7 @@ class MidiDevice {
       'MidiDevice($id "$name"${midi2 ? ' MIDI 2.0' : ''}${open ? ' open' : ''}${present ? '' : ' gone'}${isVirtual ? ' virtual' : ''}, error $error, $messages msgs)';
 }
 
-/// One channel message the sink got (nio_midi_event).
+/// One channel message the sink got (ioq_midi_event).
 class MidiEvent {
   final int tUs;
 
@@ -129,7 +129,7 @@ abstract class MidiBackend {
   /// [midi1Fn] `int32_t (*)(void* user, const uint8_t* packets, int32_t n)` for MIDI 1.0 inputs
   /// (striso_virtual's sv_midi_write), [umpFn] `int32_t (*)(void* user, const uint32_t* words,
   /// int32_t n)` for MIDI 2.0 inputs (sv_ump_write). 0: none. Returns only when no call to the
-  /// previous sinks is still running (native-io's nio_midi_set_sinks).
+  /// previous sinks is still running (ioquay's ioq_midi_set_sinks).
   void setSinks(int midi1Fn, int umpFn, int userAddress);
 
   /// Raw MIDI bytes through the parser, sink and monitor as the device with that id (an unknown id:
@@ -150,7 +150,7 @@ abstract class MidiBackend {
   String midi2Status();
 }
 
-/// The native parser's rules in Dart (native-io's midi.c, nio_midi_parse), for the fake: one USB-MIDI
+/// The native parser's rules in Dart (ioquay's midi.c, ioq_midi_parse), for the fake: one USB-MIDI
 /// packet (cable 0) per channel message; running status; real-time, system common and SysEx
 /// dropped; a note-on with velocity 0 kept.
 class MidiParser {

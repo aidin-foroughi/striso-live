@@ -24,7 +24,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "nio_util.h" /* the atomics, the ring, the burst timing, the event queue: native-io's */
+#include "ioquay_util.h" /* the atomics, the ring, the burst timing, the event queue: ioquay's */
 
 /* ---------------------------------------------------------------- resampler */
 #define SA_TAPS 64
@@ -40,7 +40,7 @@ void sa_sinc_table(float* table, double cutoff, double beta);
 
 /* ---------------------------------------------------------------- passthrough */
 typedef struct sa_pass {
-    nio_ring ring;
+    ioq_ring ring;
     /* producer side (capture thread) */
     volatile uint32_t stamp_us;   /* when the last input block arrived */
     volatile uint32_t last_block; /* its size in frames */
@@ -50,8 +50,8 @@ typedef struct sa_pass {
     volatile uint32_t st_in_gap;  /* float: the largest input interval of the last half minute, input frames */
     volatile uint32_t st_in_burst;/* float: the largest input burst of the last half minute, frames */
     volatile uint32_t last_in_gap_us; /* the interval before the latest input burst */
-    nio_timing tin;
-    nio_evq ev_in;
+    ioq_timing tin;
+    ioq_evq ev_in;
 
     /* consumer side (playback thread) */
     double fs_in, fs_out, ratio_nom;
@@ -74,8 +74,8 @@ typedef struct sa_pass {
     uint32_t clamp_us;  /* when the servo last reported hitting its limit */
     uint32_t stream_us; /* when it last started playing */
     int clamped;
-    nio_timing tout;
-    nio_evq ev_out;
+    ioq_timing tout;
+    ioq_evq ev_out;
 
     /* statistics, read by the control thread */
     volatile uint32_t underruns, resyncs, streaming, out_late, out_glitches, clamps, retargets;
@@ -88,7 +88,7 @@ typedef struct sa_pass {
     double ring_s;
     float peak;
     double fixed_ratio; /* tests: > 0 replaces the servo */
-    nio_wmax slack_w;    /* the lowest slack of the last half minute (as 1e6 - slack): the margin follows it */
+    ioq_wmax slack_w;    /* the lowest slack of the last half minute (as 1e6 - slack): the margin follows it */
     uint32_t grow_us;   /* when the margin last grew for a low slack */
     float* tap;         /* measurements: when set (by the caller, for one pull), the output before the fades and the
                            gain, stereo, as many frames as the pull (0 while priming) */

@@ -1,6 +1,6 @@
 # striso_audio: the native audio library of Striso Live: the passthrough (sa_core.c), the WAV writer,
-# the sa_* API and the self-test, on native-io (third_party/native-io, Sorbet AI's native audio and
-# MIDI library, a submodule pinned by commit), whose MIDI API (nio_midi_*) it exports too; and
+# the sa_* API and the self-test, on ioquay (third_party/ioquay, Sorbet AI's native audio and
+# MIDI library, a submodule pinned by commit), whose MIDI API (ioq_midi_*) it exports too; and
 # striso_audio_check (self-test and hardware checks).
 #
 # Used two ways:
@@ -15,10 +15,10 @@ project(striso_audio LANGUAGES C CXX)
 
 option(STRISO_AUDIO_CHECK "Build striso_audio_check (self-test and hardware checks)" ON)
 
-set(NIO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/native-io" CACHE PATH "native-io's source")
-set(NIO_SHARED OFF CACHE BOOL "" FORCE)
-set(NIO_CHECK OFF CACHE BOOL "" FORCE)
-add_subdirectory("${NIO_DIR}" native-io EXCLUDE_FROM_ALL)
+set(IOQ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ioquay" CACHE PATH "ioquay's source")
+set(IOQ_SHARED OFF CACHE BOOL "" FORCE)
+set(IOQ_CHECK OFF CACHE BOOL "" FORCE)
+add_subdirectory("${IOQ_DIR}" ioquay EXCLUDE_FROM_ALL)
 
 add_library(striso_audio SHARED
   src/striso_audio.c
@@ -30,14 +30,14 @@ set_target_properties(striso_audio PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED 
 target_include_directories(striso_audio PRIVATE include)
 target_include_directories(striso_audio INTERFACE include)
 target_compile_definitions(striso_audio PRIVATE SA_BUILD_DLL)
-target_link_libraries(striso_audio PRIVATE nio_objects)
+target_link_libraries(striso_audio PRIVATE ioquay_objects)
 if(MSVC)
   target_compile_definitions(striso_audio PRIVATE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(striso_audio PRIVATE /W3 /utf-8 $<$<NOT:$<CONFIG:Debug>>:/O2>)
   target_link_libraries(striso_audio PRIVATE shell32 ole32)
 endif()
 # MIDI 2.0 on Windows: the Windows MIDI Services SDK's DLL and .pri go next to the binaries
-set(STRISO_MIDI2_DLL "${NIO_MIDI2_FILES}" CACHE INTERNAL "the Windows MIDI Services SDK's files that go next to the exe")
+set(STRISO_MIDI2_DLL "${IOQ_MIDI2_FILES}" CACHE INTERNAL "the Windows MIDI Services SDK's files that go next to the exe")
 if(STRISO_MIDI2_DLL)
   add_custom_command(TARGET striso_audio POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${STRISO_MIDI2_DLL} "$<TARGET_FILE_DIR:striso_audio>")
 endif()
@@ -46,7 +46,7 @@ if(STRISO_AUDIO_CHECK)
   add_executable(striso_audio_check tools/striso_audio_check.c)
   set_target_properties(striso_audio_check PROPERTIES C_STANDARD 11)
   target_link_libraries(striso_audio_check PRIVATE striso_audio)
-  target_include_directories(striso_audio_check PRIVATE "${NIO_DIR}/include")
+  target_include_directories(striso_audio_check PRIVATE "${IOQ_DIR}/include")
   if(MSVC)
     target_compile_definitions(striso_audio_check PRIVATE _CRT_SECURE_NO_WARNINGS)
   elseif(NOT APPLE)
