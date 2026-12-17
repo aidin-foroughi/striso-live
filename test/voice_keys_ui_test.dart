@@ -46,18 +46,18 @@ void main() {
     await waitFor(tester, () => ctl.voiceKeys[free]?.preset == second.preset);
     expect(ctl.voiceKeys.edits.map((e) => e.key), containsAll(['sGv${free}a', 'sGv${free}p']));
 
-    // the brass key: no voice, then the factory engine again
-    final brass = ctl.voiceKeys.keysOf('brass').single;
-    expect(ctl.voiceKeys[brass]!.isFactory, isTrue);
-    expect(ctl.settingsClick(brass), isTrue);
+    // the accordion's key: no voice, then the factory engine again
+    final accordion = ctl.voiceKeys.keysOf('accordion').single;
+    expect(ctl.voiceKeys[accordion]!.isFactory, isTrue);
+    expect(ctl.settingsClick(accordion), isTrue);
     await settle(tester, ms: 300);
     await tester.tap(find.byKey(const Key('voice-key-clear')));
-    await waitFor(tester, () => ctl.voiceKeys[brass]?.empty == true && ctl.lastVoiceKeyUndo?.$1 == brass);
+    await waitFor(tester, () => ctl.voiceKeys[accordion]?.empty == true && ctl.lastVoiceKeyUndo?.$1 == accordion);
     await settle(tester, ms: 200);
     expect(find.byKey(const Key('voice-key-factory')), findsOneWidget);
     await tester.tap(find.byKey(const Key('voice-key-factory')));
-    await waitFor(tester, () => ctl.voiceKeys[brass]?.engine == 'brass');
-    expect(ctl.voiceKeys[brass]!.isFactory, isTrue);
+    await waitFor(tester, () => ctl.voiceKeys[accordion]?.engine == 'accordion');
+    expect(ctl.voiceKeys[accordion]!.isFactory, isTrue);
     expect(tester.takeException(), isNull);
     await finish(tester, ctl);
   });

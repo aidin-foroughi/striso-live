@@ -13,7 +13,7 @@ const firmwareStca = [
   'a 12 ok 400000 bowed cello 15 9 17 -',
   'a 13 ok 402800 brass - 47 9 47 brass',
   'a 14 empty - - - - - - -',
-  'a 15 empty - - - - - - -',
+  'a 15 ok 402800 brass trumpet 47 9 47 brass',
   'a 16 ok 401024 accordion - 56 9 56 accordion',
   'a 18 ok 282828 strisy - 0 1 0 strisy',
   'a 20 ok 401400 va - 1 8 1 va',
