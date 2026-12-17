@@ -17,6 +17,14 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   `--mock-demo` and the demo labels are gone. `--demo` is now `--virtual`. The tuning menu lists
   the board's own tunings (StcX) for any board that plays.
 
+- **The header is the title bar.** The window has no system title bar any more: the header drags
+  the window (double click: maximize; right click: the system's window menu) and, on Windows,
+  ends in the app's own minimize, maximize and close buttons, also in stage mode and above
+  dialogs. Snapping, the Windows 11 snap layouts on the maximize button, resizing from every edge
+  and Alt+Space are the system's, as before. On macOS the title bar is transparent, the content
+  runs under it and the traffic lights sit centred in the header. Built with Flutter 3.50.3
+  (window_manager 0.7.2; the Material widgets from `package:material_ui`).
+
 - **A quieter UI.** The explanatory sentences under Audio, MIDI out, the key equalizer's meter,
   the preset dialogs and the save dialog are gone or became tooltips; a firmware without a
   preset store shows no ON THE STRISO section. Buttons and toggles are in the Tab order (Enter or

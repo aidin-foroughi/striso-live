@@ -2,7 +2,9 @@
 // the tabs centred, the CPU sparkline, Through PC while the Striso plays (a toggle and a level
 // pip; the recording time while recording) or the MIDI input while Virtual plays, the status line
 // (a click opens the console) and the one button that ends what plays (Disconnect, Stop, Cancel).
-// In stage mode it shrinks to a 24 px strip.
+// It is the window's title bar too (title_bar.dart): it drags the window wherever no control is,
+// and leaves room for the window buttons (at the right on Windows and Linux, the traffic lights at
+// the left on macOS). In stage mode it shrinks to a 24 px strip.
 
 import 'dart:math' as math;
 
@@ -16,6 +18,7 @@ import 'midi_picker.dart';
 import '../theme.dart';
 import 'audio.dart';
 import 'chrome.dart';
+import 'title_bar.dart';
 
 class TopBar extends StatelessWidget {
   final AppController ctl;
@@ -27,11 +30,19 @@ class TopBar extends StatelessWidget {
       listenable: Listenable.merge([ctl, ctl.audioState]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
+          final chrome = WindowChromeScope.of(context);
           final narrow = box.maxWidth < 1100;
+          // the window buttons' room: the drawn ones end the bar, flush with the window's corner
+          final padLeft = chrome.leftRoom > 0 ? chrome.leftRoom : Space.gutter;
+          final padRight = chrome.rightRoom > 0 ? chrome.rightRoom + Space.s : Space.gutter;
+          // the traffic lights take the left end: the name gives way sooner, so the instrument
+          // control stays clear of the centred tabs
+          final lights = chrome.leftRoom > 0;
+          final showName = !narrow && (!lights || box.maxWidth >= 1400);
           // Through PC's label only where there is room; the status text gets what is left of the
           // right half after the centred tabs, so the two never meet
           final throughLabel = box.maxWidth >= 1280;
-          final rightRoom = box.maxWidth / 2 - 110 - Space.gutter;
+          final rightRoom = box.maxWidth / 2 - 110 - padRight;
           final others =
               (ctl.connected && box.maxWidth >= 1000 ? 56 + Space.s + 32 + Space.xl : 0) +
               (ctl.playing == Mode.virtual && !narrow ? 40 : 0) +
@@ -46,41 +57,60 @@ class TopBar extends StatelessWidget {
           return Container(
             height: Sizes.header,
             color: Pal.bg0,
-            padding: const EdgeInsets.symmetric(horizontal: Space.gutter),
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Row(
-                  children: [
-                    const BrandMark(),
-                    const SizedBox(width: Space.s),
-                    if (!narrow) ...[
-                      Text('Striso', style: ui(TypeSize.title, weight: FontWeight.w600)),
-                      Text(' Live', style: ui(TypeSize.title, color: Pal.text2)),
-                    ],
-                    const SizedBox(width: Space.l),
-                    ModeControl(ctl, compact: narrow),
-                    const Spacer(),
-                    if (ctl.connected && box.maxWidth >= 1000) ...[CpuIndicator(ctl), const SizedBox(width: Space.xl)],
-                    if (ctl.playing == Mode.virtual) InputPicker(ctl, label: throughLabel) else if (ctl.playing == Mode.striso) ThroughToggle(ctl, label: throughLabel),
-                    RecIndicator(ctl),
-                    const SizedBox(width: Space.l),
-                    ConnectionStatus(ctl, maxWidth: statusMax),
-                    if (ctl.connectLabel.isNotEmpty) ...[
-                      const SizedBox(width: Space.m),
-                      Btn(
-                        ctl.connectLabel,
-                        key: const Key('btn-connect'),
-                        kind: BtnKind.secondary,
-                        tooltip: switch (ctl.connectLabel) {
-                          'Disconnect' => 'Let go of the Striso: its console, Through PC and the pollers end. It stays away until you click Striso again.',
-                          'Stop' => 'Stop Virtual: its sound and MIDI inputs close. Nothing plays.',
-                          _ => 'Do not connect',
-                        },
-                        onPressed: ctl.saving ? null : ctl.connectButton,
+                const Positioned.fill(child: BarDragArea()),
+                Padding(
+                  padding: EdgeInsets.only(left: padLeft, right: padRight),
+                  child: Row(
+                    children: [
+                      // the name is not a control: a drag on it moves the window
+                      IgnorePointer(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const BrandMark(),
+                            const SizedBox(width: Space.s),
+                            if (showName) ...[
+                              Text('Striso', style: ui(TypeSize.title, weight: FontWeight.w600)),
+                              Text(' Live', style: ui(TypeSize.title, color: Pal.text2)),
+                            ],
+                          ],
+                        ),
                       ),
+                      SizedBox(width: lights && narrow ? Space.s : Space.l),
+                      ModeControl(ctl, compact: narrow),
+                      const Spacer(),
+                      if (ctl.connected && box.maxWidth >= 1000) ...[CpuIndicator(ctl), const SizedBox(width: Space.xl)],
+                      // narrower than the window can get (Sizes.minWidth): the drawn window buttons
+                      // keep their place, the input or Through PC gives way
+                      if (box.maxWidth < Sizes.minWidth - 100 && chrome.rightRoom > 0)
+                        const SizedBox()
+                      else if (ctl.playing == Mode.virtual)
+                        InputPicker(ctl, label: throughLabel)
+                      else if (ctl.playing == Mode.striso)
+                        ThroughToggle(ctl, label: throughLabel),
+                      RecIndicator(ctl),
+                      const SizedBox(width: Space.l),
+                      ConnectionStatus(ctl, maxWidth: statusMax),
+                      if (ctl.connectLabel.isNotEmpty) ...[
+                        const SizedBox(width: Space.m),
+                        Btn(
+                          ctl.connectLabel,
+                          key: const Key('btn-connect'),
+                          kind: BtnKind.secondary,
+                          tooltip: switch (ctl.connectLabel) {
+                            'Disconnect' =>
+                              'Let go of the Striso: its console, Through PC and the pollers end. It stays away until you click Striso again.',
+                            'Stop' => 'Stop Virtual: its sound and MIDI inputs close. Nothing plays.',
+                            _ => 'Do not connect',
+                          },
+                          onPressed: ctl.saving ? null : ctl.connectButton,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
                 TabRow(ctl),
               ],
@@ -325,9 +355,7 @@ class ModeControl extends StatelessWidget {
                 key: const Key('mode-virtual'),
                 kind: BtnKind.ghost,
                 pressed: playing == Mode.virtual,
-                tooltip: playing == Mode.virtual
-                    ? 'Virtual plays ${ctl.virtual.buildTitle ?? 'a build'}: pick another build'
-                    : 'Virtual: the Striso firmware on this computer, played from MIDI controllers (your Striso too) and the on-screen board. Pick the build to play.',
+                tooltip: playing == Mode.virtual ? 'Virtual plays ${ctl.virtual.buildTitle ?? 'a build'}: pick another build' : 'Virtual: the Striso firmware on this computer, played from MIDI controllers (your Striso too) and the on-screen board. Pick the build to play.',
                 onPressed: () => showBuildChooser(ctx, ctl),
               ),
             ),

@@ -99,6 +99,11 @@ jobs:
           if (-not (Select-String -Path "$env:STRISO_LIVE_HOME\logs\striso-live.log" -Pattern 'smoke: ok')) { throw 'no smoke line' }
           if (-not (Select-String -Path "$env:STRISO_LIVE_HOME\logs\striso-live.log" -Pattern 'audio: engine striso_audio')) { throw 'striso_audio.dll did not load' }
 
+      - name: The window answers (Windows, hidden; its own title bar, resizes, hit tests, WM_CLOSE)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tool/window_alive.ps1 -Seconds 20
+
       - name: Package (Windows zip)
         if: runner.os == 'Windows'
         shell: pwsh

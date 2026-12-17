@@ -26,7 +26,9 @@ import 'src/controller.dart';
 import 'src/store.dart';
 import 'src/theme.dart';
 import 'src/ui/home.dart';
+import 'src/ui/title_bar.dart';
 import 'src/win_close.dart';
+import 'src/window_chrome.dart';
 
 /// libusb in the background isolate, started on first use.
 class NativeUsbBackend implements UsbBackend {
@@ -95,7 +97,8 @@ void main(List<String> args) {
       audioBackend: audio,
     );
     _controller = ctl;
-    runApp(StrisoLiveApp(ctl));
+    // the system's title bar goes before the first frame shows the window
+    runApp(StrisoLiveApp(ctl, chrome: WindowChrome.attach()));
     unawaited(ctl.start());
     final smoke = args.where((a) => a.startsWith('--smoke=')).map((a) => double.tryParse(a.substring(8))).firstOrNull;
     if (smoke != null) {
@@ -116,13 +119,18 @@ AppController? _controller;
 
 class StrisoLiveApp extends StatefulWidget {
   final AppController ctl;
-  const StrisoLiveApp(this.ctl, {super.key});
+
+  /// The window whose title bar the header is; none (tests): a detached one, laid out the same.
+  final WindowChrome? chrome;
+  const StrisoLiveApp(this.ctl, {super.key, this.chrome});
   @override
   State<StrisoLiveApp> createState() => _StrisoLiveAppState();
 }
 
 class _StrisoLiveAppState extends State<StrisoLiveApp> {
   late final AppLifecycleListener _life;
+  late final WindowChrome _chrome = widget.chrome ?? WindowChrome.detached();
+  final _popups = PopupRoutes();
 
   @override
   void initState() {
@@ -145,6 +153,13 @@ class _StrisoLiveAppState extends State<StrisoLiveApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(title: 'Striso Live', debugShowCheckedModeBanner: false, theme: strisoTheme(), home: HomePage(widget.ctl));
+    return MaterialApp(
+      title: 'Striso Live',
+      debugShowCheckedModeBanner: false,
+      theme: strisoTheme(),
+      navigatorObservers: [_popups],
+      builder: (context, child) => WindowFrame(chrome: _chrome, ctl: widget.ctl, popups: _popups, child: child!),
+      home: HomePage(widget.ctl),
+    );
   }
 }

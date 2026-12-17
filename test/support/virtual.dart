@@ -9,6 +9,7 @@ import 'package:striso_core/striso_core.dart';
 import 'package:striso_live/main.dart';
 import 'package:striso_live/src/controller.dart';
 import 'package:striso_live/src/store.dart';
+import 'package:striso_live/src/window_chrome.dart';
 import 'package:striso_virtual/striso_virtual.dart';
 
 String? _found() {
@@ -108,6 +109,7 @@ Future<AppController> bootApp(
   UsbBackend? usb,
   Size size = const Size(1600, 1500),
   String? backupDir,
+  WindowChrome? chrome,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -118,7 +120,7 @@ Future<AppController> bootApp(
     usb: usb,
     backupDir: backupDir ?? '${Directory.systemTemp.path}/striso_live_test_backups',
   );
-  await tester.pumpWidget(StrisoLiveApp(ctl));
+  await tester.pumpWidget(StrisoLiveApp(ctl, chrome: chrome));
   await tester.pump();
   return ctl;
 }

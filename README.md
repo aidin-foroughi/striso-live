@@ -205,6 +205,10 @@ resets; Alt+click locks against Mutate.
 
 `STRISO_LIVE_HOME` moves the data folder (tests, smoke runs).
 
+`pwsh tool/window_alive.ps1` (Windows) starts the built app out of sight and fails if its window
+stops answering while it is resized and hit-tested, if the frame is not what the app's own title
+bar needs, or if it does not close on WM_CLOSE. CI runs it after the smoke run.
+
 ## Build
 
 Flutter 3.50.3 (Dart 3.14), Visual Studio 2022 with the C++ desktop workload on Windows, Xcode on

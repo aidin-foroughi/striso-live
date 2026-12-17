@@ -107,7 +107,7 @@ directly. Pressure colour is data, it stays.
 
 ## 3. Tabs
 
-Header, 48 px, always present:
+Header, 48 px, always present. It is the window's title bar: the window has no system title bar.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -119,6 +119,17 @@ accent underline 8 px narrower than the label; others text3, hover text2. Right:
 56×14 px (text3 line, accent when > 70%) with the value in small; status dot 8 px + status in
 body text2; Connect / Disconnect as a secondary button (primary when disconnected and a board is
 found). Clicking the status text opens the console drawer.
+
+The header as title bar: a drag anywhere no control is moves the window, a double click maximizes
+it, a right click opens the system's window menu. Windows and Linux: minimize, maximize or restore
+and close end the bar, flush with the window's corner, each 46 px wide and as tall as the bar
+(48 px; 24 px in stage mode); 10 px glyphs in 1 px lines, text2 (text3 while another window has
+the focus); hover bg2 with text1, pressed bg3; close hovers in error with a bg0 glyph. They stay
+above dialogs and menus. The window keeps the system's frame: snapping, the Windows 11 snap
+layouts on the maximize button, resizing from every edge. macOS: the title bar is transparent and
+full-size, the system's traffic lights are centred in the bar, the first one 16 px from the edge,
+and the bar's content starts 82 px in (16 px in full screen); in stage mode they hide with the
+header. No title text: the brand mark and name are the title.
 
 Console drawer: pulled up from the bottom edge (a 6 px grab zone, hairline on hover), 240 px
 default, mono 12, bg1. Header row holds Clear, the log path and the "Stc +" command field. Also

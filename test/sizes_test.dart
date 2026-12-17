@@ -1,20 +1,52 @@
 // Every screen at three window sizes (the design's 1480+ layout, the 1280 one and the minimum
 // 1000x700), on the virtual board as the USB Striso: no overflow, no exception from any panel,
 // and after the cable is pulled and the board comes back nothing stale stays on screen (the
-// pending bar of a voice row, the hover readout, a key selected in the key equalizer).
+// pending bar of a voice row, the hover readout, a key selected in the key equalizer). The header
+// is the window's title bar: laid out as on this system (the drawn window buttons at the right, or
+// the room of the macOS traffic lights at the left), its controls clear of them at every size.
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:striso_live/src/controller.dart';
 import 'package:striso_live/src/store.dart';
 import 'package:striso_live/src/ui/knobs.dart';
+import 'package:striso_live/src/theme.dart';
+import 'package:striso_live/src/ui/chrome.dart';
+import 'package:striso_live/src/ui/header.dart';
 import 'package:striso_live/src/ui/play_tab.dart';
+import 'package:striso_live/src/ui/stage.dart';
+import 'package:striso_live/src/ui/title_bar.dart';
+import 'package:striso_live/src/window_chrome.dart';
 import 'package:striso_virtual/striso_virtual.dart';
 
 import 'support/app2.dart';
 import 'support/virtual.dart';
 
 const sizes = [Size(1000, 700), Size(1280, 800), Size(1600, 1000)];
+
+/// The window buttons in the bar's corner, [bar] tall, and no control of the bar under them or
+/// under the traffic lights.
+void expectBarClear(WidgetTester tester, String where, Size size, {double bar = Sizes.header}) {
+  final chrome = WindowChrome.detached();
+  final free = Rect.fromLTRB(chrome.leftRoom, 0, size.width - chrome.rightRoom, bar);
+  if (chrome.buttons == WindowButtons.drawn) {
+    final all = find.byType(CaptionButtons);
+    expect(tester.getRect(all), Rect.fromLTRB(free.right, 0, size.width, bar), reason: '$where: the window buttons');
+    expect(tester.getRect(find.byKey(const Key('win-close'))).right, size.width, reason: '$where: close in the corner');
+  } else {
+    expect(find.byType(CaptionButtons), findsNothing);
+  }
+  final controls = find.descendant(
+    of: find.byWidgetPredicate((w) => w is TopBar || w is StageView),
+    matching: find.byWidgetPredicate((w) => w is Btn || w is IconBtn || w is StatusDot || w is BrandMark || w is CpuIndicator),
+  );
+  expect(controls, findsWidgets);
+  for (final e in controls.evaluate()) {
+    final r = tester.getRect(find.byElementPredicate((x) => x == e));
+    if (r.top >= bar) continue; // the stage's board, under the strip
+    expect(r.left >= free.left && r.right <= free.right, isTrue, reason: '$where at ${size.width.toInt()}: ${e.widget} at $r, outside $free');
+  }
+}
 
 void main() {
   final skip = virtualSkip != null;
@@ -45,6 +77,7 @@ void main() {
       await waitFor(tester, () => ctl.dot == Dot.on && !ctl.listsLoading && ctl.params[0]!.params.isNotEmpty, ms: 15000);
       ctl.setKey(root: 0, scale: 'major');
       await clean('Play, connected');
+      expectBarClear(tester, 'Play, connected', size);
 
       // a chord held and released: the harmony strip with a numeral, the progression and a key
       const chord = [25, 29, 32];
@@ -87,6 +120,8 @@ void main() {
       await settle(tester, ms: 200);
       ctl.setStage(true);
       await clean('stage');
+      await settle(tester, ms: 200); // the buttons shrink with the header (Timing.stage)
+      expectBarClear(tester, 'stage', size, bar: Sizes.stageStrip);
       ctl.setStage(false);
       await settle(tester, ms: 400);
       ctl.setConsole(true);
