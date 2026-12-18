@@ -9,7 +9,8 @@
 # and runs the app's tests on it: packages/striso_virtual (the client, save, reset, audio through
 # Dart) and test/virtual_board_test.dart (the app's controller on it: as the USB Striso, as
 # Virtual; Virtual's sound and MIDI when an audio engine is there), with the firmware source at
-# the zip's commit next to the app.
+# the zip's commit. The steps are ci/virtual.sh (this file sets up the toolchain and calls it);
+# ci/local.sh runs it on a PC and a Mac before a push.
 name: Striso Live (virtual board)
 
 on:
@@ -31,9 +32,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: windows-2022
             platform: windows-x64
-          - os: macos-latest
+          - os: macos-26
             platform: macos-universal
     runs-on: ${{ matrix.os }}
     defaults:
@@ -41,47 +42,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: striso_virtual from the firmware main's latest green CI run (or the release FIRMWARE_TAG)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ vars.FIRMWARE_TAG }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          dir="$RUNNER_TEMP/striso_virtual"
-          mkdir -p "$dir" && cd "$dir"
-          if [ -n "$TAG" ]; then
-            zip="striso_virtual-$TAG-$PLATFORM.zip"
-            gh release download "$TAG" --repo "$FIRMWARE_REPO" --pattern "$zip" --pattern SHA256SUMS
-            # Git Bash on Windows has sha256sum, macOS shasum
-            if command -v sha256sum > /dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
-            grep "  $zip\$" SHA256SUMS | "${sum[@]}" -c -
-          else
-            run="$(gh run list --repo "$FIRMWARE_REPO" --workflow firmware.yml --branch main --event push \
-              --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-            [ -n "$run" ] || { echo "::error::$FIRMWARE_REPO has no green firmware run on main"; exit 1; }
-            echo "firmware run $run"
-            gh run download "$run" --repo "$FIRMWARE_REPO" --name "virtual-$PLATFORM"
-            zip="$(echo striso_virtual-*-"$PLATFORM".zip)"
-            [ -f "$zip" ] || { echo "::error::run $run's virtual-$PLATFORM has no striso_virtual zip"; exit 1; }
-          fi
-          # Windows: its own tar (bsdtar) reads a zip; the image's bash has no unzip
-          if [ "$RUNNER_OS" = Windows ]; then "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$zip"; else unzip -q "$zip"; fi
-          manifest="$dir/${zip%.zip}/manifest.json"
-          cat "$manifest"
-          want="$(sed -n 's/^const svApiVersion = \([0-9]*\);/\1/p' "$GITHUB_WORKSPACE/packages/striso_virtual/lib/src/bindings.dart")"
-          got="$(jq -r .api_version "$manifest")"
-          [ "$got" = "$want" ] || { echo "::error::$zip has C API $got, packages/striso_virtual wants $want"; exit 1; }
-          lib="$dir/${zip%.zip}/$(jq -r .library "$manifest")"
-          if [ "$RUNNER_OS" = Windows ]; then lib="$(cygpath -m "$lib")"; fi
-          { echo "STRISO_VIRTUAL_LIB=$lib"; echo "FIRMWARE_COMMIT=$(jq -r .commit "$manifest")"; } >> "$GITHUB_ENV"
-
-      - name: the firmware source at the zip's commit
-        run: |
-          git init --quiet ../striso-control-firmware
-          cd ../striso-control-firmware
-          git fetch --quiet --depth 1 "https://github.com/$FIRMWARE_REPO.git" "$FIRMWARE_COMMIT"
-          git checkout --quiet FETCH_HEAD
+        with:
+          submodules: recursive # (packages/striso_audio/native/third_party/ioquay, as in every job)
 
       - name: unzip for the Flutter setup (the Windows image's bash has none; a Flutter not in the cache is unpacked with it)
         if: runner.os == 'Windows'
@@ -92,13 +54,8 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
-      - name: packages/striso_virtual (dart test)
-        working-directory: packages/striso_virtual
+      - name: striso_virtual from the firmware's CI (or the release FIRMWARE_TAG), the tests on it (ci/virtual.sh)
         env:
-          STRISO_FW_DIR: ${{ github.workspace }}/../striso-control-firmware
-        run: dart pub get && dart test
-
-      - name: the app on the virtual board (flutter test)
-        env:
-          STRISO_FW_DIR: ${{ github.workspace }}/../striso-control-firmware
-        run: flutter pub get && flutter test test/virtual_board_test.dart
+          GH_TOKEN: ${{ github.token }}
+          FIRMWARE_TAG: ${{ vars.FIRMWARE_TAG }}
+        run: ci/virtual.sh

@@ -1,5 +1,6 @@
 // The release's file names, the same everywhere: what the packaging scripts write, what
-// .github/workflows/release.yml checks, uploads and sums, what the one-line installers download
+// the release (.github/workflows/release.yml and its scripts ci/release_build.sh, ci/release.sh)
+// checks, uploads and sums, what the one-line installers download
 // (the fixed names and their .sha256) and what the README names. A rename in one place fails here,
 // not in a user's install. Also: a tag is checked against pubspec.yaml's version in both release
 // jobs, and the version has its section in CHANGELOG.md (the release's notes).
@@ -11,7 +12,10 @@ String read(String path) => File(path).readAsStringSync().replaceAll('\r\n', '\n
 
 void main() {
   final version = RegExp(r'^version: *([0-9][0-9.]*)', multiLine: true).firstMatch(read('pubspec.yaml'))![1]!;
-  final workflow = read('.github/workflows/release.yml');
+  // the release workflow and the scripts its jobs run
+  final releaseYml = read('.github/workflows/release.yml');
+  final build = read('ci/release_build.sh'), publish = read('ci/release.sh');
+  final workflow = '$releaseYml\n$build\n$publish';
   final readme = read('README.md');
   final changelog = read('CHANGELOG.md');
 
@@ -56,10 +60,11 @@ void main() {
   });
 
   test('a tag must match pubspec.yaml in both release jobs; the version has its notes', () {
-    expect(RegExp(r'does not match pubspec\.yaml version').allMatches(workflow).length, 2, reason: 'the Windows and the macOS job');
-    expect(workflow, contains(r'"$GITHUB_REF_NAME" != "v$v"'));
+    expect(RegExp(r'run: ci/release_build\.sh').allMatches(releaseYml).length, 2, reason: 'the Windows and the macOS job');
+    expect(build, contains('does not match pubspec.yaml version'));
+    expect(build, contains(r'"${GITHUB_REF_NAME:-}" != "v$v"'));
     expect(changelog, contains('\n## $version\n'), reason: 'CHANGELOG.md has a section for $version: the release notes');
     // the notes step reads the section by the version (## <version>)
-    expect(workflow, contains(r'''awk -v v="$VERSION" '/^## /{p = ($2 == v); next} p' src/CHANGELOG.md'''));
+    expect(publish, contains(r'''awk -v v="$version" '/^## /{p = ($2 == v); next} p' CHANGELOG.md'''));
   });
 }

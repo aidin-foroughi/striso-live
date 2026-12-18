@@ -2,7 +2,8 @@
 # (git tag -a v1.3.0 -m "Striso Live 1.3.0" && git push origin main v1.3.0). Tests first, then the
 # builds, then a GitHub Release with every asset, SHA-256 sums and the version's section of
 # CHANGELOG.md as its notes (generated notes when it has none). Run by hand (workflow_dispatch) it builds and
-# uploads the assets as workflow artifacts only, without a release.
+# uploads the assets as workflow artifacts only, without a release. The jobs' steps are
+# ci/release_build.sh (windows, macos) and ci/release.sh; ci/local.sh runs the builds before a push.
 #
 # Assets (<v> = the version):
 #   StrisoLive-<v>-windows-x64.zip      portable app (unzip, run StrisoLive.exe)
@@ -32,33 +33,18 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     defaults:
       run:
         shell: bash
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive # (packages/striso_audio/native/third_party/ioquay, with its miniaudio fork)
 
-      - name: Version (a tag must match pubspec.yaml)
-        id: version
-        run: |
-          v=$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)
-          [ -n "$v" ] || { echo "::error::no version in pubspec.yaml"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match pubspec.yaml version $v (expected v$v)"; exit 1
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      - name: Firmware source next to the app, for the cross-checks (optional)
-        continue-on-error: true
-        run: git clone --quiet --depth 1 --branch main https://github.com/aidin-foroughi/striso-control-firmware.git ../striso-control-firmware
-
       - name: unzip for the Flutter setup (the Windows image's bash has none; a Flutter not in the cache is unpacked with it)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
 
@@ -72,60 +58,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Firmware tools venv (config reference test)
-        run: |
-          t=../striso-control-firmware/tools
-          if [ ! -f "$t/requirements.txt" ]; then echo "no $t/requirements.txt: the config reference test will skip"; exit 0; fi
-          python -m venv "$t/.venv"
-          "$t/.venv/Scripts/python.exe" -m pip install --quiet -r "$t/requirements.txt"
-
-      - name: Test
-        run: |
-          flutter pub get
-          for p in packages/*/; do (cd "$p" && dart pub get); done
-          (cd packages/striso_core && dart test)
-          cmake -S packages/striso_audio/native -B build/striso_audio
-          cmake --build build/striso_audio --config Release
-          build/striso_audio/Release/striso_audio_check.exe --selftest "$RUNNER_TEMP"
-          (cd packages/striso_audio && dart test)
-          flutter analyze
-          (cd packages/striso_usb && dart analyze)
-          (cd packages/striso_audio && dart analyze)
-          flutter test
-
-      - name: Build
-        run: flutter build windows --release
-
-      - name: Smoke run (Virtual, no USB, hidden window)
+      - name: Inno Setup
         shell: pwsh
-        run: |
-          $env:STRISO_LIVE_HOME = "$env:RUNNER_TEMP\striso-live-smoke"
-          $p = Start-Process -FilePath build\windows\x64\runner\Release\StrisoLive.exe -ArgumentList '--smoke=5','--no-usb','--virtual' -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'smoke run did not quit' }
-          if ($p.ExitCode -ne 0) { throw "smoke run exit code $($p.ExitCode)" }
-          if (-not (Select-String -Path "$env:STRISO_LIVE_HOME\logs\striso-live.log" -Pattern 'smoke: ok')) { throw 'no smoke line' }
-          if (-not (Select-String -Path "$env:STRISO_LIVE_HOME\logs\striso-live.log" -Pattern 'audio: engine striso_audio')) { throw 'striso_audio.dll did not load' }
+        run: if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) { choco install innosetup -y --no-progress }
 
-      - name: Portable zip
-        shell: pwsh
-        run: ./tool/package_windows.ps1
-
-      - name: Installer (Inno Setup)
-        shell: pwsh
-        run: |
-          $inno = 'C:\Program Files (x86)\Inno Setup 6'
-          if (-not (Test-Path "$inno\ISCC.exe")) { choco install innosetup -y --no-progress }
-          & "$inno\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.version }}" tool\installer.iss
-          if ($LASTEXITCODE -ne 0) { throw "iscc failed: $LASTEXITCODE" }
-
-      - name: Fixed-name copy and check
-        run: |
-          v='${{ steps.version.outputs.version }}'
-          cp "dist/StrisoLive-$v-windows-x64.zip" dist/StrisoLive-windows-x64.zip
-          ls -l dist
-          for f in "StrisoLive-$v-windows-x64.zip" "StrisoLive-$v-windows-setup.exe" StrisoLive-windows-x64.zip; do
-            [ -s "dist/$f" ] || { echo "::error::missing dist/$f"; exit 1; }
-          done
+      - name: version, tests, build, smoke run, zip and installer (ci/release_build.sh)
+        id: build
+        run: ci/release_build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -136,27 +75,13 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive # (packages/striso_audio/native/third_party/ioquay, with its miniaudio fork)
-
-      - name: Version (a tag must match pubspec.yaml)
-        id: version
-        run: |
-          v=$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)
-          [ -n "$v" ] || { echo "::error::no version in pubspec.yaml"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match pubspec.yaml version $v (expected v$v)"; exit 1
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      - name: Firmware source next to the app, for the cross-checks (optional)
-        continue-on-error: true
-        run: git clone --quiet --depth 1 --branch main https://github.com/aidin-foroughi/striso-control-firmware.git ../striso-control-firmware
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
@@ -168,64 +93,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Firmware tools venv (config reference test)
-        run: |
-          t=../striso-control-firmware/tools
-          if [ ! -f "$t/requirements.txt" ]; then echo "no $t/requirements.txt: the config reference test will skip"; exit 0; fi
-          python -m venv "$t/.venv"
-          "$t/.venv/bin/python" -m pip install --quiet -r "$t/requirements.txt"
-
-      - name: Test
-        run: |
-          flutter pub get
-          for p in packages/*/; do (cd "$p" && dart pub get); done
-          (cd packages/striso_core && dart test)
-          sh packages/striso_audio/native/build_macos.sh --selftest
-          (cd packages/striso_audio && dart test)
-          flutter analyze
-          (cd packages/striso_usb && dart analyze)
-          (cd packages/striso_audio && dart analyze)
-          flutter test
-
-      - name: libusb, universal (arm64 + x86_64)
-        run: |
-          set -e
-          cd "$RUNNER_TEMP"
-          curl -fsSL -o libusb.tar.bz2 "https://github.com/libusb/libusb/releases/download/v${LIBUSB_VERSION}/libusb-${LIBUSB_VERSION}.tar.bz2"
-          tar xjf libusb.tar.bz2
-          cd "libusb-${LIBUSB_VERSION}"
-          ./configure --disable-dependency-tracking --disable-static --prefix="$RUNNER_TEMP/libusb" \
-            CFLAGS="-arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -O2" LDFLAGS="-arch arm64 -arch x86_64 -mmacosx-version-min=11.0"
-          make -j4
-          make install
-          lipo -archs "$RUNNER_TEMP/libusb/lib/libusb-1.0.0.dylib"
-
-      - name: Build (universal)
-        run: flutter build macos --release
-
-      - name: Package (striso_audio and libusb in the bundle, ad hoc signature, zip and dmg)
-        run: sh tool/package_macos.sh "$RUNNER_TEMP/libusb/lib/libusb-1.0.0.dylib"
-
-      - name: Smoke run (Virtual, no USB)
-        # not yet run on a macOS runner: does not block the release until it has proven itself
-        continue-on-error: true
-        run: |
-          export STRISO_LIVE_HOME="$RUNNER_TEMP/striso-live-smoke"
-          "build/macos/Build/Products/Release/Striso Live.app/Contents/MacOS/Striso Live" --smoke=5 --no-usb --virtual &
-          pid=$!
-          for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          if kill -0 "$pid" 2>/dev/null; then kill "$pid"; echo "::error::smoke run did not quit"; exit 1; fi
-          wait "$pid"
-          grep 'smoke: ok' "$STRISO_LIVE_HOME/logs/striso-live.log"
-
-      - name: Fixed-name copy and check
-        run: |
-          v='${{ steps.version.outputs.version }}'
-          cp "dist/StrisoLive-$v-macos.zip" dist/StrisoLive-macos.zip
-          ls -l dist
-          for f in "StrisoLive-$v-macos.zip" "StrisoLive-$v-macos.dmg" StrisoLive-macos.zip; do
-            [ -s "dist/$f" ] || { echo "::error::missing dist/$f"; exit 1; }
-          done
+      - name: version, tests, libusb, build (universal), zip and dmg, smoke run (ci/release_build.sh)
+        id: build
+        run: ci/release_build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -238,22 +108,16 @@ jobs:
   release:
     needs: [windows, macos]
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: src
-          sparse-checkout: CHANGELOG.md
+          sparse-checkout: |
+            ci
+            CHANGELOG.md
           sparse-checkout-cone-mode: false
-
-      - name: Notes (the version's section of CHANGELOG.md)
-        env:
-          VERSION: ${{ needs.windows.outputs.version }}
-        run: |
-          awk -v v="$VERSION" '/^## /{p = ($2 == v); next} p' src/CHANGELOG.md > notes.md || true
-          echo "notes: $(wc -l < notes.md) lines"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -261,28 +125,8 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Checksums
-        working-directory: dist
-        run: |
-          for f in StrisoLive-windows-x64.zip StrisoLive-macos.zip; do sha256sum "$f" > "$f.sha256"; done
-          sha256sum StrisoLive-* | grep -v '\.sha256$' > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -l
-
-      - name: GitHub Release
+      - name: notes, checksums, the GitHub Release (ci/release.sh)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.windows.outputs.version }}
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "release $TAG exists: replacing its assets"
-            gh release upload "$TAG" dist/* --clobber
-          else
-            if [ -s notes.md ]; then
-              gh release create "$TAG" dist/* --verify-tag --title "Striso Live $VERSION" --notes-file notes.md
-            else
-              gh release create "$TAG" dist/* --verify-tag --title "Striso Live $VERSION" --generate-notes
-            fi
-          fi
+        run: ci/release.sh "${{ github.ref_name }}" "${{ needs.windows.outputs.version }}"
