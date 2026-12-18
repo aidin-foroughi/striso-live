@@ -87,11 +87,11 @@ void main() {
       expect(ctl.engineDir, '${dir.path}${sep}engines');
       await playVirtual(tester, ctl);
       final own = ctl.voices.length;
-      expect(ctl.moduleSlots, [for (var k = 2; k <= 6; k++) ModuleSlot(k, SlotState.empty)], reason: 'the firmware’s five slots, empty');
+      expect(ctl.moduleSlots, [for (var k = 0; k <= 14; k++) ModuleSlot(k, SlotState.empty)], reason: 'the firmware’s 15 slots, empty');
       ctl.setTab(AppTab.setup);
       await settle(tester, ms: 300);
       expect(find.text('Engines on Virtual'.toUpperCase()), findsOneWidget);
-      expect(find.byKey(const Key('slot-2')), findsOneWidget);
+      expect(find.byKey(const Key('slot-0')), findsOneWidget);
       expect(find.byKey(const Key('slots-add')), findsOneWidget);
 
       // Add an engine… (the dialog's result): into the library, onto Virtual, which starts again
@@ -107,17 +107,17 @@ void main() {
       expect(progress, [for (var n = 0; n < size; n += 4096) n, size], reason: 'the firmware’s progress, a piece at a time');
       expect(ctl.engineLibrary().map((p) => p.name), ['accordion']);
       final slot = ctl.moduleSlots!.first;
-      expect((slot.slot, slot.state, slot.id, slot.version, slot.abi), (2, SlotState.ok, 'accordion', version, abi));
+      expect((slot.slot, slot.state, slot.id, slot.version, slot.abi), (0, SlotState.ok, 'accordion', version, abi));
       expect(slot.bytes, greaterThan(0));
       expect(ctl.voices.skip(own).map((v) => v.name), [for (final p in presets) 'accordion:$p'], reason: 'its presets, after the built-in voices');
       expect(ctl.voiceName, 'accordion:${presets.first}');
-      expect(ctl.moduleNote?.text, 'accordion $version is in slot 2; Virtual started again with it');
+      expect(ctl.moduleNote?.text, 'accordion $version is in slot 0; Virtual started again with it');
       expect(find.text('accordion $version'), findsOneWidget);
       expect(find.byKey(const Key('put-accordion')), findsOneWidget, reason: 'the library, to put it on again');
 
       // the board faulted in the module (the firmware's fault record): its slot kept, disabled with
       // the firmware's words, and no voices of it once Virtual starts again
-      await tester.runAsync(() async => expect(ctl.virtual.instrument!.board.testHook(svTestModuleFault, 2), 0));
+      await tester.runAsync(() async => expect(ctl.virtual.instrument!.board.testHook(svTestModuleFault, 0), 0));
       expect(await run(tester, ctl.useBuild(ctl.virtual.libPath!)), isTrue);
       await waitFor(tester, () => ctl.dot == Dot.virtual && !ctl.listsLoading);
       await settle(tester, ms: 300);
@@ -136,18 +136,18 @@ void main() {
       expect(find.byKey(const Key('slots-note')), findsOneWidget);
       expect(ctl.moduleSlots!.where((s) => s.holdsEngine).map((s) => s.id), ['accordion'], reason: 'nothing put on');
 
-      // erase slot 2 (confirmed): Virtual starts again without the accordion
-      await tester.ensureVisible(find.byKey(const Key('erase-2')));
+      // erase slot 0 (confirmed): Virtual starts again without the accordion
+      await tester.ensureVisible(find.byKey(const Key('erase-0')));
       await settle(tester, ms: 200);
-      await tester.tap(find.byKey(const Key('erase-2')));
+      await tester.tap(find.byKey(const Key('erase-0')));
       await settle(tester, ms: 300);
-      expect(find.text('Erase slot 2?'), findsOneWidget);
+      expect(find.text('Erase slot 0?'), findsOneWidget);
       await tester.tap(find.byKey(const Key('dlg-erase-go')));
-      await waitFor(tester, () => ctl.moduleNote?.text.startsWith('Slot 2 erased') == true, ms: 20000, step: 5);
+      await waitFor(tester, () => ctl.moduleNote?.text.startsWith('Slot 0 erased') == true, ms: 20000, step: 5);
       await waitFor(tester, () => ctl.dot == Dot.virtual && !ctl.listsLoading);
       expect(ctl.voices.length, own);
       expect(ctl.moduleSlots!.first.state, SlotState.empty);
-      expect(ctl.moduleNote?.text, 'Slot 2 erased (accordion); Virtual started again without it');
+      expect(ctl.moduleNote?.text, 'Slot 0 erased (accordion); Virtual started again without it');
       await finish(tester, ctl);
       await tester.runAsync(() async {
         try {
