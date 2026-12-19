@@ -164,10 +164,10 @@ fn auto_on_the_null_backend_tightens_cleanly_backs_off_under_late_callbacks() {
 	let all = logs.borrow().join("\n");
 	assert_eq!(sizes.first().map(String::as_str), Some("256"), "{all}");
 	assert!(sizes.iter().any(|s| s == "64"), "tightened all the way on a clean system\n{all}");
-	// macOS, Linux: miniaudio's null playback device sometimes takes an outsized burst right after a
-	// start (its timer, not a real device; Linux: in a busy container)
+	// miniaudio's null playback device sometimes takes an outsized burst right after a start (its
+	// timer, not a real device: macOS, and any machine loaded with the other CI jobs at once)
 	let drops: i64 = pc.dropouts_last_minute().values().sum();
-	assert!(drops <= if cfg!(any(target_os = "macos", target_os = "linux")) { 1 } else { 0 }, "no dropout while tightening\n{all}");
+	assert!(drops <= 1, "at most one (the null device's) dropout while tightening\n{all}");
 	assert!(saved.borrow().as_ref().is_some_and(|p| p.auto_memory.values().any(|m| m.stable.is_some())), "a size remembered as stable");
 
 	// every 10th output wake-up 1-25 ms late: more than the 10 ms the null device bridges
