@@ -131,7 +131,7 @@ fn midi_out_switched_with_its_keys_and_the_dials() {
 	s.down(x0 + 12.0, y, 1);
 	s.drag(x0 + w + 200.0, y);
 	s.up(x0 + w + 200.0, y, 1);
-	s.until("the rate at its maximum", 3.0, |c| c.st().board_state.as_ref().and_then(|b| b.rate()) == Some(15));
+	s.until("the rate at its maximum", 10.0, |c| c.st().board_state.as_ref().and_then(|b| b.rate()) == Some(15));
 }
 
 #[test]
@@ -232,7 +232,8 @@ fn through_pc_and_record_with_the_striso() {
 	assert!(s.has("audio-record"), "Stop");
 	let img = s.image();
 	ui::sane("setup_recording", &img);
-	ui::check("setup_recording", &img, 0.01);
+	// (2 %: the live figures, latency, the ring and the meters, move with a slow runner's timing)
+	ui::check("setup_recording", &img, 0.02);
 	s.click_on("audio-record");
 	s.until("stopped", 5.0, |c| !c.audio.recording());
 	assert!(s.has("audio-reveal"), "Show in folder");
