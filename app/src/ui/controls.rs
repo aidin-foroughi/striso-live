@@ -408,7 +408,9 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.bg(c(if hover { theme::BG3 } else { theme::BG2 }))
 			.when(!enabled, |el| el.opacity(0.35))
-			.child(text(div(), theme::BODY, theme::TEXT1).flex_shrink(1.0).min_w_0().whitespace_nowrap().truncate().child(label.to_string()))
+			.child(
+				text(div(), theme::BODY, theme::TEXT1).flex_shrink(1.0).min_w_0().whitespace_nowrap().truncate().child(label.to_string()),
+			)
 			.child(icons::icon(Icon::ChevronDown, theme::TEXT3, 16.0));
 		if let Some(w) = width {
 			el = el.w(px(w));
