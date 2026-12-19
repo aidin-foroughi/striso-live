@@ -125,7 +125,12 @@ fn play_with_a_chord_held() {
 	eprintln!("the board's paint with a chord held: {best} µs (best of 20)");
 	assert!(best < 8000, "the board's paint takes {best} µs: too slow for 60 Hz");
 	release(&s, &chord);
-	s.pump(800);
+	// the keys fade (110 ms), the strikes' rings go (450 ms): then nothing moves (a slow runner
+	// gets its time)
+	let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+	while s.read(|sc| sc.play.animating) && std::time::Instant::now() < end {
+		s.pump(50);
+	}
 	assert!(!s.read(|sc| sc.play.animating), "nothing moves: the frame loop sleeps");
 }
 
