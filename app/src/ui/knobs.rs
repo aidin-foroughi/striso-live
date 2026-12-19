@@ -8,7 +8,15 @@ use super::Screen;
 
 impl Screen {
 	/// a knob for parameter `p` of target `t`, `size` px; `enable`: the effect's on/off it depends on
-	pub fn knob(&mut self, _t: i32, _p: &Param, _size: f32, _enable: Option<&Param>, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+	pub fn knob(
+		&mut self,
+		_t: i32,
+		_p: &Param,
+		_size: f32,
+		_enable: Option<&Param>,
+		_window: &mut Window,
+		_cx: &mut Context<Self>,
+	) -> AnyElement {
 		div().into_any_element()
 	}
 

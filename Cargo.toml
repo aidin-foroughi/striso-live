@@ -15,7 +15,7 @@ resolver = "3"
 members = ["crates/striso-proto", "crates/striso-usb", "crates/striso-virtual", "crates/striso-audio", "crates/striso-bench", "crates/live-gen", "app"]
 
 [workspace.package]
-version = "1.4.0"
+version = "1.3.0"
 edition = "2024"
 publish = false
 

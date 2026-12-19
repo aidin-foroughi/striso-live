@@ -6,6 +6,13 @@ Needs board firmware v2.2.4-338-93 or newer (next5 1532ce2: the key layout StcG,
 the dials StcT, the voice keys, the engine slots, Mono, midikey). Voices are selected only with
 StcW, so with an older firmware voice changes don't go through. There is no fallback for it.
 
+- **Rust and GPUI instead of Flutter.** The whole app is Rust now: the UI on GPUI (the same look,
+  DESIGN.md), the protocol, the session and the controller in crates of their own, USB on nusb
+  (WinUSB, IOKit) instead of libusb, the virtual board and the audio library behind Rust FFI (the
+  audio library itself, C on ioquay, is unchanged). The app is about a third of the Flutter one's
+  size, starts faster and sits idle. macOS builds with the Command Line Tools alone (no Xcode), and
+  the app builds on Linux too.
+
 - **The keys as the board reports them.** The board view, the note names, the tuning labels, the
   chord readout and the key equalizer take the keys from the firmware's key layout (StcG): which
   button each key is, its place and its name. The app keeps no copy of the firmware's tables; it

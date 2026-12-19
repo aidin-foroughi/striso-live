@@ -375,6 +375,12 @@ impl Screen {
 		tip(el, lines.join("\n")).into_any_element()
 	}
 
+	/// The window's own buttons where the app draws them (Windows, Linux), `height` tall, at the
+	/// right end of a bar (the header's, stage mode's strip); nothing where the OS draws its own.
+	pub fn window_controls(&mut self, height: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		self.chrome.draws_controls.then(|| self.caption_buttons(height, window, cx))
+	}
+
 	/// Minimize, maximize or restore, close: `height` tall, flush with the window's corner. On
 	/// Windows the OS's own buttons are under them (its hit test), so Windows acts and shows its snap
 	/// layouts on maximize; elsewhere the app does. Not Tab stops, as the OS's are not.

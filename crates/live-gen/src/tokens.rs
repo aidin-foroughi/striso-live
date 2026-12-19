@@ -88,8 +88,13 @@ pub fn rust(t: &Tokens) -> String {
 	b += "\n// type\n";
 	let ty = obj(&t["type"], "type");
 	for (k, v) in ty.iter().filter(|(_, v)| v.is_string()) {
-		writeln!(b, "pub const {}: &str = {:?};", if k == "family" { "FAMILY".to_string() } else { screaming(k) }, v.as_str().unwrap_or(""))
-			.unwrap();
+		writeln!(
+			b,
+			"pub const {}: &str = {:?};",
+			if k == "family" { "FAMILY".to_string() } else { screaming(k) },
+			v.as_str().unwrap_or("")
+		)
+		.unwrap();
 	}
 	for (k, v) in ty.iter().filter(|(_, v)| v.is_object()) {
 		let s = obj(v, k);

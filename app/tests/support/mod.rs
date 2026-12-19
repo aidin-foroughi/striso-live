@@ -40,7 +40,8 @@ pub fn need_virtual(test: &str) -> Option<PathBuf> {
 
 /// A virtual board on its own clock.
 pub fn start_board(lib: &std::path::Path) -> VirtualBoard {
-	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), ..BoardOptions::default() }).expect("a virtual board");
+	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), ..BoardOptions::default() })
+		.expect("a virtual board");
 	b.start_realtime(0);
 	b
 }
@@ -156,7 +157,12 @@ pub struct Rig {
 	pub store: Rc<Store>,
 	pub ctl: Rc<AppController>,
 	pub tmp: tempfile::TempDir,
+	/// one app at a time in a test process: an app switching builds lets go of a library (the
+	/// process's) another test's board may run on, as the one app the real process has never meets
+	_one: std::sync::MutexGuard<'static, ()>,
 }
+
+static ONE_APP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct RigOptions {
 	/// a Striso on USB (the virtual board)
@@ -180,16 +186,30 @@ pub struct RigOptions {
 
 impl Default for RigOptions {
 	fn default() -> Self {
-		Self { usb: false, disconnected: true, through: false, on_disk: false, options: AppOptions::default(), intent: None, scripted: None, store: None, absent: false }
+		Self {
+			usb: false,
+			disconnected: true,
+			through: false,
+			on_disk: false,
+			options: AppOptions::default(),
+			intent: None,
+			scripted: None,
+			store: None,
+			absent: false,
+		}
 	}
 }
 
 impl Rig {
 	pub fn new(lib: PathBuf, o: RigOptions) -> Self {
+		let one = ONE_APP.lock().unwrap_or_else(|e| e.into_inner());
 		let m = ManualRuntime::new();
 		let rt = m.rt();
 		let tmp = tempfile::tempdir().expect("a temp dir");
-		let store = o.store.clone().unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
+		let store = o
+			.store
+			.clone()
+			.unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
 		if let Some(i) = o.intent {
 			store.set("usbIntent", i);
 		} else if o.disconnected && o.store.is_none() {
@@ -218,7 +238,7 @@ impl Rig {
 		if o.through {
 			ctl.audio.set_through(true);
 		}
-		Self { m, rt, lib, board, usb, audio, midi, store, ctl, tmp }
+		Self { m, rt, lib, board, usb, audio, midi, store, ctl, tmp, _one: one }
 	}
 
 	/// `ms` of the app's fake time, never ahead of real time (at most `step` a step): the client's
