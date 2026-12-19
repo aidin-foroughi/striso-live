@@ -274,7 +274,7 @@ impl Screen {
 		if !label.is_empty() {
 			el = el.child(text(div(), theme::BODY.weight(500), fg).whitespace_nowrap().truncate().child(label.to_string()));
 		}
-		el = self.hoverable(el, &sid, cx);
+		el = self.hoverable(el, &sid, cx).relative().child(self.mark(&sid));
 		el = tip(el, tooltip.to_string());
 		if let Some(f) = on.clone() {
 			el = el.cursor_pointer().on_click(cx.listener(move |s: &mut Screen, _, window, cx| {
@@ -367,6 +367,7 @@ impl Screen {
 		if let Some(l) = label {
 			el = el.child(text(div(), theme::BODY, theme::TEXT2).whitespace_nowrap().child(l.to_string()));
 		}
+		el = el.relative().child(self.mark(id));
 		el = tip(el, tooltip.to_string());
 		if let Some(f) = press.clone() {
 			el = el.cursor_pointer().on_click(cx.listener(move |s: &mut Screen, _, window, cx| {
@@ -415,7 +416,7 @@ impl Screen {
 		if let Some(w) = width {
 			el = el.w(px(w));
 		}
-		el = self.hoverable(el, &sid, cx);
+		el = self.hoverable(el, &sid, cx).child(self.mark(&sid));
 		el = tip(el, tooltip.to_string());
 		let open: Act = {
 			let sid = sid.clone();
@@ -502,7 +503,7 @@ impl Screen {
 		if !it.trailing.is_empty() {
 			row = row.child(text(div(), theme::SMALL, theme::TEXT3).flex_none().child(it.trailing.clone()));
 		}
-		row = self.hoverable(row, &sid, cx);
+		row = self.hoverable(row, &sid, cx).relative().child(self.mark(&sid));
 		if it.enabled
 			&& let Some(f) = it.on
 		{

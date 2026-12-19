@@ -66,6 +66,11 @@ pub struct Shot {
 /// The app's screen at `w` x `h` over a new controller (started), with Virtual's library `lib`.
 pub fn open(lib: Option<&PathBuf>, w: f32, h: f32) -> Shot {
 	let (rt, ctl, audio) = controller(lib);
+	open_on(rt, ctl, audio, w, h)
+}
+
+/// The app's screen at `w` x `h` over a controller made by the test (started here).
+pub fn open_on(rt: RealRuntime, ctl: Rc<AppController>, audio: Rc<FakeAudioBackend>, w: f32, h: f32) -> Shot {
 	let mut cx =
 		HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
 	cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(theme::INTER)]).expect("Inter");
@@ -97,7 +102,12 @@ impl Shot {
 	/// `ms` of real time: the controller and the board run, then a frame is drawn
 	pub fn pump(&mut self, ms: u64) {
 		let end = Instant::now() + Duration::from_millis(ms);
+		let mut last = Instant::now();
 		loop {
+			// (GPUI's own timers, on its test clock, keep pace with real time)
+			let now = Instant::now();
+			self.cx.advance_clock(now - last);
+			last = now;
 			self.rt.run_until_stalled();
 			let screen = self.screen.clone();
 			self.cx.update(|cx| screen.update(cx, |s, cx| s.tick(cx)));
@@ -121,6 +131,9 @@ impl Shot {
 	}
 
 	pub fn draw(&mut self) {
+		// (the controls' marks are this frame's)
+		let screen = self.screen.clone();
+		self.cx.update(|cx| screen.read(cx).layout.borrow_mut().clear());
 		for _ in 0..2 {
 			self.cx
 				.update_window(self.window, |_, window, cx| {
@@ -219,6 +232,58 @@ impl Shot {
 	pub fn focused(&mut self) -> Option<String> {
 		let screen = self.screen.clone();
 		self.cx.update_window(self.window, |_, window, cx| screen.read(cx).focused(window).map(|s| s.to_string())).expect("the window")
+	}
+
+	/// where a control (by its id: a button's, a toggle's, a select's, a knob's) was last drawn
+	pub fn bounds(&mut self, id: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+		let screen = self.screen.clone();
+		self.cx.update(|cx| screen.read(cx).layout.borrow().get(id).copied())
+	}
+
+	/// whether a control was drawn in the last frame
+	pub fn has(&mut self, id: &str) -> bool {
+		self.bounds(id).is_some()
+	}
+
+	/// the centre of a control (it must have been drawn)
+	pub fn centre(&mut self, id: &str) -> (f32, f32) {
+		let b = self.bounds(id).unwrap_or_else(|| panic!("no control {id} on the screen"));
+		(f32::from(b.origin.x + b.size.width / 2.0), f32::from(b.origin.y + b.size.height / 2.0))
+	}
+
+	/// a click on a control, by its id
+	pub fn click_on(&mut self, id: &str) {
+		let (x, y) = self.centre(id);
+		self.click(x, y);
+	}
+
+	/// a press with modifiers (Alt+click, Shift+drag)
+	pub fn down_with(&mut self, x: f32, y: f32, modifiers: Modifiers) {
+		let position = point(px(x), px(y));
+		self.hover(x, y);
+		self.input(PlatformInput::MouseDown(MouseDownEvent {
+			button: MouseButton::Left,
+			position,
+			modifiers,
+			click_count: 1,
+			first_mouse: false,
+		}));
+	}
+
+	/// the open dialog's title, if one is open
+	pub fn dialog(&mut self) -> Option<String> {
+		self.read(|s| s.dialog.as_ref().map(|d| d.title.clone()))
+	}
+
+	/// presses the open dialog's `n`-th button, as a click on it does
+	pub fn dialog_action(&mut self, n: usize) {
+		let screen = self.screen.clone();
+		let f = self
+			.cx
+			.update(|cx| screen.read(cx).dialog.as_ref().and_then(|d| d.actions.get(n).and_then(|a| a.2.clone())))
+			.expect("a dialog button");
+		self.cx.update_window(self.window, |_, window, cx| screen.update(cx, |s, cx| f(s, window, cx))).expect("the window");
+		self.pump(20);
 	}
 
 	pub fn image(&mut self) -> RgbaImage {
