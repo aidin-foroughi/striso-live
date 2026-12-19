@@ -214,8 +214,7 @@ fn through_pc_and_record_with_the_striso() {
 	assert!(s.ctl.audio.prefs().is_auto());
 	// a recording of 1:02
 	s.click_on("audio-record");
-	s.pump(200);
-	assert!(s.ctl.audio.recording(), "recording");
+	s.until("recording", 5.0, |c| c.audio.recording());
 	let path = audio.s().record_paths.last().cloned().expect("a file");
 	assert!(path.contains("Striso Live Recordings"), "{path}");
 	audio.run(48000 * 62, 0.3);
@@ -225,8 +224,7 @@ fn through_pc_and_record_with_the_striso() {
 	ui::sane("setup_recording", &img);
 	ui::check("setup_recording", &img, 0.01);
 	s.click_on("audio-record");
-	s.pump(300);
-	assert!(!s.ctl.audio.recording(), "stopped");
+	s.until("stopped", 5.0, |c| !c.audio.recording());
 	assert!(s.has("audio-reveal"), "Show in folder");
 	drop(s);
 	board.dispose();
