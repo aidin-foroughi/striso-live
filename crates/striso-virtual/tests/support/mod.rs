@@ -158,8 +158,18 @@ impl Drop for Booted {
 	}
 }
 
+/// A board on `module_store` (None: a copy of the build's factory store, every engine installed).
 pub async fn boot(rt: &Rt, module_store: Option<String>) -> Booted {
-	let b = VirtualBoard::new(BoardOptions { module_store, ..Default::default() }).expect("a board");
+	boot_with(rt, BoardOptions { module_store, ..Default::default() }).await
+}
+
+/// A board whose engine slots are empty: strisy alone, the other engines' keys dark.
+pub async fn boot_empty(rt: &Rt) -> Booted {
+	boot_with(rt, BoardOptions { empty_slots: true, ..Default::default() }).await
+}
+
+pub async fn boot_with(rt: &Rt, o: BoardOptions) -> Booted {
+	let b = VirtualBoard::new(o).expect("a board");
 	b.start_realtime(0);
 	let c = connect(rt, &b).await;
 	Booted { b, c }

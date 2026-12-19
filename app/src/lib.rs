@@ -13,10 +13,12 @@
 //!   firmware_library.rs, engine_library.rs   the builds and engine packages on this computer
 //!   store.rs, app_log.rs the settings file and the log
 //!   usb.rs               the Striso's USB console on striso-usb (nusb)
+//!   board_smoke.rs       --board-smoke: the real board's check, unattended
 //!   gpui_rt.rs           the runtime the controller runs on in the app: GPUI's foreground executor
 //!   theme.rs             the design tokens (DESIGN.md; tokens.rs generated from design/tokens.json)
 //!   ui/                  the window and its screens
 pub mod app_log;
+pub mod board_smoke;
 pub mod controller;
 pub mod engine_library;
 pub mod firmware_library;

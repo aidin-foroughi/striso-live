@@ -69,13 +69,26 @@ pub struct BoardOptions {
 	/// The library (default: [`StrisoVirtualLib::load`]'s search).
 	pub lib_path: Option<String>,
 	/// The file that keeps the engine-module slots (sv_options.module_store); None: a temporary
-	/// one.
+	/// copy of the build's factory store (the board's install: every awva engine a module,
+	/// crate::factory), deleted with the board; a build without one: a temporary empty store.
 	pub module_store: Option<String>,
+	/// With `module_store` None: start on empty slots instead (strisy alone: a board whose engines
+	/// are not installed).
+	pub empty_slots: bool,
 }
 
 impl Default for BoardOptions {
 	fn default() -> Self {
-		Self { flash: None, drive_dir: None, port_key_held: false, serial: 1, boot_ms: 1000, lib_path: None, module_store: None }
+		Self {
+			flash: None,
+			drive_dir: None,
+			port_key_held: false,
+			serial: 1,
+			boot_ms: 1000,
+			lib_path: None,
+			module_store: None,
+			empty_slots: false,
+		}
 	}
 }
 
@@ -109,6 +122,8 @@ struct Inner {
 	lib: Arc<StrisoVirtualLib>,
 	b: Mutex<Handle>,
 	realtime: AtomicBool,
+	/// the temporary copy of the factory store this board runs on (deleted with it)
+	temp_store: Option<std::path::PathBuf>,
 }
 
 impl Drop for Inner {
@@ -118,6 +133,9 @@ impl Drop for Inner {
 			// SAFETY: the board is ours and no one else holds it (the last handle is going)
 			unsafe { (self.lib.f.destroy)(h.0) };
 			h.0 = std::ptr::null_mut();
+		}
+		if let Some(t) = &self.temp_store {
+			let _ = std::fs::remove_file(t);
 		}
 	}
 }
@@ -141,7 +159,22 @@ impl VirtualBoard {
 	/// Boots a board on a library already loaded (`o.lib_path` is not looked at).
 	pub fn on(lib: Arc<StrisoVirtualLib>, o: BoardOptions) -> Result<Self, BoardError> {
 		let drive = o.drive_dir.as_deref().and_then(c_path);
-		let store = o.module_store.as_deref().and_then(c_path);
+		// no store given: a copy of the factory store (the board's install), for this board
+		let mut temp_store = None;
+		let mut module_store = o.module_store.clone();
+		if module_store.is_none()
+			&& !o.empty_slots
+			&& let Some(f) = crate::factory::factory_store(std::path::Path::new(lib.path()))
+		{
+			static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+			let n = N.fetch_add(1, Ordering::Relaxed);
+			let t = std::env::temp_dir().join(format!("striso_virtual_store_{}_{n}.bin", std::process::id()));
+			if crate::factory::sparse_copy(&f, &t).is_ok() {
+				module_store = Some(t.to_string_lossy().into_owned());
+				temp_store = Some(t);
+			}
+		}
+		let store = module_store.as_deref().and_then(c_path);
 		let opts = SvOptions {
 			size: std::mem::size_of::<SvOptions>() as u32,
 			flash: o.flash.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -157,9 +190,12 @@ impl VirtualBoard {
 		// SAFETY: the options and what they point to live for the call (sv_create copies them)
 		let b = unsafe { (lib.f.create)(&opts) };
 		if b.is_null() {
+			if let Some(t) = &temp_store {
+				let _ = std::fs::remove_file(t);
+			}
 			return Err(BoardError::Create(lib.last_error()));
 		}
-		Ok(Self(Arc::new(Inner { lib, b: Mutex::new(Handle(b)), realtime: AtomicBool::new(false) })))
+		Ok(Self(Arc::new(Inner { lib, b: Mutex::new(Handle(b)), realtime: AtomicBool::new(false), temp_store })))
 	}
 
 	pub fn lib(&self) -> &Arc<StrisoVirtualLib> {

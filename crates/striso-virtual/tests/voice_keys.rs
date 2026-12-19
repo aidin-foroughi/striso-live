@@ -6,7 +6,7 @@
 mod support;
 
 use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY};
-use support::{boot, run};
+use support::{boot, boot_empty, run};
 
 #[test]
 fn voice_keys_on_the_virtual_board_put_on_a_key_clear_it_its_factory_engine_refusals() {
@@ -47,5 +47,59 @@ fn voice_keys_on_the_virtual_board_put_on_a_key_clear_it_its_factory_engine_refu
 			*c.get_key_layout().await.expect("the layout").key_ids.iter().find(|id| vk0.get(**id).is_none()).expect("a plain key");
 		assert_eq!(c.assign_voice_key(not_a_voice_key, 0).await.expect("a reply").why.as_deref(), Some("key"));
 		assert_eq!(c.assign_voice_key(free, voices.len() as i32 + 100).await.expect("a reply").why.as_deref(), Some("entry"));
+	});
+}
+
+/// A board whose engine slots are empty (no module installed): strisy, built in, is its one engine;
+/// every voice key of another engine is dark (a key without an engine) and has no entries.
+#[test]
+fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
+	let _g = support::serial();
+	need_library!();
+	run(|rt| async move {
+		let s = boot_empty(&rt).await;
+		let c = &s.c;
+		let voices = c.list_voices().await;
+		assert!(!voices.is_empty(), "strisy's voices");
+		assert!(voices.iter().all(|v| v.engine == "strisy"), "{voices:?}");
+		let vk = c.get_voice_keys().await.expect("the voice keys");
+		// a factory key whose engine isn't installed is a key without one (the firmware's
+		// voice_key_find: "empty", its engine still named), not "missing"
+		let dark: Vec<_> = vk.slots.iter().filter(|k| !k.plays() && k.engine.is_some()).collect();
+		assert!(dark.len() >= 8, "the other engines' keys are dark: {:?}", vk.slots);
+		assert!(dark.iter().all(|k| k.empty() && k.engine.as_deref() != Some("strisy")), "{dark:?}");
+		assert!(vk.slots.iter().any(|k| k.plays() && k.engine.as_deref() == Some("strisy")), "strisy's key plays");
+		if let Some(slots) = c.list_module_slots().await {
+			assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
+		}
+		// strisy's voice has no parameters of its own (its sound is the effects'); the rest are there
+		assert_eq!(c.get_params(0).await.map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
+		for t in 1..4 {
+			assert!(c.get_params(t).await.is_some_and(|p| p.complete && !p.params.is_empty()), "target {t}'s parameters");
+		}
+		support::shut_down(s).await;
+	});
+}
+
+/// The factory store: every engine of the board's install, each in its slot.
+#[test]
+fn the_factory_store_every_engine_installed() {
+	let _g = support::serial();
+	need_library!();
+	run(|rt| async move {
+		let s = boot(&rt, None).await;
+		let c = &s.c;
+		let engines: std::collections::BTreeSet<String> = c.list_voices().await.into_iter().map(|v| v.engine).collect();
+		if engines.len() == 1 {
+			eprintln!("skipped: this build has no factory store beside it");
+			support::shut_down(s).await;
+			return;
+		}
+		for e in ["strisy", "va", "modal", "bowed", "wind", "ep", "brass", "accordion", "clarinet", "reed", "sine"] {
+			assert!(engines.contains(e), "{e} in {engines:?}");
+		}
+		let vk = c.get_voice_keys().await.expect("the voice keys");
+		assert!(!vk.slots.iter().any(|k| k.missing()), "no key dark: {:?}", vk.slots);
+		support::shut_down(s).await;
 	});
 }

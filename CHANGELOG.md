@@ -13,6 +13,14 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   size (19 MB against 39 MB), shows its window in 0.4 s instead of 1.3 to 1.6 s, uses about half
   the memory and a tenth of the CPU while idle. macOS builds with the Command Line Tools alone (no
   Xcode), and the app builds on Linux too.
+- **strisy built in, every other engine installed.** Virtual starts on a copy of the factory store
+  its firmware build ships (every awva engine in the board's slots, as the board leaves the
+  factory), made once and kept from then on as the board's slots are. A board whose slots are empty
+  plays strisy alone: the other engines' voice keys stay dark, and the voice key editor names the
+  engine that isn't installed.
+- **`--board-smoke`.** The real board's check in seconds, unattended: connect, the connect time,
+  the firmware, the voice, preset, parameter and slot counts, the console's round trips, a clean
+  disconnect, exit 0 or 1.
 
 - **The keys as the board reports them.** The board view, the note names, the tuning labels, the
   chord readout and the key equalizer take the keys from the firmware's key layout (StcG): which

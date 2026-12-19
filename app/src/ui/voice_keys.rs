@@ -24,6 +24,8 @@ pub fn voice_key_status(s: &VoiceKeySlot) -> String {
 		"ok" => format!("Plays {}{}.", e(), s.preset.as_ref().map_or(String::new(), |p| format!(", from {p}"))),
 		"preset" => format!("{} has no preset {}: the key starts on its first.", e(), s.preset.clone().unwrap_or_default()),
 		"missing" => format!("{} isn’t loaded. The key stays dark until it is.", e()),
+		// a factory key whose engine module isn't installed: the board names the engine, plays none
+		_ if s.engine.is_some() => format!("{} isn’t installed on the Striso. The key stays dark until it is.", e()),
 		_ => "No voice on this key.".into(),
 	}
 }
@@ -40,12 +42,12 @@ pub fn entry_for(ctl: &AppController, engine: &str) -> Option<i32> {
 }
 
 /// The voice keys in the order "Put on key…" offers them: free keys, keys whose engine isn't
-/// loaded, then the others; in key order within each.
+/// loaded or installed (dark), then the others; in key order within each.
 pub fn keys_to_offer(vk: &VoiceKeys) -> Vec<VoiceKeySlot> {
 	let rank = |s: &VoiceKeySlot| {
-		if s.empty() {
+		if s.empty() && s.engine.is_none() {
 			0
-		} else if s.missing() {
+		} else if !s.plays() {
 			1
 		} else {
 			2

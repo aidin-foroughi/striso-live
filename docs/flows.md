@@ -303,7 +303,13 @@ An awva engine reaches a board, Virtual or the Striso, in one way: as a package
 (`<id>-<slug>.awvapkg`, research/package_format.md) put into one of the board's engine slots
 over the console. The firmware checks it, keeps it in flash (Virtual: its module store file,
 `<app data>/virtual/module_store.bin`), and lists its voices after the built-in engines from the
-next start. Every board takes the same file: it carries the board's Cortex-M7 image and an image
+next start. strisy is the one engine built in; the rest come installed: a board leaves the
+factory with every awva engine in its slots, and Virtual's store starts as a copy of the factory
+store its build ships (`factory.store` beside the library, named in its manifest.json; macOS one
+per architecture). The copy is made once; from then on the store is the instrument's own, kept
+across builds as the board's slots are across firmware updates. A board whose slots are empty
+plays strisy alone: the voice keys of the other engines stay dark, and the editor says which
+engine isn't installed. Every board takes the same file: it carries the board's Cortex-M7 image and an image
 per computer Virtual runs on, and each takes its own. There is no other way in (the old
 `sv_options.engine_dir` folder and its `Stce` report are gone, with no dual path).
 

@@ -10,6 +10,13 @@
 //   --hidden             no window at all: the controller alone (GPUI's headless windowing; no
 //                        display needed, no Dock icon on macOS) — smoke runs on someone's machine
 //   --offscreen          the real window, placed out of sight and not focused (tool/window_alive.ps1)
+//   --board-smoke[=<s>]  the real board's check, unattended (no window, no audio: --hidden and
+//                        --no-audio implied): wait for the Striso on USB to connect (at most s
+//                        seconds, default 20), print the connect time, the firmware, the voice,
+//                        preset, parameter and slot counts and the console's round trips, then
+//                        disconnect cleanly and quit: exit 0 when it connected and answered, 1 when
+//                        not. It reads the board and changes nothing on it; the app's settings are
+//                        not touched (a store in memory), the log is the app's.
 // STRISO_LIVE_HOME: the app's folder (settings, logs, backups; default %APPDATA%\Striso Live,
 // ~/Library/Application Support/Striso Live). STRISO_LIVE_TIMING=1: the first frame's time on stderr.
 //
@@ -54,10 +61,19 @@ fn main() {
 	let t0 = Instant::now();
 	attach_console();
 	let args: Vec<String> = std::env::args().skip(1).collect();
-	let options = AppOptions::parse(&args);
+	let mut options = AppOptions::parse(&args);
 	let hidden = args.iter().any(|a| a == "--hidden");
 	let offscreen = args.iter().any(|a| a == "--offscreen");
 	let smoke: Option<f64> = args.iter().find_map(|a| a.strip_prefix("--smoke=")).and_then(|s| s.parse().ok());
+	let board_smoke: Option<f64> = args
+		.iter()
+		.find_map(|a| if a == "--board-smoke" { Some(20.0) } else { a.strip_prefix("--board-smoke=").and_then(|s| s.parse().ok()) });
+	let hidden = hidden || board_smoke.is_some();
+	if board_smoke.is_some() {
+		// the board's check: never the user's audio devices, never Virtual instead of the board
+		options.no_audio = true;
+		options.no_usb = false;
+	}
 	let timing = std::env::var_os("STRISO_LIVE_TIMING").is_some();
 
 	let home = app_support_dir();
@@ -92,7 +108,14 @@ fn main() {
 		}
 	};
 	let midi = audio.as_ref().and_then(|a| NativeMidiBackend::of(a.library())).map(|m| Rc::new(m) as Rc<dyn striso_audio::MidiBackend>);
-	let store = Rc::new(Store::open(home.join("settings.json")));
+	let store = Rc::new(if board_smoke.is_some() {
+		// the user's settings untouched (the check connects and lets go: "usbIntent" would change)
+		let s = Store::memory();
+		s.set("usbIntent", "connected");
+		s
+	} else {
+		Store::open(home.join("settings.json"))
+	});
 
 	let mut app = gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed);
 	if hidden {
@@ -153,6 +176,21 @@ fn main() {
 			}
 		})
 		.detach();
+		if let Some(limit) = board_smoke {
+			let c = ctl.clone();
+			cx.spawn(async move |_: &mut AsyncApp| {
+				let ok = striso_live::board_smoke::check(&c, limit, t0.elapsed(), &|l| {
+					println!("{l}");
+					app_log().info(&format!("board smoke: {l}"));
+				})
+				.await;
+				let _ = c.rt.timeout(Duration::from_secs(3), c.shutdown()).await;
+				c.dispose();
+				app_log().close();
+				std::process::exit(if ok { 0 } else { 1 });
+			})
+			.detach();
+		}
 		if let Some(s) = smoke {
 			let c = ctl.clone();
 			let q = quitting.clone();

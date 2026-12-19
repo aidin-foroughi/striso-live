@@ -3,7 +3,7 @@
 //! with any board. Its console is a Board like the Striso's; its sound renders in the output's
 //! callback (SoundRouting); MIDI controllers play it through its own USB-MIDI input
 //! (sv_midi_write). Its config flash is kept on this computer and boots the next one.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -139,9 +139,17 @@ struct RtInner {
 
 pub struct VirtualStrisoRuntime {
 	rt: Rt,
-	/// The file that keeps Virtual's engine-module slots (sv_options.module_store; None: a
-	/// temporary one per board, tests).
+	/// The file that keeps Virtual's engine-module slots (sv_options.module_store), as the board's
+	/// bank 2 keeps its across firmware updates: one for every build. Its first start makes it a
+	/// copy of the build's factory store (the board's install: every awva engine a module); from
+	/// then on it is the instrument's own (engines put on it, erased). None: a file in a temporary
+	/// folder of this runtime (tests), deleted with it.
 	pub module_store: Option<PathBuf>,
+	/// Start a build's store from its factory store (true); false: from empty slots, strisy alone
+	/// (a board none of whose engines is installed).
+	pub factory: Cell<bool>,
+	/// the temporary folder of `module_stores: None`
+	temp_stores: PathBuf,
 	/// Where the instrument's config flash is kept (None: not kept, tests).
 	pub flash_file: Option<PathBuf>,
 	log: Box<dyn Fn(&str)>,
@@ -159,9 +167,13 @@ impl VirtualStrisoRuntime {
 		module_store: Option<PathBuf>,
 		log: impl Fn(&str) + 'static,
 	) -> Self {
+		static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+		let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 		let s = Self {
 			rt,
 			module_store,
+			factory: Cell::new(true),
+			temp_stores: std::env::temp_dir().join(format!("striso-live-stores-{}-{n}", std::process::id())),
 			flash_file,
 			log: Box::new(log),
 			on_changed: RefCell::new(None),
@@ -169,6 +181,20 @@ impl VirtualStrisoRuntime {
 		};
 		s.select_library(lib_path, title);
 		s
+	}
+
+	/// The engine-slot store, made the first time from the factory store of the build whose
+	/// library is `lib` (unless [`Self::factory`] is off: empty slots).
+	pub fn store_of(&self, lib: &Path) -> PathBuf {
+		let store = self.module_store.clone().unwrap_or_else(|| self.temp_stores.join("module_store.bin"));
+		if self.factory.get() {
+			if !striso_virtual::seed_store(lib, &store) {
+				(self.log)(&format!("virtual: {} has no factory store: its engine slots start empty", lib.display()));
+			}
+		} else if let Some(d) = store.parent() {
+			let _ = std::fs::create_dir_all(d);
+		}
+		store
 	}
 
 	pub fn set_on_changed(&self, f: impl Fn() + 'static) {
@@ -287,17 +313,14 @@ impl VirtualStrisoRuntime {
 				None => {
 					let flash = me.read_flash();
 					let had_flash = flash.is_some();
-					let o = BoardOptions {
-						flash,
-						module_store: me.module_store.as_ref().map(|p| p.to_string_lossy().into_owned()),
-						..BoardOptions::default()
-					};
+					let store = me.store_of(Path::new(l.path()));
+					let o = BoardOptions { flash, module_store: Some(store.to_string_lossy().into_owned()), ..BoardOptions::default() };
 					let b = VirtualBoard::on(l.clone(), o).map_err(|e| VirtualError(e.to_string()))?;
 					b.start_realtime(0); // its own clock until the output takes it over
 					let inst = Rc::new(VirtualInstrument::new(b, me.rt.clone()));
 					me.inner.borrow_mut().instrument = Some(inst.clone());
 					(me.log)(&format!(
-						"virtual: {}, firmware {}{}{}",
+						"virtual: {}, firmware {}{}, engine slots in {}",
 						l.path(),
 						l.firmware_version(),
 						if had_flash {
@@ -305,7 +328,7 @@ impl VirtualStrisoRuntime {
 						} else {
 							String::new()
 						},
-						me.module_store.as_ref().map(|m| format!(", engine slots in {}", m.display())).unwrap_or_default()
+						store.display()
 					));
 					me.changed();
 					if !me.wait_back_now().await {
@@ -383,5 +406,11 @@ pub fn load_failure_reason(f: &LoadFailure) -> String {
 		LoadFailureKind::Quarantined => "kept in quarantine by macOS".into(),
 		LoadFailureKind::NotFound => "its library is gone".into(),
 		LoadFailureKind::Other => "does not load".into(),
+	}
+}
+
+impl Drop for VirtualStrisoRuntime {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.temp_stores);
 	}
 }

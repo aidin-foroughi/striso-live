@@ -459,3 +459,30 @@ fn presets_on_the_striso() {
 
 #[allow(dead_code)]
 fn needs_app_context<T: AppContext>(_: &T) {}
+
+/// A board whose engine slots are empty (Virtual on empty slots): strisy alone in the engine row,
+/// the other engines' voice keys dark, offered after the free keys.
+#[test]
+fn strisy_alone_the_other_keys_dark() {
+	let _g = lock();
+	let Some(lib) = ui::need_virtual("strisy_alone_the_other_keys_dark") else { return };
+	let (rt, ctl, audio) = ui::controller(Some(&lib));
+	ctl.virtual_rt.factory.set(false);
+	let mut s = ui::open_on(rt, ctl, audio, 1600.0, 1000.0);
+	s.play_virtual(&lib);
+	s.until("the voice keys read", 10.0, |c| !c.st().voice_keys.slots.is_empty());
+	assert!(bounds(&mut s, "engine-strisy").is_some(), "strisy's button");
+	for e in ["va", "modal", "bowed", "wind", "ep"] {
+		assert!(bounds(&mut s, &format!("engine-{e}")).is_none(), "no {e}: it isn't installed");
+	}
+	let vk = s.ctl.st().voice_keys.clone();
+	let order: Vec<(bool, bool)> = keys_to_offer(&vk).iter().map(|k| (k.engine.is_none(), k.plays())).collect();
+	let free = order.iter().take_while(|(none, _)| *none).count();
+	assert!(free > 0 && order[free..].iter().any(|(_, plays)| !plays), "the free keys, then the dark ones: {order:?}");
+	s.pump(200);
+	let img = s.image();
+	ui::sane("strisy-alone", &img);
+	let out = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/screens").join(ui::os());
+	std::fs::create_dir_all(&out).expect("the screens folder");
+	img.save(out.join("strisy-alone.png")).expect("a screenshot written");
+}

@@ -38,9 +38,15 @@ pub fn need_virtual(test: &str) -> Option<PathBuf> {
 	l
 }
 
-/// A virtual board on its own clock.
+/// A virtual board on its own clock, every engine of the build's factory store installed.
 pub fn start_board(lib: &std::path::Path) -> VirtualBoard {
-	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), ..BoardOptions::default() })
+	start_board_with(lib, false)
+}
+
+/// A virtual board on its own clock; `empty_slots`: none of its engine modules installed (strisy
+/// alone, the other engines' keys dark).
+pub fn start_board_with(lib: &std::path::Path, empty_slots: bool) -> VirtualBoard {
+	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), empty_slots, ..BoardOptions::default() })
 		.expect("a virtual board");
 	b.start_realtime(0);
 	b
@@ -182,6 +188,8 @@ pub struct RigOptions {
 	pub store: Option<Rc<Store>>,
 	/// the virtual board on USB starts unplugged
 	pub absent: bool,
+	/// the boards' engine slots empty (the Striso on USB and Virtual): strisy alone
+	pub empty_slots: bool,
 }
 
 impl Default for RigOptions {
@@ -196,6 +204,7 @@ impl Default for RigOptions {
 			scripted: None,
 			store: None,
 			absent: false,
+			empty_slots: false,
 		}
 	}
 }
@@ -215,7 +224,7 @@ impl Rig {
 		} else if o.disconnected && o.store.is_none() {
 			store.set("usbIntent", "off");
 		}
-		let board = o.usb.then(|| start_board(&lib));
+		let board = o.usb.then(|| start_board_with(&lib, o.empty_slots));
 		let usb = board.as_ref().map(|b| VirtualUsb::new(b.clone(), rt.clone()));
 		if let Some(u) = &usb {
 			u.present.set(!o.absent);
@@ -235,6 +244,7 @@ impl Rig {
 		d.backup_dir = Some(tmp.path().join("backups"));
 		d.random = Some(striso_proto::params::Random::new(7));
 		let ctl = AppController::new(d);
+		ctl.virtual_rt.factory.set(!o.empty_slots);
 		if o.through {
 			ctl.audio.set_through(true);
 		}

@@ -204,6 +204,11 @@ resets; Alt+click locks against Mutate.
 | `--offscreen` | the window, out of sight and not focused (`tool/window_alive.ps1`) |
 | `--smoke=<s>` | log a line and quit after s seconds |
 | `--no-audio` | no Through PC or Record (the audio library is not loaded) |
+| `--board-smoke[=<s>]` | the real board's check, unattended, in seconds: no window and no audio; waits for the Striso on USB to connect (at most s seconds, default 20), prints the connect time and its steps, the firmware, the voice, preset, parameter and engine-slot counts and the console's round trips (20 × `Stcy`), then disconnects and quits: exit 0, or 1 with the reason. It changes nothing on the board and leaves the app's settings alone |
+
+PowerShell: `& '.\Striso Live\StrisoLive.exe' --board-smoke | Out-Host; $LASTEXITCODE` (the pipe
+makes the shell wait for the app, a GUI program, and shows its lines); macOS:
+`"Striso Live.app/Contents/MacOS/Striso Live" --board-smoke; echo $?`.
 
 `STRISO_LIVE_HOME` moves the data folder (tests, smoke runs).
 

@@ -3,7 +3,9 @@
 # (striso_virtual), the firmware built for this PC. The zip for this platform comes from the
 # firmware main's latest green CI run (artifact virtual-<platform>: the firmware the app is
 # developed against), or with FIRMWARE_TAG from that release (checked against its SHA256SUMS); its
-# C API must be the one crates/striso-virtual wants. Then the tests on it, with the firmware source
+# C API must be the one crates/striso-virtual wants, and it must hold the factory store (the board's
+# install of the engine modules: the boards the tests start run on copies of it; a board on empty
+# slots, strisy alone, is a test of its own). Then the tests on it, with the firmware source
 # at the zip's commit and the native audio library built (null backend: no device is opened):
 # crates/striso-virtual's (the client, save, reset, audio) and the app's (its controller on Virtual
 # and as the USB Striso; the screens on Virtual against their goldens).
@@ -45,6 +47,8 @@ cat "$manifest"
 want="$(sed -n 's/^pub const SV_API_VERSION: i32 = \([0-9]*\);/\1/p' crates/striso-virtual/src/bindings.rs)"
 got="$(jq -r .api_version "$manifest")"
 [ "$got" = "$want" ] || { echo "ci: the firmware's striso_virtual has C API $got, crates/striso-virtual wants $want" >&2; exit 1; }
+[ "$(jq -r '.factory_store // {} | length' "$manifest")" -gt 0 ] ||
+  { echo "ci: the firmware's striso_virtual zip has no factory store (manifest.json factory_store)" >&2; exit 1; }
 lib="$(dirname "$manifest")/$(jq -r .library "$manifest")"
 if [ "$os" = windows ]; then lib="$(cygpath -m "$lib")"; fi
 export STRISO_VIRTUAL_LIB="$lib"

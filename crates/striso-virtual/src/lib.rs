@@ -6,6 +6,7 @@
 //! [`VirtualPlayer`] plays it by hand.
 pub mod bindings;
 pub mod board;
+pub mod factory;
 pub mod player;
 pub mod transport;
 
@@ -14,5 +15,6 @@ pub use bindings::{
 	SV_USB_ATTACHED, SV_USB_BOOTLOADER, SV_USB_DETACHED, StrisoVirtualLib, library_name, striso_virtual_candidates,
 };
 pub use board::{BoardError, BoardOptions, VirtualBoard, VirtualLeds, VirtualState};
+pub use factory::{factory_store, seed_store};
 pub use player::VirtualPlayer;
 pub use transport::{VirtualBoardTransport, WRITE_RETRY, WRITE_STALL, write_all, write_pieces};
