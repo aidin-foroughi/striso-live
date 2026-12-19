@@ -108,11 +108,8 @@ fn save_to_virtual_confirmed_and_its_status() {
 	assert!(s.ctl.st().saving || !s.ctl.st().save_status.text.is_empty(), "the save started");
 	assert!(!s.has("btn-save-board") || s.bounds("btn-save-board").is_some(), "Save stays on the screen (disabled while saving)");
 	s.until("the save's end", 40.0, |c| !c.st().saving && !c.st().save_status.cls.is_empty());
-	// (whether the board took it is the controller's tests' (tests/virtual_board.rs); here the
-	// screen shows the save's word, whatever it is)
 	let st = s.ctl.st().save_status.clone();
-	eprintln!("save: [{}] {}", st.cls, st.text);
-	assert!(!st.text.is_empty(), "the save's status shows");
+	assert!(st.text.starts_with("Saved and read back"), "the save's status: [{}] {}", st.cls, st.text);
 }
 
 #[test]
