@@ -408,7 +408,7 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.bg(c(if hover { theme::BG3 } else { theme::BG2 }))
 			.when(!enabled, |el| el.opacity(0.35))
-			.child(text(div(), theme::BODY, theme::TEXT1).flex_1().min_w_0().whitespace_nowrap().truncate().child(label.to_string()))
+			.child(text(div(), theme::BODY, theme::TEXT1).flex_shrink(1.0).min_w_0().whitespace_nowrap().truncate().child(label.to_string()))
 			.child(icons::icon(Icon::ChevronDown, theme::TEXT3, 16.0));
 		if let Some(w) = width {
 			el = el.w(px(w));
@@ -460,6 +460,11 @@ impl Screen {
 			.top_full()
 			.child(deferred(anchored().offset(point(px(0.0), px(4.0))).snap_to_window_with_margin(px(8.0)).child(list)).priority(2))
 			.into_any_element()
+	}
+
+	/// one row of a menu (a popover of one's own: "Put on key…")
+	pub fn menu_item_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {
+		self.menu_row(n, it, cx)
 	}
 
 	fn menu_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {
