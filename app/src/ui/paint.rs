@@ -4,8 +4,8 @@
 use std::f32::consts::PI;
 
 use gpui::{
-	App, Bounds, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, TextAlign,
-	TextRun, Window, point, px, quad, size,
+	App, Bounds, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, TextAlign, TextRun, Window,
+	point, px, quad, size,
 };
 
 use crate::theme::{self, c};
@@ -196,8 +196,10 @@ impl Painter<'_> {
 
 /// a line of text shaped in Inter (or `family`), at a weight
 pub fn shape(window: &mut Window, s: &str, size_px: f32, color: Hsla, weight: u16, family: &str) -> gpui::ShapedLine {
-	let mut font = gpui::font(SharedString::from(family.to_string()));
-	font.weight = FontWeight(weight as f32);
+	let mut font = theme::ui_font(weight);
+	if family != theme::FAMILY {
+		font.family = SharedString::from(family.to_string());
+	}
 	let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
 	window.text_system().shape_line(SharedString::from(s.to_string()), px(size_px), &[run], None)
 }
