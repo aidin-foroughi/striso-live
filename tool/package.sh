@@ -39,7 +39,8 @@ windows-x64)
   vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
   [ -x "$vswhere" ] || { echo "package.sh: no vswhere.exe (Visual Studio's C++ tools are needed)" >&2; exit 1; }
   for dll in msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll; do
-    f="$("$vswhere" -latest -products '*' -find "VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT/$dll" | tr -d '\r' | tail -1)"
+    # (every Visual Studio installed: Build Tools often come without the redistributable)
+    f="$("$vswhere" -all -products '*' -find "VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT/$dll" | tr -d '\r' | sort | tail -1)"
     [ -n "$f" ] || { echo "package.sh: the C++ runtime's $dll was not found (Visual Studio's redistributable)" >&2; exit 1; }
     cp "$(cygpath -u "$f")" "$b/"
   done
