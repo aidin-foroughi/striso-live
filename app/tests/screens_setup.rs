@@ -90,8 +90,7 @@ fn touch_sliders_and_the_key_equalizer() {
 	// the factor's buttons
 	let before = s.ctl.key_param(31).expect("a factor").value;
 	s.click_on("eq-plus");
-	s.pump(200);
-	assert!(s.ctl.key_param(31).expect("a factor").value > before, "× 2%");
+	s.until("× 2% on key 31", 5.0, move |c| c.key_param(31).is_some_and(|p| p.value > before));
 }
 
 #[test]
