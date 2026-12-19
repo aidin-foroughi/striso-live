@@ -57,11 +57,15 @@ impl Screen {
 				}
 			})
 		};
-		let strip = div().h(px(theme::STAGE_STRIP)).flex_none().relative().child(drag).child(
+		// (the window's own buttons at the strip's right end: shell, header.rs)
+		let room = if self.chrome.draws_controls { 3.0 * super::header::CAPTION_BUTTON + theme::S } else { theme::GUTTER };
+		let controls = self.window_controls(theme::STAGE_STRIP, window, cx);
+		let strip = div().h(px(theme::STAGE_STRIP)).flex_none().relative().child(drag).children(controls).child(
 			div()
 				.absolute()
 				.size_full()
-				.px(px(theme::GUTTER))
+				.pl(px(theme::GUTTER))
+				.pr(px(room))
 				.flex()
 				.items_center()
 				.child(pip(col, 6.0, hollow))

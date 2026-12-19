@@ -12,7 +12,6 @@ use striso_proto::params::Preset;
 use striso_proto::protocol::{Kind, Param};
 
 use super::board_view::{BoardAnim, MotionAnim, chord_colour, function_colour};
-use super::chrome::Dialog;
 use super::controls::{BtnKind, MenuItem, empty_note, micro, pip, tip};
 use super::icons::{self, Icon};
 use super::{Act, Screen, act};
@@ -96,24 +95,6 @@ pub fn fx_switch(fx: &[Param], p: &Param) -> Option<Param> {
 }
 
 impl Screen {
-	/// An invisible child that records where its parent (positioned) was drawn, by `id`, in
-	/// [`Screen::layout`]: the tests find what to click by it.
-	pub fn mark(&self, id: &str) -> AnyElement {
-		let layout = self.layout.clone();
-		let key: SharedString = id.to_string().into();
-		gpui::canvas(
-			|_, _, _| (),
-			move |b: gpui::Bounds<Pixels>, _, _: &mut Window, _: &mut gpui::App| {
-				layout.borrow_mut().insert(key.clone(), b);
-			},
-		)
-		.absolute()
-		.top_0()
-		.left_0()
-		.size_full()
-		.into_any_element()
-	}
-
 	pub(super) fn play_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let w = f32::from(window.viewport_size().width);
 		let menu = self.put_on_key_menu(window, cx);
@@ -493,7 +474,7 @@ impl Screen {
 	}
 
 	/// Save the current sound under a name.
-	pub fn save_sound_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+	pub fn save_sound_as(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
 		let (voice, last) = {
 			let st = self.ctl.st();
 			(st.voice_name.clone(), st.last_sound.clone())
@@ -503,76 +484,7 @@ impl Screen {
 			return;
 		}
 		let initial = last.unwrap_or_else(|| format!("{} ", voice.rsplit(':').next().unwrap_or("")));
-		self.ask_name("save-sound", "Save the sound", &initial, "Save", Rc::new(|s, name, _, _| s.ctl.save_current(name)), window, cx);
-	}
-
-	/// A name asked in a dialog (the Dart's askName): Enter or the action takes it.
-	#[allow(clippy::too_many_arguments)]
-	pub fn ask_name(
-		&mut self,
-		id: &str,
-		title: &str,
-		initial: &str,
-		action: &str,
-		then: TextAct,
-		_window: &mut Window,
-		cx: &mut Context<Self>,
-	) {
-		let field = format!("{id}-name");
-		self.drop_field(&field);
-		let weak = cx.entity().downgrade();
-		let (f2, t2) = (field.clone(), then.clone());
-		self.text_field(
-			&field,
-			initial,
-			"Name",
-			move |t| {
-				let w = weak.clone();
-				let (f3, t3) = (f2.clone(), t2.clone());
-				t.on_submit(move |v, window, cx| {
-					let v = v.to_string();
-					let (f4, t4) = (f3.clone(), t3.clone());
-					let _ = w.update(cx, |s, cx| {
-						s.close_dialog();
-						s.drop_field(&f4);
-						t4(s, &v, window, cx);
-						cx.notify();
-					});
-				})
-			},
-			cx,
-		);
-		let (f5, t5) = (field.clone(), then.clone());
-		let take: Act = Rc::new(move |s, w, cx| {
-			let v = s.field_text(&f5, cx);
-			s.close_dialog();
-			s.drop_field(&f5);
-			t5(s, &v, w, cx);
-			cx.notify();
-		});
-		let f6 = field.clone();
-		self.open_dialog(Dialog {
-			id: id.to_string(),
-			title: title.to_string(),
-			body: Rc::new(move |s, _, cx| s.text_field(&f6, "", "Name", |t| t, cx).into_any_element()),
-			actions: vec![
-				(
-					"Cancel".into(),
-					false,
-					act(|s, _, cx| {
-						s.close_dialog();
-						cx.notify();
-					}),
-				),
-				(action.to_string(), true, Some(take)),
-			],
-			width: 420.0,
-			on_close: act(|s, _, cx| {
-				s.close_dialog();
-				cx.notify();
-			}),
-		});
-		cx.notify();
+		self.ask_name("save-sound", "Save the sound", &initial, "Save", Rc::new(|s, name, _, _| s.ctl.save_current(&name)));
 	}
 
 	/// Recall, Rename, Export, Delete for one of your sounds.
@@ -589,18 +501,10 @@ impl Screen {
 			),
 			MenuItem::item(
 				"Rename",
-				act(move |s, w, cx| {
+				act(move |s, _, _| {
 					let p = b.clone();
 					let title = format!("Rename \"{}\"", p.name);
-					s.ask_name(
-						"rename-sound",
-						&title,
-						&p.name.clone(),
-						"Rename",
-						Rc::new(move |s, n, _, _| s.ctl.rename_preset(&p, n)),
-						w,
-						cx,
-					);
+					s.ask_name("rename-sound", &title, &p.name.clone(), "Rename", Rc::new(move |s, n, _, _| s.ctl.rename_preset(&p, &n)));
 				}),
 			),
 			MenuItem::item(

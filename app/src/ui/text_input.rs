@@ -58,6 +58,8 @@ pub struct TextInput {
 	pub placeholder: SharedString,
 	/// at most this many bytes (the board's limits), None: any
 	pub max_len: Option<usize>,
+	/// in the mono font (the console's command)
+	pub mono: bool,
 	selected: Range<usize>,
 	reversed: bool,
 	marked: Option<Range<usize>>,
@@ -77,6 +79,7 @@ impl TextInput {
 			content: content.to_string(),
 			placeholder: SharedString::from(placeholder.to_string()),
 			max_len: None,
+			mono: false,
 			selected: n..n,
 			reversed: false,
 			marked: None,
@@ -407,8 +410,8 @@ impl Focusable for TextInput {
 impl Render for TextInput {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let focused = self.focus.is_focused(window);
-		text(div(), theme::BODY, theme::TEXT1)
-			.id("text-input")
+		let base = if self.mono { theme::mono(div(), 12.0, theme::TEXT1) } else { text(div(), theme::BODY, theme::TEXT1) };
+		base.id("text-input")
 			.key_context("TextInput")
 			.track_focus(&self.focus)
 			.cursor(CursorStyle::IBeam)

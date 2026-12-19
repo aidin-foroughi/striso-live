@@ -128,6 +128,8 @@ pub enum Icon {
 	FullscreenExit,
 	Delete,
 	Copy,
+	/// a tick (a chosen item of a menu)
+	Check,
 	/// the window's own buttons: a line, a frame, a frame before another
 	WindowMinimize,
 	WindowMaximize,
@@ -198,6 +200,7 @@ pub fn paint_icon(icon: Icon, pen: &mut Pen, s: f32) {
 			pen.rrect(s * 0.36, s * 0.36, s * 0.78, s * 0.80, 1.5, w);
 			pen.line(&[(s * 0.62, s * 0.36), (s * 0.62, s * 0.22), (s * 0.22, s * 0.22), (s * 0.22, s * 0.64), (s * 0.36, s * 0.64)], w);
 		}
+		Icon::Check => pen.line(&[(s * 0.25, s * 0.52), (s * 0.42, s * 0.68), (s * 0.76, s * 0.33)], w),
 		Icon::WindowMinimize => pen.line(&[(s * 0.28, s * 0.5), (s * 0.72, s * 0.5)], w),
 		Icon::WindowMaximize => pen.rrect(s * 0.28, s * 0.28, s * 0.72, s * 0.72, 1.5, w),
 		Icon::WindowRestore => {
