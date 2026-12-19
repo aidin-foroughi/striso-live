@@ -143,7 +143,18 @@ impl Session {
 					h.resources_changed();
 				}
 			});
-			Session { machine, resources, host, store, usb, virtual_rt, rt, me: me.clone(), inner: RefCell::new(Inner::default()), _subs: vec![s1, s2] }
+			Session {
+				machine,
+				resources,
+				host,
+				store,
+				usb,
+				virtual_rt,
+				rt,
+				me: me.clone(),
+				inner: RefCell::new(Inner::default()),
+				_subs: vec![s1, s2],
+			}
 		})
 	}
 
@@ -298,7 +309,7 @@ impl Session {
 		let was = {
 			let mut i = self.inner.borrow_mut();
 			i.polling = false;
-			std::mem::replace(&mut i.last_present, Some(p))
+			i.last_present.replace(p)
 		};
 		if was != Some(p)
 			&& let Some(h) = self.host()
@@ -331,15 +342,16 @@ impl Session {
 		let w = self.me.clone();
 		let t = self.rt.timer(after, move || {
 			let Some(s) = w.upgrade() else { return };
-			s.inner.borrow_mut().due.take().map(Task::detach);
+			if let Some(t) = s.inner.borrow_mut().due.take() {
+				t.detach();
+			}
 			s.resources.down(Res::RECONNECT);
 			if s.state().is_waiting() {
 				let s2 = s.clone();
-				s.rt
-					.spawn(async move {
-						s2.connect(Mode::Striso, true).await;
-					})
-					.detach();
+				s.rt.spawn(async move {
+					s2.connect(Mode::Striso, true).await;
+				})
+				.detach();
 			}
 		});
 		self.inner.borrow_mut().due = Some(t);

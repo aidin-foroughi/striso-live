@@ -248,7 +248,8 @@ impl MorphModel {
 		if is_ready && moving {
 			let f = self.filled(&voice);
 			self.weights = corner_weights(self.u, self.v, &f);
-			let snaps: Vec<Option<Snapshot>> = (0..4).map(|i| if f[i] { self.corners[i].as_ref().map(|c| c.snap.clone()) } else { None }).collect();
+			let snaps: Vec<Option<Snapshot>> =
+				(0..4).map(|i| if f[i] { self.corners[i].as_ref().map(|c| c.snap.clone()) } else { None }).collect();
 			host.morph_apply(Some(&self.weights), Some(&snaps), if self.mode == MorphMode::Hand { "change" } else { "auto" }, None);
 		}
 		if self.pending_end && !moving {

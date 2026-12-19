@@ -43,7 +43,7 @@ own booleans. What the user sees of it, flow by flow, is `docs/flows.md`.
    - no virtual board;
    - no timers or pollers.
 
-## The pieces (`lib/src/session/`, pure Dart unless noted)
+## The pieces (`app/src/session/`; no GPUI: they run on `striso_proto::rt`)
 
 | piece | job |
 |---|---|
@@ -53,9 +53,9 @@ own booleans. What the user sees of it, flow by flow, is `docs/flows.md`.
 | `Board` / `StrisoBoard` / `VirtualStriso` | the active instrument (see above) |
 | `SoundRouting` | tells the audio engine what to do in each state; the virtual board's clock; MIDI inputs into the virtual firmware |
 | `BoardState` | the last `StcY` reply, the `StcX` layout, the tuning (`StcN`); refreshed when `Stcy` changes |
-| `ParamsModel` (`lib/src/params_model.dart`) | the live parameters with undo, A/B, Mutate, Reset and the read-back of the board's values |
-| `VirtualStrisoRuntime` (`lib/src/virtual_support.dart`) | the build chosen (its library loaded when chosen, unloaded when another is; a `LoadFailure` kept when it did not load), the instrument, its flash kept on this computer |
-| `AppController` (Flutter) | the composition root and the UI's façade: widgets read it and call it, no logic in widgets |
+| `ParamsModel` (`app/src/params_model.rs`) | the live parameters with undo, A/B, Mutate, Reset and the read-back of the board's values |
+| `VirtualStrisoRuntime` (`app/src/virtual_support.rs`) | the build chosen (its library loaded when chosen, unloaded when another is; a `LoadFailure` kept when it did not load), the instrument, its flash kept on this computer |
+| `AppController` (`app/src/controller/`) | the composition root and the UI's façade: the screens (`app/src/ui/`, GPUI) read it and call it, no logic in the screens |
 
 ### States
 
@@ -109,7 +109,7 @@ sense (e.g. `ready` while Idle) and says so in the log.
   the board can be destroyed right after.
 - **MIDI**: the chosen inputs are opened while Virtual is live (WinMM, Windows MIDI Services /
   CoreMIDI: ioquay's, in the `striso_audio` library). Bytes go from the driver thread through a parser to
-  `sv_midi_write` (USB-MIDI packets) with no Dart on the path. The firmware's own MIDI input
+  `sv_midi_write` (USB-MIDI packets) with nothing of the app's on the path. The firmware's own MIDI input
   handles them. The app maps nothing. Hot-plug: re-enumerated every second while live; a chosen
   input that comes back is reopened. Two views of one port (`ioq_midi_device.link`: a MIDI 2.0
   endpoint and its WinMM port on Windows, by the service's association; the entity on macOS)
@@ -148,11 +148,11 @@ One line from the state and the resources, e.g.:
 
 ## Tests
 
-- `test/session_machine_test.dart`: every transition, refused ones, errors and reboots.
-- `test/disconnect_test.dart`: connected with Through PC playing on the fake audio backend, then
+- `app/tests/session_machine.rs`: every transition, refused ones, errors and reboots.
+- `app/tests/disconnect.rs`: connected with Through PC playing on the fake audio backend, then
   Disconnect. It asserts no USB transport open, no audio device configured, and no pending timers
-  (fake_async), and that the status says so.
-- `test/virtual_board_test.dart` (needs a `striso_virtual` build):
+  (fake time: `rt::ManualRuntime`), and that the status says so.
+- `app/tests/virtual_board.rs` and `crates/striso-virtual/tests/` (need a `striso_virtual` build):
   - both modes on the virtual firmware: lists, voice switch, undo, parameters, the settings
     overlay from `StcX`, Save, reset and reconnect;
   - a change made behind the app's back converges in the UI;
@@ -160,5 +160,5 @@ One line from the state and the resources, e.g.:
   - a dead output never stops the board;
   - MIDI bytes reach the firmware unchanged (its MIDI monitor, `StcM`);
   - a library loaded, unloaded and switched; a wrong one refused.
-- `packages/striso_audio/test/midi_test.dart` and the native self-test: the MIDI parser, the
+- `crates/striso-audio/tests/midi.rs` and the native self-test: the MIDI parser, the
   sink, hot-plug, the source guard.

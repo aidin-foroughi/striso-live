@@ -165,7 +165,7 @@ impl Screen {
 		let label = NAMES.iter().find(|(n, _)| *n == names).map_or("", |(_, l)| l);
 		let names_sel = self.select("setup-names", label, items, None, "How the keys are labelled", true, window, cx);
 		let board = self.board_stage(true, 1.0, window, cx);
-		let readout = self.setup_hover_readout(window, cx);
+		let readout = self.hover_readout(window, cx);
 		let mut left = div()
 			.flex_1()
 			.min_w_0()
@@ -189,7 +189,7 @@ impl Screen {
 		let panel = match mode {
 			SetupMode::Sensitivity => self.sensitivity(window, cx),
 			SetupMode::Equalizer => self.key_equalizer(window, cx),
-			SetupMode::Settings => self.setup_settings_info(window, cx),
+			SetupMode::Settings => self.settings_info(window, cx),
 		};
 		let mut col = div()
 			.flex()
@@ -817,7 +817,7 @@ impl Screen {
 	}
 
 	fn motion_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-		let view = self.setup_motion_view(window, cx);
+		let view = self.motion_view(window, cx);
 		div()
 			.flex()
 			.flex_col()
@@ -1055,24 +1055,5 @@ impl Screen {
 			.child(div().h(px(theme::XS)))
 			.child(r)
 			.into_any_element()
-	}
-
-	// lane E1's pieces (live_panel.rs: HoverReadout, SettingsInfo; board_view.rs: MotionView). These
-	// stand in until they land; the merge replaces them with E1's (same names as below, or the
-	// three calls above switch to E1's names).
-
-	/// the key under the pointer, as the board names it (E1's HoverReadout)
-	fn setup_hover_readout(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
-		div().into_any_element()
-	}
-
-	/// what the selected settings key does (E1's SettingsInfo)
-	fn setup_settings_info(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
-		div().into_any_element()
-	}
-
-	/// the motion sensor's view (E1's MotionView)
-	fn setup_motion_view(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
-		div().into_any_element()
 	}
 }

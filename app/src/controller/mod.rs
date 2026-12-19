@@ -359,6 +359,8 @@ pub struct AppController {
 	confirm_timer: RefCell<Option<Task<()>>>,
 	edits_timer: RefCell<Option<Task<()>>>,
 	subs: RefCell<Vec<Subscription>>,
+	/// the listeners on the board's console (its errors, text, restreams), for as long as it plays
+	board_subs: RefCell<Vec<Subscription>>,
 	me: Weak<AppController>,
 }
 
@@ -467,6 +469,7 @@ impl AppController {
 				confirm_timer: RefCell::new(None),
 				edits_timer: RefCell::new(None),
 				subs: RefCell::new(Vec::new()),
+				board_subs: RefCell::new(Vec::new()),
 				me: me.clone(),
 			}
 		});
@@ -920,7 +923,9 @@ impl AppController {
 			SessionState::Idle { why: IdleWhy::User, .. } => {
 				Invite::new("Disconnected", "You let go of the Striso.", &[Fix::ConnectStriso, Fix::PlayVirtual])
 			}
-			SessionState::Idle { why: IdleWhy::Stopped, .. } => Invite::new("Stopped", "Nothing plays.", &[Fix::ConnectStriso, Fix::PlayVirtual]),
+			SessionState::Idle { why: IdleWhy::Stopped, .. } => {
+				Invite::new("Stopped", "Nothing plays.", &[Fix::ConnectStriso, Fix::PlayVirtual])
+			}
 			SessionState::Idle { why: IdleWhy::Unplugged, .. } => {
 				Invite::new("Striso unplugged", "It reconnects by itself a few seconds after it is back.", &[Fix::PlayVirtual])
 			}
@@ -935,7 +940,8 @@ impl AppController {
 				&[Fix::PlayVirtual],
 			),
 			SessionState::Waiting { why, .. } if why.starts_with("Board busy") => {
-				Invite::new("Your Striso is busy", "Another program holds it: trying again.", &[Fix::PlayVirtual]).with_busy("Trying again…")
+				Invite::new("Your Striso is busy", "Another program holds it: trying again.", &[Fix::PlayVirtual])
+					.with_busy("Trying again…")
 			}
 			SessionState::Waiting { .. } => {
 				Invite::new("Striso found", "", &[Fix::ConnectNow, Fix::PlayVirtual]).with_busy(format!("Connecting in {delay} s…"))
@@ -957,7 +963,11 @@ impl AppController {
 			FailKind::NoUsb => Problem::new("USB is off in this run", "The app was started with --no-usb.", &[Fix::PlayVirtual]),
 			FailKind::NotFound => {
 				if message.starts_with("Saved") {
-					Problem::new("The Striso did not come back", "Saved. Plug it in again, or connect it.", &[Fix::ConnectStriso, Fix::PlayVirtual])
+					Problem::new(
+						"The Striso did not come back",
+						"Saved. Plug it in again, or connect it.",
+						&[Fix::ConnectStriso, Fix::PlayVirtual],
+					)
 				} else {
 					Problem::new("No Striso on USB", "Plug it in and switch it on; it connects by itself.", &[Fix::PlayVirtual])
 				}
@@ -970,7 +980,8 @@ impl AppController {
 			FailKind::NoDriver => Problem::new(
 				"No driver for the Striso",
 				if cfg!(windows) {
-					"Interface 2 needs the WinUSB driver. Zadig sets it: Options › List all devices, Striso (Interface 2), WinUSB.".to_string()
+					"Interface 2 needs the WinUSB driver. Zadig sets it: Options › List all devices, Striso (Interface 2), WinUSB."
+						.to_string()
 				} else {
 					message
 				},
@@ -1028,16 +1039,22 @@ impl AppController {
 						),
 						&[Fix::PickBuild, Fix::OpenFolder],
 					),
-					K::NotLibrary => Problem::new(format!("{title} is not a striso_virtual library"), f.message, &[Fix::PickBuild, Fix::OpenFolder]),
-					K::RuntimeMissing => Problem::new("Virtual needs the Microsoft C++ runtime", f.message, &[Fix::GetRuntime, Fix::PickBuild]),
+					K::NotLibrary => {
+						Problem::new(format!("{title} is not a striso_virtual library"), f.message, &[Fix::PickBuild, Fix::OpenFolder])
+					}
+					K::RuntimeMissing => {
+						Problem::new("Virtual needs the Microsoft C++ runtime", f.message, &[Fix::GetRuntime, Fix::PickBuild])
+					}
 					K::Quarantined => Problem::new(
 						format!("macOS keeps {title} in quarantine"),
 						"Downloaded files are quarantined and refused. Striso Live can clear it.",
 						&[Fix::ClearQuarantine, Fix::PickBuild],
 					),
-					K::NotFound => {
-						Problem::new(format!("{title} is gone"), format!("Its library is no longer at {}.", f.path), &[Fix::PickBuild, Fix::OpenFolder])
-					}
+					K::NotFound => Problem::new(
+						format!("{title} is gone"),
+						format!("Its library is no longer at {}.", f.path),
+						&[Fix::PickBuild, Fix::OpenFolder],
+					),
 					K::Other => Problem::new("Virtual did not start", f.message, &[Fix::PlayVirtual, Fix::PickBuild]),
 				},
 			},
@@ -1203,7 +1220,9 @@ impl AppController {
 		let w = self.me.clone();
 		let t = self.rt.timer(Duration::from_millis(500), move || {
 			let Some(c) = w.upgrade() else { return };
-			c.confirm_timer.borrow_mut().take().map(Task::detach);
+			if let Some(t) = c.confirm_timer.borrow_mut().take() {
+				t.detach();
+			}
 			if c.st().disposed || !c.can_send() || !c.sound().any_pending() {
 				return;
 			}

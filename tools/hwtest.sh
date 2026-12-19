@@ -14,16 +14,14 @@ OUT="$ROOT/test-results"
 mkdir -p "$OUT"
 JSON="$OUT/hw-$STAMP.json"
 LOG="$OUT/hw-$STAMP.log"
-LIB="$ROOT/packages/striso_audio/native/build/macos/libstriso_audio.dylib"
-[ -f "$LIB" ] || sh packages/striso_audio/native/build_macos.sh >> "$LOG" 2>&1
+LIB="$ROOT/native/striso_audio/build/macos/libstriso_audio.dylib"
+[ -f "$LIB" ] || sh native/striso_audio/build_macos.sh >> "$LOG" 2>&1
+export STRISO_AUDIO_LIB="$LIB"
 pkill -x "Striso Live" 2>/dev/null
-cd packages/striso_bench
-dart pub get > /dev/null
-dart run bin/striso_bench.dart all --n "$N" --minutes "$SOAK" --json "$JSON" > /dev/null 2>> "$LOG"
+cargo run --release -j 4 -p striso-bench --bin striso_bench -- all --n "$N" --minutes "$SOAK" --json "$JSON" > /dev/null 2>> "$LOG"
 BENCH=$?
-STRISO_BENCH_REPORT="$JSON" dart test -t hardware -r expanded >> "$LOG" 2>&1
+STRISO_BENCH_REPORT="$JSON" cargo test --release -j 4 -p striso-bench --test hardware -- --ignored >> "$LOG" 2>&1
 TESTS=$?
-cd "$ROOT"
 {
   echo "Striso hardware suite $STAMP"
   if command -v python3 > /dev/null; then

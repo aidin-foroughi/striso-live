@@ -155,24 +155,6 @@ pub fn tip(el: Stateful<Div>, s: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 impl Screen {
-	/// An invisible layer over a control that records where it was drawn, by its id
-	/// (`self.layout`): the tests find a control by its id and press it as a user would.
-	pub fn mark(&self, id: &str) -> AnyElement {
-		let layout = self.layout.clone();
-		let key = SharedString::from(id.to_string());
-		canvas(
-			|_, _, _| (),
-			move |b: Bounds<Pixels>, _, _: &mut Window, _: &mut App| {
-				layout.borrow_mut().insert(key.clone(), b);
-			},
-		)
-		.absolute()
-		.top_0()
-		.left_0()
-		.size_full()
-		.into_any_element()
-	}
-
 	/// `el` as a control in the Tab order, named `name`, answering `keys`; its ring while it has the
 	/// keyboard's focus. A disabled control is skipped.
 	pub fn focusable(
@@ -427,7 +409,9 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.bg(c(if hover { theme::BG3 } else { theme::BG2 }))
 			.when(!enabled, |el| el.opacity(0.35))
-			.child(text(div(), theme::BODY, theme::TEXT1).flex_1().min_w_0().whitespace_nowrap().truncate().child(label.to_string()))
+			.child(
+				text(div(), theme::BODY, theme::TEXT1).flex_shrink(1.0).min_w_0().whitespace_nowrap().truncate().child(label.to_string()),
+			)
 			.child(icons::icon(Icon::ChevronDown, theme::TEXT3, 16.0));
 		if let Some(w) = width {
 			el = el.w(px(w));
@@ -479,6 +463,11 @@ impl Screen {
 			.top_full()
 			.child(deferred(anchored().offset(point(px(0.0), px(4.0))).snap_to_window_with_margin(px(8.0)).child(list)).priority(2))
 			.into_any_element()
+	}
+
+	/// one row of a menu (a popover of one's own: "Put on key…")
+	pub fn menu_item_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {
+		self.menu_row(n, it, cx)
 	}
 
 	fn menu_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {

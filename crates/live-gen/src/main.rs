@@ -54,7 +54,14 @@ fn fetch_icons(commit: &str, checkout: Option<&str>) -> PathBuf {
 		None => {
 			let r = tmp.join("awva");
 			run(Command::new("git").args(["init", "-q"]).arg(&r));
-			run(Command::new("git").arg("-C").arg(&r).args(["fetch", "-q", "--depth", "1", "https://github.com/sorbet-ai/awva.git", commit]));
+			run(Command::new("git").arg("-C").arg(&r).args([
+				"fetch",
+				"-q",
+				"--depth",
+				"1",
+				"https://github.com/sorbet-ai/awva.git",
+				commit,
+			]));
 			r
 		}
 	};

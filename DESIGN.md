@@ -1,8 +1,8 @@
 # Striso Live: design spec
 
 Scope: the visual and interaction design for the three-tab layout (Play, Sound, Setup) plus header
-and console drawer. Everything here is implementable from `lib/src/theme.dart` outwards; data and
-behaviour already exist in `controller.dart` and `striso_core`.
+and console drawer. Everything here is implementable from `app/src/theme.rs` (its tokens: `design/tokens.json`)
+outwards; data and behaviour already exist in `app/src/controller/` and `striso-proto`.
 
 ## 1. Direction
 
@@ -305,7 +305,7 @@ white; label right in body.
 Parameter icon: a voice parameter's label leads with its icon, 14 px in text2, 4 px before the
 name (a toggle's before its pill). The board names it (`Stcw`: awva's icon, `concept` or
 `concept+modifier`), and the drawing is awva's `assets/icons` at `tool/AWVA_COMMIT`
-(`tool/gen_param_icons.dart` writes `lib/src/ui/param_icons.g.dart`; the same shapes as the awva
+(`crates/live-gen` writes `app/src/param_icons.rs`; the same shapes as the awva
 app's): 1.5 lines on the 24 grid, round ends and joins, a modifier's mark over a knockout of bg0.
 The tooltip's first lines are the board's label and hover text, then the name, range and
 gestures. A board without `Stcw`, or a parameter without words, shows the name alone.

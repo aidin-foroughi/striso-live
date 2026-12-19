@@ -91,7 +91,8 @@ END
   for f in "$b/Contents/MacOS/Striso Live" "$b/Contents/Frameworks/libstriso_audio.dylib"; do
     archs="$(lipo -archs "$f" 2> /dev/null || echo missing)"
     echo "$archs  ${f#"$b/"}" >&2
-    case " $archs " in *" arm64 "*" x86_64 "* | *" x86_64 "*" arm64 "*) ;; *) bad=1 ;; esac
+    case " $archs " in *" arm64 "*) ;; *) bad=1 ;; esac
+    case " $archs " in *" x86_64 "*) ;; *) bad=1 ;; esac
   done
   [ "$bad" = 0 ] || { echo "package.sh: not universal (arm64 + x86_64): see above" >&2; exit 1; }
   codesign --force --sign - "$b/Contents/Frameworks/libstriso_audio.dylib"
