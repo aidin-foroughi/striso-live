@@ -84,7 +84,7 @@ Connect says there is no usable driver, the Zadig tool can set WinUSB for *Stris
 ### Good to know
 
 - **One program at a time.** Only one program can hold the Striso's interface. If Connect says
-  the board is busy, close the web app tab, the Electron app or a `tools/striso.py` session
+  the board is busy, close the web app tab, the Electron app or a `striso` tool session
   (the firmware repository's board tool).
 - **Connects by itself** when the Striso is on USB: right away at start, 4 s after it is plugged
   in or comes back from a reboot (so a flash tool gets it first), retrying a busy board for 30 s;
@@ -165,7 +165,7 @@ Writes the touch settings and key factors into the board's settings (preset 1, l
 power-on). The app puts the board into its update mode, lets go of it, then: uses only a drive
 whose `INFO_UF2.TXT` names the Striso (and only when there is exactly one), backs up its
 `CONFIG.UF2`, writes the config the firmware built before it went (Stcc: its settings with the
-touch settings, key factors and voice keys it plays now; the same bytes `tools/striso.py
+touch settings, key factors and voice keys it plays now; the same bytes `striso
 save-touch` writes) as `NEWCFG.UF2`, after checking that its blocks all lie inside the config area
 0x08020000-0x08040000, waits for the restart, reconnects and reads the values back. The app builds
 no config itself.

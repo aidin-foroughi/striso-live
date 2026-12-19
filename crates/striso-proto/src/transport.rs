@@ -30,14 +30,14 @@ impl UsbError {
 	pub fn busy() -> Self {
 		Self::new(
 			UsbErrorCode::Busy,
-			"Device busy: another program holds the Striso. Close tools/striso.py, the browser version or another Striso Live, and connect again.",
+			"Device busy: another program holds the Striso. Close the striso tool (the firmware's tools/striso), the browser version or another Striso Live, and connect again.",
 		)
 	}
 
 	pub fn denied() -> Self {
 		Self::new(
 			UsbErrorCode::Denied,
-			"Access denied. Close tools/striso.py or any other program using the Striso; if this persists, check that WinUSB is installed for interface 2.",
+			"Access denied. Close the striso tool or any other program using the Striso; if this persists, check that WinUSB is installed for interface 2.",
 		)
 	}
 

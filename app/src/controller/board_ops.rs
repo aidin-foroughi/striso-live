@@ -934,7 +934,10 @@ impl AppController {
 		};
 		let c = char::from_u32(ch).unwrap_or('\0');
 		if "BDC".contains(c) {
-			self.log_kind(&format!("'{c}' (bootloader, DFU, calibration) is blocked here: use tools/striso.py"), LogKind::Err);
+			self.log_kind(
+				&format!("'{c}' (bootloader, DFU, calibration) is blocked here: use the striso tool (the firmware's tools/striso)"),
+				LogKind::Err,
+			);
 			return;
 		}
 		if c == 'Q' {

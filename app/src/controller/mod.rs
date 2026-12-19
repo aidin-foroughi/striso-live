@@ -979,7 +979,7 @@ impl AppController {
 			}
 			FailKind::Busy => Problem::new(
 				"Your Striso is busy",
-				"Another program holds it: striso.py, the web app, a flash tool. Close it, then connect.",
+				"Another program holds it: the striso tool, the web app, a flash tool. Close it, then connect.",
 				&[Fix::ConnectStriso, Fix::PlayVirtual],
 			),
 			FailKind::NoDriver => Problem::new(

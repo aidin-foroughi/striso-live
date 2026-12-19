@@ -242,7 +242,7 @@ title, sentence and buttons. The same object renders both. The status line shows
 | problem | title | sentence | actions |
 |---|---|---|---|
 | no Striso (you clicked Striso) | No Striso on USB | Plug it in and switch it on; it connects by itself. | Play Virtual… |
-| busy (after 30 s of quiet retries, or a direct click) | Your Striso is busy | Another program holds it: striso.py, the web app, a flash tool. Close it, then connect. | Connect Striso · Play Virtual… |
+| busy (after 30 s of quiet retries, or a direct click) | Your Striso is busy | Another program holds it: the striso tool, the web app, a flash tool. Close it, then connect. | Connect Striso · Play Virtual… |
 | no driver (Windows) | No driver for the Striso | Interface 2 needs the WinUSB driver. Zadig sets it: Options › List all devices, Striso (Interface 2), WinUSB. | Connect Striso |
 | Striso too old | This Striso needs a firmware update | Striso Live needs the current firmware; this Striso runs v2.2.3-…. Flash the latest release, then plug it in again. | Copy version · Play Virtual… |
 | USB off (`--no-usb`) | USB is off in this run | The app was started with --no-usb. | Play Virtual… |

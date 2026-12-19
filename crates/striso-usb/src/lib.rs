@@ -5,7 +5,8 @@
 //! A connection runs on two threads of its own, so nothing here blocks the app's thread:
 //! - the reader keeps 16 bulk IN transfers of one packet in flight (as the web app's WebUSB reads
 //!   did), and sends what arrives to the app's thread in batches, with when it arrived;
-//! - the writer runs the writes in order, each one a bulk OUT transfer (1 s at most).
+//! - the writer runs the writes in order, each one a bulk OUT transfer (1 s at most, or the
+//!   transport's [`UsbTransport::set_write_timeout`]).
 //!
 //! Windows needs the WinUSB driver on interface 2 (the board asks for it itself; Zadig sets it),
 //! macOS and Linux need nothing.
@@ -180,9 +181,12 @@ impl UsbService {
 	}
 }
 
-/// A write for the writer thread: the bytes, and where its result goes (when it was submitted and
-/// when it completed, or the error).
-type WriteJob = (Vec<u8>, oneshot::Sender<Result<(u64, u64), UsbError>>);
+/// A write's longest time by default: the board takes its bytes within milliseconds.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// A write for the writer thread: the bytes, its longest time, and where its result goes (when it
+/// was submitted and when it completed, or the error).
+type WriteJob = (Vec<u8>, Duration, oneshot::Sender<Result<(u64, u64), UsbError>>);
 
 /// What the threads and the app's side of one connection share.
 struct Conn {
@@ -217,6 +221,7 @@ pub struct UsbTransport {
 	where_: Rc<RefCell<String>>,
 	open_took: Rc<Cell<Duration>>,
 	owns: Cell<bool>,
+	write_timeout: Cell<Duration>,
 }
 
 impl UsbTransport {
@@ -235,6 +240,7 @@ impl UsbTransport {
 			where_: Rc::new(RefCell::new(String::new())),
 			open_took: Rc::new(Cell::new(Duration::ZERO)),
 			owns: Cell::new(false),
+			write_timeout: Cell::new(WRITE_TIMEOUT),
 		}
 	}
 
@@ -250,6 +256,13 @@ impl UsbTransport {
 
 	pub fn is_open(&self) -> bool {
 		self.conn.open.load(Ordering::SeqCst)
+	}
+
+	/// The longest a write waits for the board to take its bytes, from the next write on (default
+	/// [`WRITE_TIMEOUT`]). An engine install's erase holds the board's console for seconds while
+	/// its USB queue (512 bytes) is full: a tool that writes a package through it waits longer.
+	pub fn set_write_timeout(&self, d: Duration) {
+		self.write_timeout.set(d);
 	}
 
 	/// What arrives, with when it arrived on the reader thread ([`now_micros`]), for latency
@@ -269,7 +282,7 @@ impl UsbTransport {
 		}
 		let Some(w) = self.writer.borrow().clone() else { return not() };
 		let (tx, rx) = oneshot::channel();
-		if w.send((bytes, tx)).is_err() {
+		if w.send((bytes, self.write_timeout.get(), tx)).is_err() {
 			return futures::future::ready(Err(usb_error(WireError::Unplugged, "not connected"))).boxed_local();
 		}
 		async move { rx.await.unwrap_or_else(|_| Err(usb_error(WireError::Unplugged, "not connected"))) }.boxed_local()
@@ -360,13 +373,13 @@ fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::Unbo
 
 /// The writer: each write one OUT transfer, in order.
 fn write_loop(mut ep: nusb::Endpoint<Bulk, Out>, conn: Arc<Conn>, jobs: std_mpsc::Receiver<WriteJob>) {
-	while let Ok((bytes, reply)) = jobs.recv() {
+	while let Ok((bytes, timeout, reply)) = jobs.recv() {
 		if !conn.open.load(Ordering::SeqCst) && !conn.closing.load(Ordering::SeqCst) {
 			let _ = reply.send(Err(usb_error(WireError::Unplugged, "not connected")));
 			continue;
 		}
 		let at = now_micros();
-		let done = ep.transfer_blocking(Buffer::from(bytes), Duration::from_secs(1));
+		let done = ep.transfer_blocking(Buffer::from(bytes), timeout);
 		let r = match done.status {
 			Ok(()) => Ok((at, now_micros())),
 			Err(e) => {
