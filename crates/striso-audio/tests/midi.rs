@@ -321,6 +321,11 @@ static NATIVE: Mutex<()> = Mutex::new(());
 
 fn native() -> Option<(std::sync::MutexGuard<'static, ()>, NativeMidiBackend)> {
 	let g = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+	// Linux: the MIDI inputs are the ALSA sequencer's; a container (the CI's Docker) has none
+	if cfg!(target_os = "linux") && !std::path::Path::new("/dev/snd/seq").exists() {
+		eprintln!("skipped: no ALSA sequencer here (/dev/snd/seq)");
+		return None;
+	}
 	let Some(path) = support::lib() else {
 		eprintln!("skipped: striso_audio is not built");
 		return None;
