@@ -7,6 +7,7 @@
 //!   text_input.rs  a one-line text field
 pub mod controls;
 pub mod icons;
+pub mod paint;
 pub mod text_input;
 
 use std::cell::RefCell;
