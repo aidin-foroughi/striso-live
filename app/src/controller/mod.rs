@@ -367,7 +367,12 @@ pub struct AppController {
 impl AppController {
 	pub fn new(d: AppDeps) -> Rc<Self> {
 		let AppDeps { rt, options, store, usb, audio_backend, midi_backend, backup_dir, random } = d;
-		let backup_dir = backup_dir.unwrap_or_else(|| app_support_dir().join("backups"));
+		// a store in memory (tests, screenshots) never writes into this computer's app data: its
+		// backups go to a temporary folder of this process
+		let backup_dir = backup_dir.unwrap_or_else(|| match store.path {
+			Some(_) => app_support_dir().join("backups"),
+			None => std::env::temp_dir().join(format!("striso-live-backups-{}", std::process::id())),
+		});
 		let data_dir = store.dir();
 		let firmware_dir = data_dir.as_ref().map(|d| d.join("firmware"));
 		let engine_dir = data_dir.as_ref().map(|d| d.join("engines"));
