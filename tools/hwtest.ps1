@@ -20,24 +20,22 @@ $summary = Join-Path $out "hw-$stamp.txt"
 
 $dll = Join-Path $root 'build\striso_audio\Release\striso_audio.dll'
 if (-not (Test-Path $dll)) {
-  cmake -S packages/striso_audio/native -B build/striso_audio | Out-Null
-  cmake --build build/striso_audio --config Release | Out-Null
+  cmake -S native/striso_audio -B build/striso_audio | Out-Null
+  cmake --build build/striso_audio --config Release -j 4 | Out-Null
 }
 Stop-Process -Name StrisoLive -Force -ErrorAction SilentlyContinue
 
-Push-Location packages/striso_bench
-dart pub get | Out-Null
+$env:STRISO_AUDIO_LIB = $dll
 $log = Join-Path $out "hw-$stamp.log"
-dart run bin/striso_bench.dart all --n $Markers --minutes $SoakMinutes --json $json 2> $log | Out-Null
+cargo run --release -j 4 -p striso-bench --bin striso_bench -- all --n $Markers --minutes $SoakMinutes --json $json 2> $log | Out-Null
 $benchExit = $LASTEXITCODE
 $testExit = 0
 if (-not $NoTests) {
   $env:STRISO_BENCH_REPORT = $json # the hardware tests check this report instead of measuring again
-  dart test -t hardware -r expanded 2>&1 | Tee-Object -Variable t | Out-Null
+  cargo test --release -j 4 -p striso-bench --test hardware -- --ignored 2>&1 | Tee-Object -Variable t | Out-Null
   $testExit = $LASTEXITCODE
   $t | Out-File -Append $log
 }
-Pop-Location
 
 $r = Get-Content $json -Raw | ConvertFrom-Json
 $lines = @("Striso hardware suite $stamp", "board: $($r.board.version)", '')

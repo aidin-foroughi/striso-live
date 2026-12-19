@@ -62,7 +62,7 @@ fn main() {
 		let voices = c.list_voices().await;
 		let current: Vec<_> = voices.iter().filter(|x| x.current).map(|x| x.name.clone()).collect();
 		println!("{}  {} voices, current {}, +{} ms", ms(), voices.len(), current.join(""), since());
-		drop(c.start_stream()); // (the write goes out at once; its result is not waited for)
+		c.start_stream(); // (the write goes out at once)
 		println!("{}  LIVE (stream on) at +{} ms after connect", ms(), since());
 		let p0 = c.get_params(0).await;
 		let p1 = c.get_params(1).await;

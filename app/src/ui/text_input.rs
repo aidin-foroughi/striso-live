@@ -295,11 +295,11 @@ impl TextInput {
 		}
 	}
 
-	fn to_utf16(&self, offset: usize) -> usize {
+	fn offset_to_utf16(&self, offset: usize) -> usize {
 		self.content[..offset.min(self.content.len())].encode_utf16().count()
 	}
 
-	fn from_utf16(&self, offset: usize) -> usize {
+	fn offset_from_utf16(&self, offset: usize) -> usize {
 		let mut n = 0;
 		for (i, ch) in self.content.char_indices() {
 			if n >= offset {
@@ -311,11 +311,11 @@ impl TextInput {
 	}
 
 	fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
-		self.to_utf16(r.start)..self.to_utf16(r.end)
+		self.offset_to_utf16(r.start)..self.offset_to_utf16(r.end)
 	}
 
 	fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
-		self.from_utf16(r.start)..self.from_utf16(r.end)
+		self.offset_from_utf16(r.start)..self.offset_from_utf16(r.end)
 	}
 }
 
@@ -385,7 +385,7 @@ impl EntityInputHandler for TextInput {
 		let b = self.last_bounds?;
 		let line = self.last_layout.as_ref()?;
 		let i = line.index_for_x(b.localize(&p)?.x)?;
-		Some(self.to_utf16(i))
+		Some(self.offset_to_utf16(i))
 	}
 }
 

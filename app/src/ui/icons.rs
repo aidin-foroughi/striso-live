@@ -106,8 +106,6 @@ impl Pen<'_> {
 }
 
 /// The UI's icons, drawn at 16 px in 1.6 px lines with round ends.
-
-/// The UI's icons, drawn at 16 px in 1.6 px lines with round ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
 	ChevronDown,

@@ -23,7 +23,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-name="$(basename "$root")"
+url="$(git remote get-url origin 2> /dev/null || echo "$root")"
+name="$(basename "${url%.git}")"
 commit="$(git rev-parse HEAD)"
 fresh=0
 if [ "${1:-}" = --fresh ]; then fresh=1; shift; fi
