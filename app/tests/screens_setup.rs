@@ -212,6 +212,15 @@ fn through_pc_and_record_with_the_striso() {
 	s.click_on("audio-buffer-0");
 	s.pump(200);
 	assert!(s.ctl.audio.prefs().is_auto());
+	// (Auto reopened the devices: Through PC plays again before Record, a slow runner too)
+	for _ in 0..100 {
+		if s.ctl.audio.playing() {
+			break;
+		}
+		audio.run(1920, 0.3);
+		s.pump(50);
+	}
+	assert!(s.ctl.audio.playing(), "Through PC plays again: {}", s.ctl.audio.message());
 	// a recording of 1:02
 	s.click_on("audio-record");
 	s.until("recording", 5.0, |c| c.audio.recording());
