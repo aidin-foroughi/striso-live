@@ -98,8 +98,11 @@ fn the_shell_without_a_board() {
 	// the fix opens the build chooser (no builds here); Esc leaves things as they were
 	tap(&mut s, "problem-fix-playVirtual");
 	assert!(has(&mut s, "build-install") && has(&mut s, "build-folder"), "the chooser");
-	let img = s.image();
-	ui::check("shell_chooser_empty", &img, 0.002);
+	// (with $STRISO_VIRTUAL_LIB the chooser lists that build: the golden is the one without it)
+	if ui::virtual_lib().is_none() {
+		let img = s.image();
+		ui::check("shell_chooser_empty", &img, 0.002);
+	}
 	s.key("escape");
 	redraw(&mut s);
 	assert!(!has(&mut s, "build-install"));
@@ -118,7 +121,7 @@ fn the_shell_without_a_board() {
 	redraw(&mut s);
 	assert!(has(&mut s, "console-toggle"));
 	let img = s.image();
-	ui::check("shell_console", &img, 0.004);
+	ui::check("shell_console", &img, 0.01); // (the log lines' times change from run to run)
 	let id = s.ctl.toasts()[0].id;
 	tap(&mut s, &format!("toast-{id}"));
 	assert!(s.ctl.toasts().is_empty(), "a click dismissed the toast");
