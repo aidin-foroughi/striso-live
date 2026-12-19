@@ -63,12 +63,12 @@ fn a_knob_turned_by_drag_wheel_keys_reset_and_lock() {
 	assert!((on_board(&mut s, 0, p.index) - after).abs() < 1e-3, "the board has the dragged value");
 	// undo and redo from the buttons
 	s.click_on("btn-undo");
-	s.pump(300);
-	assert_eq!(s.ctl.find_param(0, &p.name).expect("the parameter").value, before, "undo");
+	let name = p.name.clone();
+	s.until("undo", 5.0, move |c| c.find_param(0, &name).is_some_and(|q| q.value == before));
 	assert!((on_board(&mut s, 0, p.index) - before).abs() < 1e-3, "the board has it back");
 	s.click_on("btn-redo");
-	s.pump(300);
-	assert_eq!(s.ctl.find_param(0, &p.name).expect("the parameter").value, after, "redo");
+	let name = p.name.clone();
+	s.until("redo", 5.0, move |c| c.find_param(0, &name).is_some_and(|q| q.value == after));
 	// the wheel: a step of a hundredth of the range, down
 	let (x, y) = s.centre(&id);
 	s.wheel(x, y, -1.0);
