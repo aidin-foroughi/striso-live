@@ -5149,7 +5149,9 @@ dependencies = [
 name = "striso-bench"
 version = "1.4.0"
 dependencies = [
+ "chrono",
  "futures",
+ "regex",
  "serde_json",
  "striso-audio",
  "striso-proto",
