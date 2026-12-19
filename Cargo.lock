@@ -5151,9 +5151,10 @@ dependencies = [
 name = "striso-audio"
 version = "1.4.0"
 dependencies = [
+ "chrono",
  "futures",
  "libloading",
- "serde",
+ "regex",
  "serde_json",
  "striso-proto",
 ]
@@ -5216,7 +5217,6 @@ version = "1.4.0"
 dependencies = [
  "futures",
  "libloading",
- "serde_json",
  "striso-proto",
 ]
 

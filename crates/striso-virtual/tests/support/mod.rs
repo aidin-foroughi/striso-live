@@ -1,0 +1,124 @@
+//! A virtual board running by itself with striso_proto's client on its console, for the client's
+//! tests: what the firmware answers is what they expect. They skip (say so and pass) when the
+//! library is not there (found through $STRISO_VIRTUAL_LIB, $STRISO_FW_DIR or
+//! ../striso-control-firmware).
+//!
+//! The tests of one file share the libraries of one process (a library unloaded in one would be
+//! gone for the others): each takes [`serial`] first, so they run one at a time.
+#![allow(dead_code)]
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use striso_proto::rt::Rt;
+use striso_virtual::StrisoVirtualLib;
+
+/// One test at a time in this process.
+pub fn serial() -> MutexGuard<'static, ()> {
+	static M: Mutex<()> = Mutex::new(());
+	M.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Why the tests skip: the library is not there (None: it is).
+pub fn library_missing() -> Option<String> {
+	match StrisoVirtualLib::load(None) {
+		Ok(_) => None,
+		Err(e) => Some(format!("striso_virtual not built: {e}")),
+	}
+}
+
+/// Skips the test (returns from it) when the library is not there.
+#[macro_export]
+macro_rules! need_library {
+	() => {
+		if let Some(why) = support::library_missing() {
+			eprintln!("skipped: {why}");
+			return;
+		}
+	};
+}
+
+/// An engine package with this PC's image by its engine's id (`<id>.awvapkg`): from
+/// $STRISO_PACKAGE_DIR, or the firmware build's test packages; None when there is none.
+pub fn test_package(id: &str) -> Option<String> {
+	let mut dirs = Vec::new();
+	if let Ok(d) = std::env::var("STRISO_PACKAGE_DIR") {
+		dirs.push(d);
+	}
+	if let Ok(fw) = std::env::var("STRISO_FW_DIR") {
+		for b in ["host-virtual", "host"] {
+			dirs.push(format!("{fw}/build/{b}/virtual/tests/packages"));
+		}
+	}
+	if let Ok(lib) = std::env::var("STRISO_VIRTUAL_LIB")
+		&& let Some(p) = Path::new(&lib).parent()
+	{
+		dirs.push(format!("{}/tests/packages", p.display()));
+	}
+	for d in dirs {
+		let f = Path::new(&d).join(format!("{id}.awvapkg"));
+		if f.is_file() {
+			return std::path::absolute(&f).ok().map(|p| p.display().to_string());
+		}
+	}
+	None
+}
+
+/// A board-only package (no image for this PC), if the firmware build made any.
+pub fn arm_package(id: &str) -> Option<String> {
+	let mut dirs = Vec::new();
+	if let Ok(d) = std::env::var("STRISO_ARM_PACKAGE_DIR") {
+		dirs.push(d);
+	}
+	if let Ok(fw) = std::env::var("STRISO_FW_DIR") {
+		dirs.push(format!("{fw}/build/firmware/modules"));
+	}
+	dirs.into_iter().map(|d| Path::new(&d).join(format!("{id}.awvapkg"))).find(|f| f.is_file()).map(|f| f.display().to_string())
+}
+
+pub async fn sleep(rt: &Rt, ms: u64) {
+	rt.sleep(Duration::from_millis(ms)).await;
+}
+
+/// Waits for `cond`, polling every 5 ms; panics after `timeout`.
+pub async fn until(rt: &Rt, cond: impl Fn() -> bool, timeout: Duration) {
+	let t0 = rt.now();
+	while !cond() {
+		assert!(rt.now() - t0 <= timeout, "condition not met in {timeout:?}");
+		sleep(rt, 5).await;
+	}
+}
+
+/// [`until`] with 10 s.
+pub async fn until10(rt: &Rt, cond: impl Fn() -> bool) {
+	until(rt, cond, Duration::from_secs(10)).await;
+}
+
+/// A temporary directory, deleted when dropped (Windows may hold an unloaded DLL's file a moment:
+/// then it stays).
+pub struct TempDir(pub std::path::PathBuf);
+
+impl TempDir {
+	pub fn new(prefix: &str) -> Self {
+		use std::sync::atomic::{AtomicU32, Ordering};
+		static N: AtomicU32 = AtomicU32::new(0);
+		let p = std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+		std::fs::create_dir_all(&p).expect("a temporary directory");
+		Self(p)
+	}
+
+	pub fn path(&self) -> &Path {
+		&self.0
+	}
+
+	pub fn file(&self, name: &str) -> String {
+		self.0.join(name).display().to_string()
+	}
+}
+
+impl Drop for TempDir {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.0);
+	}
+}

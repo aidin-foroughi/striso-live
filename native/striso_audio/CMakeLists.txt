@@ -4,9 +4,9 @@
 # striso_audio_check (self-test and hardware checks).
 #
 # Used two ways:
-#   - from windows/CMakeLists.txt (add_subdirectory): builds striso_audio.dll next to the app
+#   - by the app's build and tests (ci/, the striso-audio crate's tests): striso_audio.dll / .so
 #   - on its own, for the self-test:
-#       cmake -S packages/striso_audio/native -B build/striso_audio
+#       cmake -S native/striso_audio -B build/striso_audio
 #       cmake --build build/striso_audio --config Release
 #       build/striso_audio/Release/striso_audio_check --selftest <scratch dir>
 # macOS app builds use build_macos.sh (a universal dylib) instead.
