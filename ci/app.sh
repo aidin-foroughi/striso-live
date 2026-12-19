@@ -11,8 +11,9 @@
 #      The tests on the virtual board are the job "virtual"'s (ci/virtual.sh).
 #   3. The bench's simulation (no hardware).
 #   4. The app built (macOS: arm64 and x86_64, joined), bundled and archived (tool/package.sh:
-#      dist/StrisoLive-<version>-*), then a smoke run of the bundle: no USB, no audio device, no
-#      window shown (--hidden), Virtual asked for (none installed: it says so and goes on).
+#      dist/StrisoLive-<version>-*), then a smoke run of the bundle: no USB, no window (--hidden),
+#      Virtual asked for (none installed: it says so and goes on); on a PC someone uses the audio
+#      library is not loaded (--no-audio), on GitHub's runners it must load from beside the app.
 # Outputs: target/screens/<os>/, dist/.
 # Usage: ci/app.sh        JOBS: the build's parallel jobs (default: the CPU count)
 . "$(dirname "$0")/lib.sh"
@@ -88,10 +89,18 @@ esac
 tool/package.sh "$platform"
 echo "::endgroup::"
 
-echo "::group::smoke run of the bundle (no USB, no audio device, no window)"
+echo "::group::smoke run of the bundle (no USB, no window; no audio device here: --no-audio)"
 home="$tmp/striso-live-smoke"
 rm -rf "$home"
-STRISO_LIVE_HOME="$home" "$exe" --no-usb --no-audio --hidden --virtual --smoke=3 | tee "$tmp/smoke.txt"
+# on a PC someone uses the audio library is not even loaded (--no-audio: its devices are never
+# touched); on GitHub's runners it is, and must load from beside the app
+smoke=(--no-usb --hidden --virtual --smoke=3)
+[ -n "${GITHUB_ACTIONS:-}" ] || smoke+=(--no-audio)
+STRISO_LIVE_HOME="$home" "$exe" "${smoke[@]}"
+cat "$home/logs/striso-live.log"
 grep -q 'smoke: ok' "$home/logs/striso-live.log" || { echo "no 'smoke: ok' in the log: it quit early" >&2; exit 1; }
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  grep -q 'audio: engine striso_audio' "$home/logs/striso-live.log" || { echo "the audio library did not load from beside the app" >&2; exit 1; }
+fi
 echo "::endgroup::"
 ls -l dist
