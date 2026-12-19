@@ -831,7 +831,7 @@ static void check_lost(void) {
     }
 }
 
-/* The latency breakdown the app shows, as striso_bench measures it (packages/striso_bench):
+/* The latency breakdown the app shows, as striso_bench measures it (crates/striso-bench):
  *   input   the wait for the input's next wake-up, half its interval on average, + what the system
  *           adds. Windows: about 1 ms in exclusive mode (usbaudio2 completes its transfers per 1 ms
  *           frame; the marker measured 2.5 ms from the bus to the callback at a 3 ms period), none in
