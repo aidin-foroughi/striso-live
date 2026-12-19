@@ -1,5 +1,5 @@
 # Release Striso Live for Windows and macOS: push a tag v<version> matching Cargo.toml's version
-# (git tag -a v1.4.0 -m "Striso Live 1.4.0" && git push origin main v1.4.0). Tests first, then the
+# (git tag -a v1.3.0 -m "Striso Live 1.3.0" && git push origin main v1.3.0). Tests first, then the
 # builds, then a GitHub Release with every asset, SHA-256 sums and the version's section of
 # CHANGELOG.md as its notes (generated notes when it has none). Run by hand (workflow_dispatch) it builds and
 # uploads the assets as workflow artifacts only, without a release. The jobs' steps are

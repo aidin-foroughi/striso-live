@@ -2,8 +2,7 @@
 //! release checks, uploads and sums, what the one-line installers download (the fixed names and
 //! their .sha256) and what the README names. A rename in one place fails here, not in a user's
 //! install. Also: the version has its section in CHANGELOG.md (the release's notes).
-//! (release_names_test.dart; ignored until the packaging scripts are the Rust build's: the
-//! coordinator's lane rewrites tool/ and ci/release*.sh, then drops the ignore.)
+//! (release_names_test.dart)
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -31,7 +30,6 @@ fn workflow() -> String {
 }
 
 #[test]
-#[ignore = "the packaging scripts move to the Rust build (the coordinator's lane)"]
 fn the_release_workflow_checks_and_uploads_the_four_names() {
 	let w = workflow();
 	for n in [WIN_ZIP, WIN_SETUP, MAC_ZIP, MAC_DMG] {
@@ -40,7 +38,6 @@ fn the_release_workflow_checks_and_uploads_the_four_names() {
 }
 
 #[test]
-#[ignore = "the packaging scripts move to the Rust build (the coordinator's lane)"]
 fn the_fixed_names_the_installers_download_are_made_summed_and_uploaded() {
 	let w = workflow();
 	assert!(read("install-windows.ps1").contains(&format!("$asset = '{FIXED_WIN}'")));
@@ -55,7 +52,6 @@ fn the_fixed_names_the_installers_download_are_made_summed_and_uploaded() {
 }
 
 #[test]
-#[ignore = "the packaging scripts move to the Rust build (the coordinator's lane)"]
 fn the_readme_names_the_same_files() {
 	let readme = read("README.md");
 	for n in [WIN_ZIP, WIN_SETUP, MAC_ZIP, MAC_DMG] {
@@ -67,7 +63,6 @@ fn the_readme_names_the_same_files() {
 }
 
 #[test]
-#[ignore = "the packaging scripts move to the Rust build (the coordinator's lane)"]
 fn the_version_has_its_notes() {
 	let v = version();
 	assert!(read("CHANGELOG.md").contains(&format!("\n## {v}\n")), "CHANGELOG.md has a section for {v}: the release notes");
