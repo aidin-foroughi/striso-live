@@ -59,7 +59,9 @@ impl HarmonyTracker {
 		let Some(l) = live.layout() else { return out };
 		for &id in &l.key_ids {
 			let i = id as usize;
-			if live.down.get(i) == Some(&1) && live.pres.get(i).is_some_and(|p| *p >= 0.02) && live.on_t.get(i).is_some_and(|t| now - t >= 40.0)
+			if live.down.get(i) == Some(&1)
+				&& live.pres.get(i).is_some_and(|p| *p >= 0.02)
+				&& live.on_t.get(i).is_some_and(|t| now - t >= 40.0)
 			{
 				let (Some(tpc), Some(pitch)) = (l.key_tpc(id, live.transpose_fifths), l.pitch_of(id)) else { continue };
 				out.push((id, SNote::new(tpc, Some(l.start_note + pitch + live.transpose))));
@@ -101,8 +103,10 @@ impl HarmonyTracker {
 		let dt = (now - self.last_t) / 1000.0;
 		self.last_t = now;
 		if dt > 0.0 && dt < 0.5 && !held.is_empty() {
-			let w: Vec<(i32, f64)> =
-				held.iter().map(|(id, n)| (pc_of(n.tpc), (0.3 + live.pres.get(*id as usize).copied().unwrap_or(0.0) as f64).min(1.0))).collect();
+			let w: Vec<(i32, f64)> = held
+				.iter()
+				.map(|(id, n)| (pc_of(n.tpc), (0.3 + live.pres.get(*id as usize).copied().unwrap_or(0.0) as f64).min(1.0)))
+				.collect();
 			self.finder.add(&w, dt);
 		}
 		if now - self.suggest_t > 1000.0 {
@@ -121,7 +125,11 @@ impl HarmonyTracker {
 			return;
 		}
 		if sig == self.shown_sig {
-			if !sig.is_empty() && !self.pushed && now - self.cand_t >= 160.0 && self.shown.as_ref().is_some_and(|s| s.kind == HarmonyKind::Chord) {
+			if !sig.is_empty()
+				&& !self.pushed
+				&& now - self.cand_t >= 160.0
+				&& self.shown.as_ref().is_some_and(|s| s.kind == HarmonyKind::Chord)
+			{
 				self.pushed = true;
 				let (a, n) = (self.shown.clone(), self.shown_notes.clone());
 				if let Some(a) = a {

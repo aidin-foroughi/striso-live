@@ -82,7 +82,7 @@ impl AppController {
 				s.on_stream(src, id, v, n);
 			}
 		})));
-		let mut subs = self.subs.borrow_mut();
+		let mut subs = Vec::new();
 		let w = self.me.clone();
 		subs.push(c.q_errors.listen(move |e| {
 			let Some(s) = w.upgrade() else { return };
@@ -95,7 +95,7 @@ impl AppController {
 		subs.push(c.restreams.listen(|q: &i64| {
 			app_log().add(&format!("no stream messages for {:.1} s while bytes arrive: sent S again", *q as f64 / 1000.0), LogKind::Err)
 		}));
-		drop(subs);
+		*self.board_subs.borrow_mut() = subs;
 		let v = c.get_version().await;
 		if !current() {
 			return None;
@@ -277,6 +277,7 @@ impl AppController {
 
 	fn board_down_now(&self) {
 		self.confirm_timer.borrow_mut().take();
+		self.board_subs.borrow_mut().clear();
 		{
 			let mut st = self.st_mut();
 			st.lists_loading = false;
@@ -466,7 +467,11 @@ impl AppController {
 		let r = match r {
 			Some(r) if r.ok => r,
 			other => {
-				let why = if other.is_some() { format!("The board has no voice {n}") } else { "The board did not confirm the voice change".into() };
+				let why = if other.is_some() {
+					format!("The board has no voice {n}")
+				} else {
+					"The board did not confirm the voice change".into()
+				};
 				self.toast(&why, "error");
 				self.notify();
 				return;
@@ -559,7 +564,10 @@ impl AppController {
 					let name = r.name.clone();
 					self.with_sound(|s| s.load(t, ParamSet { name, params, missing: false, complete: r.complete }));
 					if !r.complete {
-						self.toast(&format!("Only {} of {} {} parameters arrived", r.params.len(), r.count, TARGET_NAMES[t as usize]), "warn");
+						self.toast(
+							&format!("Only {} of {} {} parameters arrived", r.params.len(), r.count, TARGET_NAMES[t as usize]),
+							"warn",
+						);
 					}
 					// the voice's words (Stcw: icon, label, hover), by index; a firmware without them gives none
 					if t == 0 {
@@ -596,12 +604,15 @@ impl AppController {
 				let stored = self.st().morph_store.get(&name).cloned();
 				let (corners, pos) = match stored {
 					Some(Value::Object(m)) => {
-						let corners = m.get("corners").and_then(Value::as_array).map(|cs| {
-							std::array::from_fn::<Option<Corner>, 4, _>(|i| cs.get(i).and_then(Corner::from_json))
-						});
-						let pos = m.get("pos").and_then(Value::as_array).filter(|p| p.len() == 2).map(|p| {
-							(p[0].as_f64().unwrap_or(0.5), p[1].as_f64().unwrap_or(0.5))
-						});
+						let corners = m
+							.get("corners")
+							.and_then(Value::as_array)
+							.map(|cs| std::array::from_fn::<Option<Corner>, 4, _>(|i| cs.get(i).and_then(Corner::from_json)));
+						let pos = m
+							.get("pos")
+							.and_then(Value::as_array)
+							.filter(|p| p.len() == 2)
+							.map(|p| (p[0].as_f64().unwrap_or(0.5), p[1].as_f64().unwrap_or(0.5)));
 						(corners, pos)
 					}
 					_ => (None, None),
@@ -690,7 +701,7 @@ impl AppController {
 					st.load_misses = 0;
 					st.load_na = false;
 					if l.blocks > 0 {
-						st.load_hist.push(l.clone());
+						st.load_hist.push(l);
 						if st.load_hist.len() > 90 {
 							st.load_hist.remove(0);
 						}

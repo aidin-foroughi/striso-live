@@ -65,7 +65,8 @@ impl AppController {
 	fn probe(&self, path: &Path) -> BuildProbe {
 		let stamp = std::fs::metadata(path)
 			.map(|m| {
-				let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+				let t =
+					m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
 				t ^ m.len() as i64
 			})
 			.unwrap_or(-1);
@@ -118,7 +119,8 @@ impl AppController {
 			if self.virtual_rt.lib().is_some() { self.virtual_rt.lib_path().map(|p| VirtualSetup { build: p, voice: None }) } else { None }
 		});
 		let voice_now = self.st().voice_name.clone();
-		let was_now = was.map(|w| VirtualSetup { build: w.build, voice: if on_virtual && !voice_now.is_empty() { Some(voice_now) } else { None } });
+		let was_now =
+			was.map(|w| VirtualSetup { build: w.build, voice: if on_virtual && !voice_now.is_empty() { Some(voice_now) } else { None } });
 		if self.state().mode().is_some() {
 			self.session.disconnect(IdleWhy::ModeSwitch).await;
 		}

@@ -217,7 +217,8 @@ impl AppController {
 		}
 		let (v, empty, current) = {
 			let st = self.st();
-			let v = st.voices.iter().find(|x| x.name == pr.voice).or_else(|| st.voices.iter().find(|x| x.engine == pr.engine)).map(|v| v.index);
+			let v =
+				st.voices.iter().find(|x| x.name == pr.voice).or_else(|| st.voices.iter().find(|x| x.engine == pr.engine)).map(|v| v.index);
 			(v, st.voices.is_empty(), st.current)
 		};
 		if v.is_none() && !empty {
@@ -256,7 +257,11 @@ impl AppController {
 		} else {
 			let more = if missing.len() > 3 { "…" } else { "" };
 			self.toast(
-				&format!("Recalled \"{}\"; this firmware lacks {}{more}", pr.name, missing.iter().take(3).cloned().collect::<Vec<_>>().join(", ")),
+				&format!(
+					"Recalled \"{}\"; this firmware lacks {}{more}",
+					pr.name,
+					missing.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+				),
 				"warn",
 			);
 		}
@@ -491,7 +496,9 @@ impl AppController {
 	/// The board plays something other than 12-TET (chord names stay spelled, 12-TET by letter).
 	pub fn non_twelve(&self) -> bool {
 		let st = self.st();
-		st.tuning.as_ref().is_some_and(|t| t.has_key_offsets() || (t.fifth_cents() - 700.0).abs() >= 0.02 || (t.octave_cents() - 1200.0).abs() >= 0.05)
+		st.tuning
+			.as_ref()
+			.is_some_and(|t| t.has_key_offsets() || (t.fifth_cents() - 700.0).abs() >= 0.02 || (t.octave_cents() - 1200.0).abs() >= 0.05)
 	}
 
 	/// What a key plays, MIDI-like semitones: the board's word, else 12-TET from the layout.
@@ -738,7 +745,8 @@ impl AppController {
 
 	// touch panel ----------------------------------------------------------------------------------
 
-	pub const TOUCH_DEFAULTS: [(&'static str, f64); 5] = [("pressure", 1.0), ("velocity", 1.0), ("tilt", 1.0), ("bend", 0.5), ("threshold", 0.0)];
+	pub const TOUCH_DEFAULTS: [(&'static str, f64); 5] =
+		[("pressure", 1.0), ("velocity", 1.0), ("tilt", 1.0), ("bend", 0.5), ("threshold", 0.0)];
 
 	// saving touch settings and key factors to the board ---------------------------------------------
 
@@ -817,7 +825,10 @@ impl AppController {
 		}
 		let res = save_touch(&self.rt, &config, o).await;
 		self.st_mut().saving = false;
-		self.log_kind(&format!("save: {}: {}", if res.ok { "ok" } else { "failed" }, res.message), if res.ok { LogKind::Info } else { LogKind::Err });
+		self.log_kind(
+			&format!("save: {}: {}", if res.ok { "ok" } else { "failed" }, res.message),
+			if res.ok { LogKind::Info } else { LogKind::Err },
+		);
 		self.set_save_status(if res.ok { "Saved. Reconnecting…" } else { "Saving failed. Reconnecting…" }, if res.ok { "" } else { "err" });
 		let back = self.session.come_back().await;
 		if kept_here && back {
@@ -927,7 +938,9 @@ impl AppController {
 		let w = self.me.clone();
 		let t = self.rt.timer(Duration::from_millis(800), move || {
 			if let Some(c) = w.upgrade() {
-				c.edits_timer.borrow_mut().take().map(Task::detach);
+				if let Some(t) = c.edits_timer.borrow_mut().take() {
+					t.detach();
+				}
 				c.remember_edits(&voice);
 			}
 		});
@@ -990,7 +1003,8 @@ impl MorphHost for AppController {
 			return;
 		}
 		let (Some(weights), Some(corners)) = (weights, corners) else { return };
-		let targets: &[i32] = if self.morph.try_borrow().map(|m| m.include_fx).unwrap_or_else(|_| self.morph_fx.get()) { &[0, 1] } else { &[0] };
+		let targets: &[i32] =
+			if self.morph.try_borrow().map(|m| m.include_fx).unwrap_or_else(|_| self.morph_fx.get()) { &[0, 1] } else { &[0] };
 		let record = phase == "change";
 		self.with_sound(|s| {
 			for &t in targets {
@@ -1007,7 +1021,7 @@ impl MorphHost for AppController {
 	}
 
 	fn morph_motion(&self) -> MorphMotion {
-		let m = self.live().motion.clone();
+		let m = self.live().motion;
 		MorphMotion { ax: m.ax, ay: m.ay, abs: m.abs, fresh: self.clock_ms() - m.t < 1500.0 }
 	}
 
