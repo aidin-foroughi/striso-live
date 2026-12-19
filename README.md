@@ -1,6 +1,7 @@
 # Striso Live (desktop)
 
-The live companion for the Striso board as a Flutter desktop app for Windows and macOS.
+The live companion for the Striso board as a desktop app for Windows and macOS (Linux builds
+too), in Rust on [GPUI](https://github.com/zed-industries/gpui).
 
 ## Install
 
@@ -46,8 +47,9 @@ your own sounds, names chords with roman numerals and a progression strip, highl
 shows what every key does in the Striso's settings mode, and evens out the keys (touch settings,
 key equalizer with a live pressure meter and Suggest) and saves those to the board.
 
-USB goes through libusb-1.0 directly (no browser, no WebUSB device chooser): on this PC the app
-is live about 0.3 s after it starts talking to the board.
+USB goes straight to the Striso's console with nusb (WinUSB on Windows, IOKit on macOS; no browser,
+no WebUSB device chooser, no libusb). (The Flutter app with libusb was live about 0.3 s after it
+started talking to the board; the nusb timing is to be measured on the board.)
 
 ## Run it
 
@@ -72,8 +74,7 @@ Connect says there is no usable driver, the Zadig tool can set WinUSB for *Stris
 2. The app is signed ad hoc only, so Gatekeeper refuses a double-click the first time:
    right-click the app, choose **Open**, then **Open** again. Or in Terminal:
    `xattr -dr com.apple.quarantine "/Applications/Striso Live.app"`.
-3. libusb is inside the app (`Contents/Frameworks/libusb-1.0.0.dylib`), and the audio engine
-   (`libstriso_audio.dylib`). The app is not sandboxed: it needs USB and it writes the settings to
+3. The audio engine is inside the app (`Contents/Frameworks/libstriso_audio.dylib`). The app is not sandboxed: it needs USB and it writes the settings to
    the Striso's update drive in /Volumes.
 4. The first time Through PC or Record opens the Striso's input, macOS asks whether Striso Live
    may use audio input (the input counts as a microphone). If you said no: System Settings ›
@@ -171,218 +172,11 @@ no config itself.
 
 ### Layout
 
-- **Play**: the engine row (the Striso's voice-key colours), this engine's presets and your
-  sounds; the board with key, scale (66 scales in groups, searchable, with degree formulas) and
-  labels; the chord, roman numeral, progression and key; the hero knobs of the voice and the
-  effect amounts, as the firmware names them for the voice it plays (StcH; a name the board does
-  not list shows as an error).
-- **Sound**: every voice and effect parameter, undo/redo, Reset, Mutate, A/B, Save sound, Copy as
-  C; My sounds; the morph pad (closed until you open it).
-- **Setup**: Sensitivity, Key equalizer or Settings keys on the big board; Save to Striso (Save to
-  Virtual in Virtual); Audio (Through PC, devices, Record); motion; the firmware that plays.
-- **Stage mode** (F or F11, Esc leaves): only the board and the chord, larger.
-- After a reconnect, if the board lost your edits (a restart, Save to Striso), a toast offers to
-  restore the edited sound.
-
-### Keys
-
-`1`-`8` engines, `[` `]` previous/next preset, `Ctrl+1/2/3` tabs, `Ctrl+Z`/`Ctrl+Y` undo/redo,
-`Ctrl+S` save the sound, `M` mutate, `B` (hold) A/B, `F`/`F11` stage, `` ` `` console, `S`
-settings keys, `?` all of these. Knobs: drag (Shift: fine), scroll, arrow keys; double-click
-resets; Alt+click locks against Mutate.
-
-### Command line
-
-| flag | |
-|---|---|
-| `--virtual` | start Virtual |
-| `--virtual-lib=<path>` | the firmware build Virtual runs: a `striso_virtual.dll` / `.dylib` / `.so` built from any firmware branch (default: the one chosen in Setup, `$STRISO_VIRTUAL_LIB`, the newest in the firmware folder, or `../striso-control-firmware/build/host-virtual/virtual/`) |
-| `--no-usb` | never touch USB |
-| `--fake-save[=fail]` | Save to Striso runs every step except the drive |
-| `--hidden` | the window stays out of sight (Windows: minimized and off-screen; macOS: invisible, no Dock icon) |
-| `--smoke=<s>` | log a line and quit after s seconds (implies `--hidden`) |
-| `--no-audio` | no Through PC or Record (the audio library is not loaded) |
-
-`STRISO_LIVE_HOME` moves the data folder (tests, smoke runs).
-
-`pwsh tool/window_alive.ps1` (Windows) starts the built app out of sight and fails if its window
-stops answering while it is resized and hit-tested, if the frame is not what the app's own title
-bar needs, or if it does not close on WM_CLOSE. CI runs it after the smoke run.
-
-## Build
-
-Flutter 3.50.3 (Dart 3.14), Visual Studio 2022 with the C++ desktop workload on Windows, Xcode on
-macOS. From the repository root:
-
-```
-flutter pub get
-flutter test                                 # widget and controller tests (headless)
-(cd packages/striso_core && dart test)       # protocol, parser, client, harmony, params, touch, config
-flutter analyze
-flutter build windows --release              # build\windows\x64\runner\Release\StrisoLive.exe
-powershell -File tool\package_windows.ps1    # dist\StrisoLive-<version>-windows-x64.zip
-iscc /DAppVersion=<version> tool\installer.iss   # dist\StrisoLive-<version>-windows-setup.exe (Inno Setup 6)
-
-flutter build macos --release                # universal (arm64 + x86_64)
-sh tool/package_macos.sh [libusb-1.0.0.dylib]   # libusb into the app, dist/*.zip and *.dmg; default: brew's libusb
-```
-
-`flutter build windows` also builds the audio engine (`packages/striso_audio/native`, through
-`windows/CMakeLists.txt`) and puts `striso_audio.dll` next to the exe. On macOS
-`tool/package_macos.sh` builds `libstriso_audio.dylib` universal into the bundle; for `flutter run`
-on macOS build it once with `sh packages/striso_audio/native/build_macos.sh` and point
-`STRISO_AUDIO_LIB` at `packages/striso_audio/native/build/macos/libstriso_audio.dylib`.
-
-Audio engine checks (none of them plays a sound):
-
-```
-cmake -S packages/striso_audio/native -B build/striso_audio     # Windows (macOS: sh packages/striso_audio/native/build_macos.sh --selftest)
-cmake --build build/striso_audio --config Release
-build\striso_audio\Release\striso_audio_check --selftest <scratch dir>   # passthrough, drift servo, resampler, bursts and late callbacks, the buffer sweep, WAV writer, null-backend sessions
-build\striso_audio\Release\striso_audio_check --list                     # the devices: the Striso marked, transport, device periods, ids (opens no stream)
-build\striso_audio\Release\striso_audio_check --capture 3 take.wav       # the Striso's input only, at most 5 s: format and level
-(cd packages/striso_audio && dart test)                                   # state machine; the dart:ffi binding on the null backend
-(cd packages/striso_audio && dart run bin/audio_check.dart record 3)      # the same through the app's Dart engine
-```
-
-Run it from the build: `build\windows\x64\runner\Release\StrisoLive.exe` (Windows) or
-`open "build/macos/Build/Products/Release/Striso Live.app"`; `--virtual --no-usb` without a board.
-
-**Firmware cross-checks.** Some `striso_core` tests compare with the firmware source (the hero
-knob names, the settings map). They look for a
-[striso-control-firmware](https://github.com/aidin-foroughi/striso-control-firmware) checkout in
-`$STRISO_FW_DIR`, else in `../striso-control-firmware` next to this repository, and skip with a
-message when there is none. Both firmware layouts work: the flat one (`voice_*.h`, `fx.h`,
-`synth_control.cpp` at the root) and the split one (`dsp/include/striso_dsp/`, `src/synth/`).
-An engine newer than the checkout is skipped with a message; its voice key may be missing from
-the checkout's `synth_control.cpp`.
-
-**CI.** `.github/workflows/striso-live-flutter.yml` runs the tests (with the audio engine's native
-self-test and package tests) and builds both platforms on
-windows-latest and macos-latest (with a universal libusb for macOS) for every push to main and
-every pull request, and uploads the zips and the dmg as workflow artifacts. It clones the firmware
-next to the app so the cross-checks run.
-
-**Releases.** Set the version in `pubspec.yaml`, add its section to `CHANGELOG.md`, commit, then
-push a matching tag: `git tag -a v1.3.0 -m "Striso Live 1.3.0" && git push origin main v1.3.0`.
-`.github/workflows/release.yml` tests, builds the Windows zip and installer and the universal macOS
-dmg and zip, and publishes a GitHub Release with them, fixed-name copies for the install scripts
-(`StrisoLive-macos.zip`, `StrisoLive-windows-x64.zip`, each with a `.sha256`), `SHA256SUMS.txt`
-and the version's section of `CHANGELOG.md` as its notes. Run by
-hand (Actions, Release, Run workflow) it only builds, as workflow artifacts.
-
-Headless USB check (no window; read-only: V, v, p, f, S, s):
-
-```
-cd packages/striso_usb
-dart run bin/striso_probe.dart --lib path\to\libusb-1.0.dll probe
-dart run bin/striso_probe.dart --lib path\to\libusb-1.0.dll connect 1
-```
-
-## Testing without the hardware
-
-**Two modes.** **Striso**: the app manages and plays the hardware over its USB console (voices, parameters, settings, tunings, Save to Striso, Through PC). **Virtual**: a standalone soft instrument, the Striso firmware compiled for the computer (the firmware repository's `virtual/`, built as the `striso_virtual` library by `tools/virtual.sh`): the same `synth_control.cpp`, every voice engine and the effects, the console protocol and the config store. It holds no USB session with any Striso. The header's **Striso | Virtual** control switches; a switch is a full teardown of one mode, the same as Disconnect, then the start of the other. The architecture is in `docs/architecture.md`.
-
-In Virtual the app talks to the firmware over the same console protocol as to the Striso (`packages/striso_virtual`: `VirtualBoardTransport`), so the lists, voices, live parameters, A/B, touch and key settings, the settings overlay and tunings all act on the virtual instrument. Save writes through its own bootloader drive into its flash, which is kept on this computer (`<data>/virtual/flash.bin`) and boots the next one.
-- **Sound**: Virtual plays to the computer's output (Setup › Audio: the output, its buffer (Auto), exclusive mode and gain), whatever Through PC says: it renders inside the output's callback (`sa_set_source` with `sv_audio_source`). Its clock never depends on the output. When the output does not open or stalls, it runs on its own real-time thread, and the status says "No sound: …".
-- **Input**: any MIDI or MPE controller the computer sees (the Striso through its USB MIDI port, a LinnStrument, a keyboard), chosen in the header's **Input** menu, and the on-screen board. The bytes go from the MIDI driver's thread (WinMM, CoreMIDI; `striso_audio`'s MIDI inputs) straight into the firmware's own USB-MIDI input (`sv_midi_write`) with no Dart on the path. The app maps nothing: the firmware's MIDI input handles them. The first time Virtual plays, every input there is chosen. Hot-plug: a chosen input that comes back is opened again. A device the system shows twice (Windows: a MIDI 2.0 endpoint and the WinMM port Windows MIDI Services makes for it, matched by the service's own association, never by name; macOS: two sources of one entity) is one input: listed once, opened once, as its MIDI 2.0 view, so no note arrives twice.
-- **MIDI 2.0**: a MIDI 2.0 controller's Universal MIDI Packets go, whole and untouched, into the firmware's MIDI 2.0 input (`sv_ump_write`) at their full resolution; the Input menu marks such inputs **MIDI 2.0**. Windows: through Windows MIDI Services, the MIDI 2.0 service in recent Windows 11 (`midisrv`), with its SDK's `Windows.Devices.Midi2.dll` next to the exe (`packages/striso_audio/native/third_party/midi2`); without the service there is no MIDI 2.0 and MIDI 1.0 goes through WinMM. macOS 11+: CoreMIDI's MIDI 2.0 protocol for sources that declare it.
-- **Firmware builds**: the app ships none. A click on **Virtual** in the header opens the build chooser (the one place a build is chosen: Esc leaves things as they were); while Virtual plays the control reads "Virtual · Sax v1 ▾" and reopens it. It lists the builds in the firmware folder (`%APPDATA%\Striso Live\firmware\<build>\striso_virtual.dll`, `~/Library/Application Support/Striso Live/firmware/<build>/libstriso_virtual.dylib`) by the `title` in each folder's `manifest.json`, else by the folder's name, with the commit each reports and "on your Striso" for the one the connected Striso runs. **Choosing a build plays it** and presses the voice key you were on, so the same key plays the new build's sound; **⇄** (header) goes back to the build played before. **Install a release zip…** takes `striso_virtual-<version>-<platform>.zip` (checked against its manifest). A build that cannot load (another C API, not a library, the C++ runtime missing, quarantined on macOS) is listed greyed with the reason; chosen anyway (at start, say) it is a problem with its fix under the header.
-
-**The firmware is the source of truth.** The app shows what the board (real or virtual) reports and reads it again whenever the board's change counter moves (`Stcy`, every 250 ms while connected): the voice, every value, the tuning, the transposition. The settings overlay is the board's own list (`StcX`). A Striso without these commands gets one message: "This Striso needs a firmware update to work with Striso Live (found …)".
-
-**Disconnect** ends the whole session: the console, the stream, every poller, Through PC's devices, the virtual instrument, its output and the MIDI inputs. Nothing runs until Connect (or Play Virtual Striso) again, as the user left it. The status line says what plays and where, e.g. "Virtual Striso (a647e81) → Headphones · input: LinnStrument".
-
-Latency, MIDI key to sound (estimates, not measured): the controller's USB frame (up to 1 ms), the MIDI driver (WinMM about 1–2 ms with a few ms of jitter on the legacy stack; CoreMIDI about 0.5–1 ms), the firmware's MIDI input in its next 32-frame block, the wait for the next output callback (up to one buffer) and the output itself (WASAPI exclusive at 3 ms: about two buffers): roughly 7–12 ms on Windows exclusive, 6–10 ms on Core Audio at a small buffer. A Striso as the controller sends 7-bit channel pressure and CC74 tilt, and 14-bit pitch bend that carries its tuning and the sideways tilt. The native key stream it uses over its console has 14 bits for all of them.
-
-Tests: `cd packages/striso_virtual && dart test` (the client on the virtual board, save, reset and reconnect, real audio, an engine-level render equal to its golden, loading and unloading libraries) and `flutter test test/virtual_board_test.dart` (the controller on it: as the USB Striso, as Virtual, its sound on the null output with Through PC off, a dead output, MIDI bytes reaching the firmware, a firmware switch, the board changed behind the app's back). They find the library through `$STRISO_VIRTUAL_LIB`, `$STRISO_FW_DIR` or `../striso-control-firmware` and skip without it; the sound tests also need `$STRISO_AUDIO_LIB` (a striso_audio build). There is no Dart simulation of the firmware: every app test that needs a board runs on this library (`test/support/virtual.dart`), as Virtual or as the USB Striso, and skips without it; for a whole `flutter test` run point them at it with `$STRISO_FW_DIR`. `test/disconnect_test.dart` checks with fake time that Disconnect leaves no transport, device, MIDI input or timer. CI: `.github/workflows/virtual-board.yml` (`ci/virtual.sh`) takes the library the firmware's CI built on its main (its latest green run's `virtual-windows-x64` / `virtual-macos-universal` artifact), or with the repository variable `FIRMWARE_TAG` that release's zip checked against its `SHA256SUMS`; checks its C API version against `packages/striso_virtual`, and runs both on Windows and macOS. The app does not ship the virtual board: it is a firmware artifact, loaded at run time.
-
-**Before a push, run `ci/local.sh`:** every CI job on the commit, with the same `ci/<job>.sh` scripts as GitHub (Windows here, macOS on the Mac named by `git config ci.mac`).
-
-## Testing without the UI
-
-Latency, dropouts and Through PC are measured electronically by `packages/striso_bench`, a
-command-line tool that runs the app's own audio engine (`striso_audio` through dart:ffi) and its
-own Through PC code (`ThroughPc`, `BoardAudioLink`), plus the board's console. It prints a JSON
-report (schema `striso-bench/1`, `lib/src/report.dart`) and exits 0 when every check passed.
-**Nothing makes a sound.** A real output is only opened to play digital silence, at most 30 s per
-run. The engine's silence guard forces every output sample to 0 and counts any that was not; a
-run fails if one was. Exclusive output is never taken from a program that is playing to that
-output. On a hardware run the bench closes a running Striso Live, which holds the board's console.
-
-How it measures:
-
-- **The marker.** Firmware with `Stcl` (console `Stcl1`) writes a 32-frame pseudo-random burst at
-  −20 dBFS over the right channel of its next USB packet (USB only; the jack never has it). It
-  replies with the packet's frame number, its ring level and the time from the command's OUT
-  packet to the marker's IN transfer (the board's own clock). `Stcl0` is an echo that says how long
-  the board held it, so the console's round trip splits into transit.
-- **The host's clocks.** The USB worker stamps every transfer on the process's monotonic clock
-  (QueryPerformanceCounter). The audio callbacks record timing marks, and the taps carry the input
-  as it arrives and the output before its gain (`sa_probe`). The output's own clock
-  (`IAudioClock`, or Core Audio's presentation time) says when an output frame plays.
-- So the marker's packet on the bus is known on the host clock: sent + console one-way + the
-  board's time. Correlation then finds it in the input, and again in the output after the
-  resampler, even at gain 0. Every number in the report says whether it was **measured**,
-  **reported** (a ring level, a stream latency) or **estimated**.
-
-One line each (from `packages/striso_bench`; `--sim` runs any of them without hardware, on
-miniaudio's null backend and a simulated board, with deterministic usb-in numbers):
-
-```
-dart run bin/striso_bench.dart usb-in                # bus -> capture callback, exclusive and shared, 50 markers each
-dart run bin/striso_bench.dart out                   # the output alone, silence: its latency by its own clock, exclusive/shared x 128/256/Auto
-dart run bin/striso_bench.dart through --seconds 25  # Through PC at gain 0: end to end and its parts, dropouts by side, Auto, CPU
-dart run bin/striso_bench.dart soak --minutes 5      # the same for dropouts
-dart run bin/striso_bench.dart targets --targets 72,80,96 --seconds 20   # board ring targets: board underruns
-dart run bin/striso_bench.dart stats                 # StcU, the drivers bound to the USB functions (usbaudio2, WinUSB), the MIDI port
-dart run bin/striso_bench.dart all --json out.json   # all of the above
-```
-
-Through PC runs with the settings in Striso Live's `settings.json` (read, never written).
-`--excl-in on|off`, `--excl-out on|off` and `--period N|auto` override them.
-
-Tests:
-
-```
-(cd packages/striso_bench && dart test)              # marker detection, timestamp alignment, statistics, the report schema, the simulated run
-(cd packages/striso_bench && dart test -t hardware)  # with a Striso: connect < 1 s, usbaudio2 + MIDI, usb-in median < 8 ms, no board underruns, silence
-powershell -File tools\hwtest.ps1                    # the whole hardware suite: test-results\hw-<time>.json, .txt, .log
-sh tools/hwtest.sh                                   # the same on macOS
-```
-
-`test-results/` is gitignored. CI (`.github/workflows/striso-live-flutter.yml`) runs the bench
-tests and a simulated `all` on Windows and macOS. Measured on the development PC (TBT200 dock,
-UAC2 firmware, exclusive in and out at the device minimum, 144 frames): usb-in 2.5 ms median;
-Through PC end to end 13.9 ms median (board 2.4, usb-in 2.5, ring 4.3, output 4.6), 0 dropouts
-over 3 minutes.
-
-## Layout
-
-- `packages/striso_core`: pure Dart, no Flutter: protocol and stream parser, client (request
-  queue, coalesced parameter writes, stream watchdog), the key layout (StcG), live key state,
-  harmony analysis, parameters/presets/undo/morph/C export, key equalizer math, settings-mode
-  map, and the save flow (the firmware's Stcc to the update drive). `dart test`: the parsers on
-  the firmware's own replies (`test/fixtures/`), the settings map against the firmware source when
-  it is checked out (see Firmware cross-checks).
-- `packages/striso_audio`: Through PC and Record. `native/`: the C library (the passthrough with
-  its drift servo and resampler, the WAV writer, the `sa_*` API, the self-test; `build_macos.sh`,
-  `CMakeLists.txt`) on ioquay (`native/third_party/ioquay`: Sorbet AI's native audio and MIDI
-  library, shared with the awva app, a submodule pinned by commit; on Sorbet AI's miniaudio fork):
-  the devices and their bus and USB IDs, the streams, the exclusive volume, the glitch accounting,
-  MMCSS, and the MIDI inputs (`ioq_midi_*`, exported by `striso_audio`). `lib/`: its `dart:ffi`
-  binding and the Through PC state machine (`ThroughPc`), with a fake backend for tests. A native
-  library rather than a Dart package: no maintained Dart package does low-latency duplex capture to
-  playback on both WASAPI and Core Audio, and none keeps the audio off the Dart thread.
-- `packages/striso_usb`: libusb-1.0 through `dart:ffi` (own thin bindings: no maintained package
-  fits), the I/O in a background isolate with 16 bulk IN transfers in flight; the UI never waits
-  on USB.
-- `lib/`: the app (controller, panels, painters).
-- `tool/`: packaging (`package_windows.ps1`, `installer.iss`, `package_macos.sh`,
-  `bundle_libusb_macos.sh`) and the icon generator; `install-mac.sh`, `install-windows.ps1`: the
-  one-line installers.
-- `assets/fonts/Inter.ttf`: Inter (variable), SIL Open Font License 1.1 (`assets/fonts/OFL.txt`),
-  bundled so the type is the same on Windows and macOS. Design tokens and components:
-  `lib/src/theme.dart`, from `DESIGN.md`.
-- `windows/libusb/libusb-1.0.dll`: libusb 1.0.30 x64 (LGPL-2.1, see `LIBUSB-NOTICE.txt`),
-  installed next to the exe by `windows/CMakeLists.txt`.
+- `crates/`, `app/`: the Rust (see Build).
+- `native/striso_audio`: the native audio library (C, on ioquay).
+- `design/tokens.json`: the design tokens (DESIGN.md); `assets/fonts/Inter.ttf`: Inter (variable),
+  SIL Open Font License 1.1 (`assets/fonts/OFL.txt`), compiled into the app so the type is the same
+  on Windows and macOS; `assets/icon/`: the app's icon (`tool/make_icons.py`).
+- `tool/`: packaging (`package.sh`, `installer.iss`, `StrisoLive.entitlements`), the install gate
+  (`install_gate.sh`, `audio_gate.py`), `window_alive.ps1`; `install-mac.sh`, `install-windows.ps1`:
+  the one-line installers. `ci/`: the CI jobs, `ci/local.sh`.
