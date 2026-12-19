@@ -18,11 +18,8 @@ pub async fn check(c: &Rc<AppController>, limit: f64, since_start: Duration, say
 			break;
 		}
 		if (rt.now() - start).as_secs_f64() > limit {
-			say(&format!(
-				"FAIL: no Striso connected within {limit} s: {} ({})",
-				c.status_line(),
-				c.problem().map(|p| p.title).unwrap_or_default()
-			));
+			let why = c.problem().map(|p| format!(" ({})", p.title)).unwrap_or_default();
+			say(&format!("FAIL: no Striso connected within {limit} s: {}{why}", c.status_line()));
 			return false;
 		}
 		rt.sleep(Duration::from_millis(20)).await;
