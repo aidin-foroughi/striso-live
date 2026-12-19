@@ -40,7 +40,8 @@ pub fn need_virtual(test: &str) -> Option<PathBuf> {
 
 /// A virtual board on its own clock.
 pub fn start_board(lib: &std::path::Path) -> VirtualBoard {
-	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), ..BoardOptions::default() }).expect("a virtual board");
+	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), ..BoardOptions::default() })
+		.expect("a virtual board");
 	b.start_realtime(0);
 	b
 }
@@ -180,7 +181,17 @@ pub struct RigOptions {
 
 impl Default for RigOptions {
 	fn default() -> Self {
-		Self { usb: false, disconnected: true, through: false, on_disk: false, options: AppOptions::default(), intent: None, scripted: None, store: None, absent: false }
+		Self {
+			usb: false,
+			disconnected: true,
+			through: false,
+			on_disk: false,
+			options: AppOptions::default(),
+			intent: None,
+			scripted: None,
+			store: None,
+			absent: false,
+		}
 	}
 }
 
@@ -189,7 +200,10 @@ impl Rig {
 		let m = ManualRuntime::new();
 		let rt = m.rt();
 		let tmp = tempfile::tempdir().expect("a temp dir");
-		let store = o.store.clone().unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
+		let store = o
+			.store
+			.clone()
+			.unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
 		if let Some(i) = o.intent {
 			store.set("usbIntent", i);
 		} else if o.disconnected && o.store.is_none() {

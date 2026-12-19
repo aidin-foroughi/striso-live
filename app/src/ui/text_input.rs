@@ -58,6 +58,8 @@ pub struct TextInput {
 	pub placeholder: SharedString,
 	/// at most this many bytes (the board's limits), None: any
 	pub max_len: Option<usize>,
+	/// in the mono font (the console's command)
+	pub mono: bool,
 	selected: Range<usize>,
 	reversed: bool,
 	marked: Option<Range<usize>>,
@@ -77,6 +79,7 @@ impl TextInput {
 			content: content.to_string(),
 			placeholder: SharedString::from(placeholder.to_string()),
 			max_len: None,
+			mono: false,
 			selected: n..n,
 			reversed: false,
 			marked: None,
@@ -320,7 +323,13 @@ impl TextInput {
 }
 
 impl EntityInputHandler for TextInput {
-	fn text_for_range(&mut self, r: Range<usize>, adjusted: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+	fn text_for_range(
+		&mut self,
+		r: Range<usize>,
+		adjusted: &mut Option<Range<usize>>,
+		_: &mut Window,
+		_: &mut Context<Self>,
+	) -> Option<String> {
 		let r = self.range_from_utf16(&r);
 		adjusted.replace(self.range_to_utf16(&r));
 		Some(self.content[r].to_string())
@@ -378,7 +387,10 @@ impl EntityInputHandler for TextInput {
 	fn bounds_for_range(&mut self, r: Range<usize>, b: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
 		let line = self.last_layout.as_ref()?;
 		let r = self.range_from_utf16(&r);
-		Some(Bounds::from_corners(point(b.left() + line.x_for_index(r.start), b.top()), point(b.left() + line.x_for_index(r.end), b.bottom())))
+		Some(Bounds::from_corners(
+			point(b.left() + line.x_for_index(r.start), b.top()),
+			point(b.left() + line.x_for_index(r.end), b.bottom()),
+		))
 	}
 
 	fn character_index_for_point(&mut self, p: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -398,8 +410,8 @@ impl Focusable for TextInput {
 impl Render for TextInput {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let focused = self.focus.is_focused(window);
-		text(div(), theme::BODY, theme::TEXT1)
-			.id("text-input")
+		let base = if self.mono { theme::mono(div(), 12.0, theme::TEXT1) } else { text(div(), theme::BODY, theme::TEXT1) };
+		base.id("text-input")
 			.key_context("TextInput")
 			.track_focus(&self.focus)
 			.cursor(CursorStyle::IBeam)
@@ -459,7 +471,13 @@ impl Element for TextLine {
 		None
 	}
 
-	fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+	fn request_layout(
+		&mut self,
+		_: Option<&GlobalElementId>,
+		_: Option<&gpui::InspectorElementId>,
+		window: &mut Window,
+		cx: &mut App,
+	) -> (LayoutId, ()) {
 		let mut style = Style::default();
 		style.size.width = relative(1.).into();
 		style.size.height = window.line_height().into();
@@ -490,7 +508,11 @@ impl Element for TextLine {
 		let runs = match (&input.marked, empty) {
 			(Some(m), false) => [
 				TextRun { len: m.start, ..run.clone() },
-				TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(1.0), wavy: false }), ..run.clone() },
+				TextRun {
+					len: m.end - m.start,
+					underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(1.0), wavy: false }),
+					..run.clone()
+				},
 				TextRun { len: shown.len() - m.end, ..run },
 			]
 			.into_iter()
