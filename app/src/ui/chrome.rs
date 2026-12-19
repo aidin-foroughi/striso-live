@@ -2,7 +2,7 @@
 //! strip under the header, toasts, the invite on the board while nothing plays, dialogs, the
 //! shortcut overlay; and the app's keys (home.dart's).
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Stateful, Div, Window, div};
+use gpui::{AnyElement, Context, Div, Stateful, Window, div};
 
 use super::{Act, Build, Screen};
 

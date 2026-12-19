@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-	AnyWindowHandle, AppContext, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-	PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, WindowHandle, point, px, size,
+	AnyWindowHandle, AppContext, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+	MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase, WindowHandle, point, px, size,
 };
 use image::RgbaImage;
 use striso_audio::FakeAudioBackend;
@@ -71,9 +71,8 @@ pub fn open(lib: Option<&PathBuf>, w: f32, h: f32) -> Shot {
 	cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(theme::INTER)]).expect("Inter");
 	cx.update(striso_live::ui::text_input::bind_keys);
 	let c = ctl.clone();
-	let handle: WindowHandle<Screen> = cx
-		.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| Screen::new(c, CHROME, false, window, cx)))
-		.expect("a window");
+	let handle: WindowHandle<Screen> =
+		cx.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| Screen::new(c, CHROME, false, window, cx))).expect("a window");
 	let screen = cx.update(|cx| handle.entity(cx)).expect("the screen");
 	let window: AnyWindowHandle = handle.into();
 	cx.simulate_window_scale_factor_change(window, 1.0);
@@ -170,17 +169,32 @@ impl Shot {
 	pub fn down(&mut self, x: f32, y: f32, clicks: usize) {
 		let position = point(px(x), px(y));
 		self.hover(x, y);
-		self.input(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: clicks, first_mouse: false }));
+		self.input(PlatformInput::MouseDown(MouseDownEvent {
+			button: MouseButton::Left,
+			position,
+			modifiers: Modifiers::default(),
+			click_count: clicks,
+			first_mouse: false,
+		}));
 	}
 
 	pub fn drag(&mut self, x: f32, y: f32) {
 		let position = point(px(x), px(y));
-		self.input(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }));
+		self.input(PlatformInput::MouseMove(MouseMoveEvent {
+			position,
+			pressed_button: Some(MouseButton::Left),
+			modifiers: Modifiers::default(),
+		}));
 	}
 
 	pub fn up(&mut self, x: f32, y: f32, clicks: usize) {
 		let position = point(px(x), px(y));
-		self.input(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: clicks }));
+		self.input(PlatformInput::MouseUp(MouseUpEvent {
+			button: MouseButton::Left,
+			position,
+			modifiers: Modifiers::default(),
+			click_count: clicks,
+		}));
 	}
 
 	pub fn click(&mut self, x: f32, y: f32) {
@@ -221,10 +235,12 @@ impl Shot {
 	pub fn play_virtual(&mut self, lib: &std::path::Path) {
 		let c = self.ctl.clone();
 		let p = lib.to_path_buf();
-		self.rt.rt().spawn(async move {
-			c.use_build(&p).await;
-		})
-		.detach();
+		self.rt
+			.rt()
+			.spawn(async move {
+				c.use_build(&p).await;
+			})
+			.detach();
 		self.until("Virtual plays with its lists read", 20.0, |c| {
 			c.dot() == striso_live::controller::Dot::Virtual && !c.st().lists_loading && !c.params(3).is_empty()
 		});
