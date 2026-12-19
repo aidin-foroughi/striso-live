@@ -217,7 +217,7 @@ typedef struct sa_status {
 } sa_status;
 
 /* API 3: measurements. Timing marks of the device callbacks, for a host-side latency and glitch
- * analysis (the bench, packages/striso_bench). Times are on sa_clock_us. */
+ * analysis (the bench, crates/striso-bench). Times are on sa_clock_us. */
 #define SA_MARK_CAP_PACKET 1 /* a buffer the input device delivered. frame: its first frame (frames since the input opened); n;
                                 dev_pos: the device's own position of that frame; dev_us: when the device captured it (0: not reported);
                                 flags: 1 discontinuity, 2 the time is unreliable */

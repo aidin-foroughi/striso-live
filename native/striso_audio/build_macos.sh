@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build libstriso_audio.dylib for macOS: universal (arm64 + x86_64), macOS 10.15+, signed ad hoc.
-#   sh packages/striso_audio/native/build_macos.sh [OUT_DIR] [--selftest]
-# OUT_DIR defaults to packages/striso_audio/native/build/macos (where the app looks in development;
+#   sh native/striso_audio/build_macos.sh [OUT_DIR] [--selftest]
+# OUT_DIR defaults to native/striso_audio/build/macos (where the app looks in development;
 # tool/package_macos.sh passes the app bundle's Contents/Frameworks). --selftest also builds
 # striso_audio_check next to it and runs the self-test (ioquay's null backend: no real device).
 set -eu
