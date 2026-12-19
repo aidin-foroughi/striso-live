@@ -122,3 +122,59 @@ impl Drop for TempDir {
 		let _ = std::fs::remove_dir_all(&self.0);
 	}
 }
+
+use std::future::Future;
+use std::rc::Rc;
+
+use striso_proto::client::StrisoClient;
+use striso_proto::rt::RealRuntime;
+use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport};
+
+/// Runs a test's body on a real-time runtime (this thread).
+pub fn run<F: Future<Output = ()>>(body: impl FnOnce(Rt) -> F) {
+	let real = RealRuntime::new();
+	let rt = real.rt();
+	real.block_on(body(rt));
+}
+
+/// A client on a board's console (the board must run: start_realtime).
+pub async fn connect(rt: &Rt, b: &VirtualBoard) -> Rc<StrisoClient> {
+	let c = StrisoClient::new(Rc::new(VirtualBoardTransport::new(b.clone(), rt.clone())), rt.clone());
+	c.connect().await.expect("the client connects");
+	c
+}
+
+/// A board with the factory settings, running in real time, and the client connected to it. The
+/// board goes when the [`Booted`] does (passed or not: a board left running would outlive its
+/// library).
+pub struct Booted {
+	pub b: VirtualBoard,
+	pub c: Rc<StrisoClient>,
+}
+
+impl Drop for Booted {
+	fn drop(&mut self) {
+		self.b.dispose();
+	}
+}
+
+pub async fn boot(rt: &Rt, module_store: Option<String>) -> Booted {
+	let b = VirtualBoard::new(BoardOptions { module_store, ..Default::default() }).expect("a board");
+	b.start_realtime(0);
+	let c = connect(rt, &b).await;
+	Booted { b, c }
+}
+
+/// The client off, the board gone.
+pub async fn shut_down(s: Booted) {
+	s.c.disconnect().await;
+	s.b.dispose();
+}
+
+/// What a signal sends from now on, collected.
+pub fn collect<T: Clone + 'static>(s: &striso_proto::rt::Signal<T>) -> (Rc<std::cell::RefCell<Vec<T>>>, striso_proto::rt::Subscription) {
+	let got = Rc::new(std::cell::RefCell::new(Vec::new()));
+	let g = got.clone();
+	let sub = s.listen(move |v: &T| g.borrow_mut().push(v.clone()));
+	(got, sub)
+}
