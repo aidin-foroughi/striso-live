@@ -5199,7 +5199,6 @@ version = "1.4.0"
 dependencies = [
  "futures",
  "libloading",
- "serde_json",
  "striso-proto",
 ]
 
