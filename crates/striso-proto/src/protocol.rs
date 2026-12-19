@@ -1,0 +1,689 @@
+//! Striso USB bulk protocol: command encoding, binary stream framing and text reply parsing.
+//! Firmware references (striso-control-firmware):
+//!   pconnection.c  PExReceiveByte: "Stc" + command byte; 'Q' takes 6 more bytes
+//!   main.c         ThreadSend: header 0x80 | src<<3 | (size-2), id, pack() of the 14 bit values
+//!   striso.h       source and control ids
+use std::fmt;
+
+/// A regex compiled once, on first use.
+macro_rules! re {
+	($name:ident, $pat:expr) => {
+		static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($pat).expect("a valid regex"));
+	};
+}
+pub(crate) use re;
+
+/// A capture as a number; None when it is not one (or does not fit).
+pub(crate) fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
+	s.parse().ok()
+}
+
+/// A board's text as the Dart read it: every byte one character (Latin-1).
+pub(crate) fn latin1(bytes: &[u8]) -> String {
+	bytes.iter().map(|&b| b as char).collect()
+}
+
+pub struct Usb;
+impl Usb {
+	pub const VENDOR_ID: u16 = 0xF055;
+	pub const PRODUCT_ID: u16 = 0x57C0;
+	pub const IFACE: u8 = 2;
+	pub const EP_OUT: u8 = 0x02;
+	pub const EP_IN: u8 = 0x82;
+	pub const PACKET: usize = 64;
+}
+
+pub struct Src;
+impl Src {
+	pub const DIS: i32 = 0;
+	pub const BAS: i32 = 1;
+	pub const CONTROL: i32 = 2;
+	pub const ACCEL: i32 = 3;
+	pub const SYS: i32 = 4;
+	pub const MIDI: i32 = 5;
+}
+
+pub struct Idc;
+impl Idc {
+	pub const PORTAMENTO: i32 = 0;
+	pub const OCT_UP: i32 = 1;
+	pub const OCT_DOWN: i32 = 2;
+	pub const ALT: i32 = 3;
+	pub const PEDAL_EXP: i32 = 11;
+	pub const PEDAL1: i32 = 12;
+	pub const PEDAL2: i32 = 13;
+	pub const PEDAL3: i32 = 14;
+}
+
+pub struct SysId;
+impl SysId {
+	pub const OVERFLOW_BB: i32 = 1;
+	pub const OVERFLOW_SYNTH: i32 = 2;
+	pub const TOO_SHORT: i32 = 3;
+	pub const TOO_LONG: i32 = 4;
+	pub const BATTERY: i32 = 5;
+	pub const TEMPERATURE: i32 = 6;
+}
+
+/// Parameter kinds of the firmware's ParamDesc.
+pub struct Kind;
+impl Kind {
+	pub const CONTINUOUS: i32 = 0;
+	pub const INTEGER: i32 = 1;
+	pub const ON_OFF: i32 = 2;
+}
+
+/// Parameter targets: 0 voice, 1 effects, 2 touch, 3 keys.
+pub struct Target;
+impl Target {
+	pub const VOICE: i32 = 0;
+	pub const FX: i32 = 1;
+	pub const TOUCH: i32 = 2;
+	pub const KEYS: i32 = 3;
+}
+
+/// Key values are 14 bit signed, full scale 8191.
+pub const FULL_SCALE: i32 = 0x1fff;
+
+/// Motion: acceleration 1024 per g (LSM6DSL path in motionsensor.c), gyro 8192 = 500 dps.
+pub const ACC_PER_G: i32 = 1024;
+pub const GYRO_FULL: i32 = 8192;
+
+/// A command's argument outside what the board takes (the Dart's RangeError).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RangeError(pub String);
+
+impl fmt::Display for RangeError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0)
+	}
+}
+
+impl std::error::Error for RangeError {}
+
+// ---------------------------------------------------------------------------------------------
+// commands
+
+pub fn command(byte: u8) -> Vec<u8> {
+	vec![0x53, 0x74, 0x63, byte]
+}
+
+/// "Stc" and an ASCII character.
+pub fn command_char(c: char) -> Vec<u8> {
+	command(c as u8)
+}
+
+pub struct Cmd;
+impl Cmd {
+	pub fn version() -> Vec<u8> {
+		command_char('V')
+	}
+	pub fn load() -> Vec<u8> {
+		command_char('L')
+	}
+	pub fn voices() -> Vec<u8> {
+		command_char('v')
+	}
+	/// p, f, g, k for targets 0..3 (another target: p).
+	pub fn params(target: i32) -> Vec<u8> {
+		command(b"pfgk"[target.clamp(0, 3) as usize])
+	}
+
+	/// The current voice's parameters' words: icon, label, hover (firmware with Stcw; older boards
+	/// answer with nothing).
+	pub fn words() -> Vec<u8> {
+		command_char('w')
+	}
+	pub fn stream_on() -> Vec<u8> {
+		command_char('S')
+	}
+	pub fn stream_off() -> Vec<u8> {
+		command_char('s')
+	}
+
+	/// The tuning and every key's pitch (firmware with StcN; older boards answer with nothing).
+	pub fn tuning() -> Vec<u8> {
+		command_char('N')
+	}
+
+	/// USB audio status and counters since the last call (firmware with USB audio).
+	pub fn usb_audio() -> Vec<u8> {
+		command_char('U')
+	}
+
+	/// The board's USB audio ring target in frames (49..256), live, not saved; 0 asks for it.
+	pub fn usb_audio_target(frames: i32) -> Result<Vec<u8>, RangeError> {
+		if frames != 0 && !(49..=256).contains(&frames) {
+			return Err(RangeError(format!("bad USB audio target {frames}")));
+		}
+		let mut c = command_char('t');
+		c.extend(format!("{frames:03}").bytes());
+		Ok(c)
+	}
+
+	pub fn bootloader() -> Vec<u8> {
+		command_char('B')
+	}
+}
+
+/// "StcW" and n, 16 bit little endian: select voice-list entry n, any entry (the list outgrew
+/// 0x80 + n; firmware with W, striso-control-firmware a6eedd2). The reply is `voice <n> <name>` or
+/// `no voice <n>`.
+pub fn select_voice_command(n: i32) -> Result<Vec<u8>, RangeError> {
+	if !(0..=0xffff).contains(&n) {
+		return Err(RangeError(format!("bad voice index {n}")));
+	}
+	Ok(vec![0x53, 0x74, 0x63, 0x57, (n & 0xff) as u8, (n >> 8) as u8])
+}
+
+/// "StcA" + key + entry (16 bit LE): put voice entry `entry`'s engine and preset on voice key `key`
+/// ([`VOICE_KEY_CLEAR`](crate::voice_keys::VOICE_KEY_CLEAR): none,
+/// [`VOICE_KEY_FACTORY`](crate::voice_keys::VOICE_KEY_FACTORY): its factory engine). The board
+/// answers `A ok <key> <engine|-> <preset|->` or `A err <why> <key>` (src/synth/voice_keys.hpp).
+pub fn voice_key_command(key: i32, entry: i32) -> Result<Vec<u8>, RangeError> {
+	if !(0..=127).contains(&key) {
+		return Err(RangeError(format!("bad key id {key}")));
+	}
+	if !(0..=0xffff).contains(&entry) {
+		return Err(RangeError(format!("bad voice entry {entry}")));
+	}
+	Ok(vec![0x53, 0x74, 0x63, 0x41, key as u8, (entry & 0xff) as u8, (entry >> 8) as u8])
+}
+
+/// "StcK" + one byte: press a settings key (button id) as if Settings were held on the instrument.
+/// The board answers `K ok <id>` or `K err <id>`; older firmware answers with nothing.
+pub fn settings_key_command(id: i32) -> Result<Vec<u8>, RangeError> {
+	if !(0..=127).contains(&id) {
+		return Err(RangeError(format!("bad key id {id}")));
+	}
+	Ok(vec![0x53, 0x74, 0x63, 0x4b, id as u8])
+}
+
+/// The reply to StcK.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingsKeyReply {
+	pub ok: bool,
+	pub id: i32,
+}
+
+re!(K_REPLY, r"^K (ok|err) (\d+)");
+
+pub fn parse_settings_key_reply(line: &str) -> Option<SettingsKeyReply> {
+	let m = K_REPLY.captures(line)?;
+	Some(SettingsKeyReply { ok: &m[1] == "ok", id: num(&m[2])? })
+}
+
+/// "StcQ" + target + index + float32 little endian: 10 bytes, always in one transfer.
+pub const SET_PARAM_LENGTH: usize = 10;
+
+pub fn write_set_param(out: &mut [u8], at: usize, target: i32, index: i32, value: f64) {
+	out[at..at + 4].copy_from_slice(&[0x53, 0x74, 0x63, 0x51]);
+	out[at + 4] = (target & 0xff) as u8;
+	out[at + 5] = (index & 0xff) as u8;
+	out[at + 6..at + 10].copy_from_slice(&(value as f32).to_le_bytes());
+}
+
+pub fn set_param_command(target: i32, index: i32, value: f64) -> Vec<u8> {
+	let mut b = vec![0u8; SET_PARAM_LENGTH];
+	write_set_param(&mut b, 0, target, index, value);
+	b
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamWrite {
+	pub target: i32,
+	pub index: i32,
+	pub value: f64,
+}
+
+impl ParamWrite {
+	pub fn new(target: i32, index: i32, value: f64) -> Self {
+		Self { target, index, value }
+	}
+}
+
+/// Several set-parameter commands, none crossing a 64 byte packet: 6 per transfer.
+pub const SETS_PER_TRANSFER: usize = Usb::PACKET / SET_PARAM_LENGTH;
+
+pub fn pack_set_params(list: &[ParamWrite]) -> Vec<Vec<u8>> {
+	list.chunks(SETS_PER_TRANSFER)
+		.map(|chunk| {
+			let mut buf = vec![0u8; chunk.len() * SET_PARAM_LENGTH];
+			for (j, p) in chunk.iter().enumerate() {
+				write_set_param(&mut buf, j * SET_PARAM_LENGTH, p.target, p.index, p.value);
+			}
+			buf
+		})
+		.collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// float32 <-> 8 hex digits of its bits (the firmware prints %08lx of the bits)
+
+/// Not 8 hex digits (the Dart's FormatException).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormatError(pub String);
+
+impl fmt::Display for FormatError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0)
+	}
+}
+
+impl std::error::Error for FormatError {}
+
+pub fn hex_to_float(hex: &str) -> Result<f64, FormatError> {
+	if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+		return Err(FormatError(format!("bad float hex '{hex}'")));
+	}
+	let bits = u32::from_str_radix(hex, 16).map_err(|_| FormatError(format!("bad float hex '{hex}'")))?;
+	Ok(f32::from_bits(bits) as f64)
+}
+
+pub fn float_to_hex(x: f64) -> String {
+	format!("{:08x}", (x as f32).to_bits())
+}
+
+pub fn to_float32(x: f64) -> f64 {
+	x as f32 as f64
+}
+
+// ---------------------------------------------------------------------------------------------
+// 14 bit values, as main.c pack(): out[0] = 0x7f & (in >> 7), out[1] = 0x7f & in
+
+pub fn decode14(hi: u8, lo: u8) -> i32 {
+	let v = (((hi & 0x7f) as i32) << 7) | (lo & 0x7f) as i32;
+	if v & 0x2000 != 0 { v - 0x4000 } else { v }
+}
+
+pub fn encode14(v: i32) -> [u8; 2] {
+	[((v >> 7) & 0x7f) as u8, (v & 0x7f) as u8]
+}
+
+/// A whole stream message as the firmware sends it (the tests use it). At most 7 values.
+pub fn encode_message(src: i32, id: i32, values: &[f64]) -> Vec<u8> {
+	assert!(values.len() <= 7, "at most 7 values");
+	let mut out = vec![0u8; 2 + 2 * values.len()];
+	out[0] = 0x80 | (((src & 0x0f) as u8) << 3) | values.len() as u8;
+	out[1] = (id & 0x7f) as u8;
+	for (k, v) in values.iter().enumerate() {
+		let e = encode14(v.round() as i32);
+		out[2 + 2 * k] = e[0];
+		out[3 + 2 * k] = e[1];
+	}
+	out
+}
+
+/// [`encode_message`] of whole numbers.
+pub fn encode_message_i(src: i32, id: i32, values: &[i32]) -> Vec<u8> {
+	let v: Vec<f64> = values.iter().map(|&x| x as f64).collect();
+	encode_message(src, id, &v)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stream parser. Binary messages start with a byte >= 0x80 and have a known length; payload bytes
+// are < 0x80. Any byte outside a message is text; lines end in "\r\n". The firmware writes a
+// binary message in one go from a higher priority thread, so a message can split a text line but
+// text never splits a message. A byte >= 0x80 inside a message aborts it and starts the next.
+
+/// A stream message: source, id, the values (a reused array of 7) and how many of them count.
+pub type MessageHandler = Box<dyn FnMut(i32, i32, &[i32], usize)>;
+pub type LineHandler = Box<dyn FnMut(String)>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParserStats {
+	pub messages: u64,
+	pub lines: u64,
+	pub truncated: u64,
+	pub text_bytes: u64,
+}
+
+pub struct StreamParser {
+	pub on_message: MessageHandler,
+	pub on_line: LineHandler,
+	pub stats: ParserStats,
+	need: usize,
+	src: i32,
+	count: usize,
+	pos: usize,
+	raw: [u8; 15],
+	values: [i32; 7],
+	text: Vec<u8>,
+}
+
+impl Default for StreamParser {
+	fn default() -> Self {
+		Self::new(Box::new(|_, _, _, _| {}), Box::new(|_| {}))
+	}
+}
+
+impl StreamParser {
+	pub fn new(on_message: MessageHandler, on_line: LineHandler) -> Self {
+		Self {
+			on_message,
+			on_line,
+			stats: ParserStats::default(),
+			need: 0,
+			src: 0,
+			count: 0,
+			pos: 0,
+			raw: [0; 15],
+			values: [0; 7],
+			text: Vec::new(),
+		}
+	}
+
+	pub fn reset(&mut self) {
+		self.need = 0;
+		self.text.clear();
+	}
+
+	pub fn push(&mut self, bytes: &[u8]) {
+		for &b in bytes {
+			if b & 0x80 != 0 {
+				if self.need > 0 {
+					self.stats.truncated += 1;
+				}
+				self.src = ((b >> 3) & 0x0f) as i32;
+				self.count = (b & 0x07) as usize;
+				self.need = 1 + 2 * self.count;
+				self.pos = 0;
+				continue;
+			}
+			if self.need > 0 {
+				self.raw[self.pos] = b;
+				self.pos += 1;
+				self.need -= 1;
+				if self.need == 0 {
+					self.emit();
+				}
+				continue;
+			}
+			self.stats.text_bytes += 1;
+			if b == 0x0a {
+				let line = latin1(&self.text);
+				self.text.clear();
+				self.stats.lines += 1;
+				(self.on_line)(line);
+			} else if b != 0x0d && self.text.len() < 9000 {
+				// a preset text's line may be 8 KB (Stcj)
+				self.text.push(b);
+			}
+		}
+	}
+
+	fn emit(&mut self) {
+		for c in 0..self.count {
+			self.values[c] = decode14(self.raw[1 + 2 * c], self.raw[2 + 2 * c]);
+		}
+		self.stats.messages += 1;
+		(self.on_message)(self.src, self.raw[0] as i32, &self.values, self.count);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// text replies
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceEntry {
+	pub index: i32,
+	pub name: String,
+	pub engine: String,
+	pub preset: Option<String>,
+	pub current: bool,
+}
+
+impl fmt::Display for VoiceEntry {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{} {} {}", if self.current { '*' } else { ' ' }, self.index, self.name)
+	}
+}
+
+/// A voice's name split at its first ':' (engine:preset).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitVoiceName {
+	pub engine: String,
+	pub preset: Option<String>,
+}
+
+pub fn split_voice_name(name: &str) -> SplitVoiceName {
+	match name.split_once(':') {
+		None => SplitVoiceName { engine: name.to_string(), preset: None },
+		Some((e, p)) => SplitVoiceName { engine: e.to_string(), preset: Some(p.to_string()) },
+	}
+}
+
+re!(VOICE_LINE, r"^([ *]) (\d+) (.+?)\s*$");
+
+/// `"<'*' or ' '> <n> <name>"  (name may contain spaces and "engine:preset")`
+pub fn parse_voice_line(line: &str) -> Option<VoiceEntry> {
+	let m = VOICE_LINE.captures(line)?;
+	let name = m[3].to_string();
+	let s = split_voice_name(&name);
+	Some(VoiceEntry { index: num(&m[2])?, engine: s.engine, preset: s.preset, current: &m[1] == "*", name })
+}
+
+/// The reply to StcW: "voice n name" or "no voice n".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceSelect {
+	pub ok: bool,
+	pub index: i32,
+	pub name: Option<String>,
+}
+
+re!(VOICE_SEL, r"^voice (\d+) (.+?)\s*$");
+re!(NO_VOICE, r"^no voice (\d+)");
+
+pub fn parse_voice_select(line: &str) -> Option<VoiceSelect> {
+	if let Some(m) = VOICE_SEL.captures(line) {
+		return Some(VoiceSelect { ok: true, index: num(&m[1])?, name: Some(m[2].to_string()) });
+	}
+	let m = NO_VOICE.captures(line)?;
+	Some(VoiceSelect { ok: false, index: num(&m[1])?, name: None })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadReading {
+	pub blocks: i64,
+	pub avg: i64,
+	pub peak: i64,
+	pub budget: i64,
+}
+
+impl LoadReading {
+	pub fn new(blocks: i64, avg: i64, peak: i64, budget: i64) -> Self {
+		Self { blocks, avg, peak, budget }
+	}
+	pub fn avg_pct(&self) -> f64 {
+		if self.budget > 0 { 100.0 * self.avg as f64 / self.budget as f64 } else { 0.0 }
+	}
+	pub fn peak_pct(&self) -> f64 {
+		if self.budget > 0 { 100.0 * self.peak as f64 / self.budget as f64 } else { 0.0 }
+	}
+}
+
+re!(LOAD, r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)");
+
+/// "synth blocks N avg A peak P budget B cycles"
+pub fn parse_load(line: &str) -> Option<LoadReading> {
+	let m = LOAD.captures(line)?;
+	Some(LoadReading::new(num(&m[1])?, num(&m[2])?, num(&m[3])?, num(&m[4])?))
+}
+
+/// A list's first line: `params <target> <name> <count>` (StcP..), `words <target> <name> <count>`
+/// (Stcw).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParamsHeader {
+	pub target: i32,
+	pub name: String,
+	pub count: i32,
+}
+
+re!(PARAMS_HEADER, r"^params ([0-3]) (.+) (\d+)\s*$");
+
+/// `"params <target> <name> <count>"  (name may contain spaces, e.g. "modal:wine glass")`
+pub fn parse_params_header(line: &str) -> Option<ParamsHeader> {
+	let m = PARAMS_HEADER.captures(line)?;
+	Some(ParamsHeader { target: num(&m[1])?, name: m[2].to_string(), count: num(&m[3])? })
+}
+
+/// One live parameter as the board lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+	pub index: i32,
+	pub name: String,
+	pub group: String,
+	pub min: f64,
+	pub max: f64,
+	pub kind: i32,
+	pub value: f64,
+	pub load_value: f64,
+	/// Its words for people, from the board's Stcw (awva's label, hover text and icon: "concept" or
+	/// "concept+modifier"); empty when the board has none for it.
+	pub label: String,
+	pub hover: String,
+	pub icon: String,
+}
+
+impl Param {
+	pub fn new(index: i32, name: &str, group: &str, min: f64, max: f64, value: f64, kind: i32) -> Self {
+		Self {
+			index,
+			name: name.to_string(),
+			group: group.to_string(),
+			min,
+			max,
+			kind,
+			value,
+			load_value: value,
+			label: String::new(),
+			hover: String::new(),
+			icon: String::new(),
+		}
+	}
+
+	/// (Dart's `copy()`: a clone.)
+	pub fn copy(&self) -> Self {
+		self.clone()
+	}
+}
+
+/// A parameter's words from Stcw (one line `<index> <icon> <label>|<hover>`; icon "-": none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParamWords {
+	pub index: i32,
+	pub icon: String,
+	pub label: String,
+	pub hover: String,
+}
+
+impl ParamWords {
+	pub fn new(index: i32, icon: &str, label: &str, hover: &str) -> Self {
+		Self { index, icon: icon.into(), label: label.into(), hover: hover.into() }
+	}
+}
+
+/// The words of `words` onto `params`, by index (a list for another voice, or of another length,
+/// leaves them as they are).
+pub fn apply_words(params: &mut [Param], words: &[ParamWords]) {
+	if words.len() != params.len() {
+		return;
+	}
+	for w in words {
+		if w.index < 0 || w.index as usize >= params.len() {
+			continue;
+		}
+		let p = &mut params[w.index as usize];
+		p.icon = w.icon.clone();
+		p.label = w.label.clone();
+		p.hover = w.hover.clone();
+	}
+}
+
+re!(WORDS_HEADER, r"^words ([0-3]) (.+) (\d+)\s*$");
+
+/// `"words <target> <name> <count>"` (name may contain spaces)
+pub fn parse_words_header(line: &str) -> Option<ParamsHeader> {
+	let m = WORDS_HEADER.captures(line)?;
+	Some(ParamsHeader { target: num(&m[1])?, name: m[2].to_string(), count: num(&m[3])? })
+}
+
+re!(WORDS_LINE, r"^(\d+) (\S+) ([^|\r\n]*)\|(.*?)\s*$");
+
+/// "index icon label|hover" (icon "-" and empty words: the board has none for it)
+pub fn parse_words_line(line: &str) -> Option<ParamWords> {
+	let m = WORDS_LINE.captures(line)?;
+	let icon = if &m[2] == "-" { "" } else { &m[2] };
+	Some(ParamWords::new(num(&m[1])?, icon, m[3].trim(), m[4].trim()))
+}
+
+re!(PARAM_LINE, r"^(\d+) (\S+) (\S+) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) (\d+)\s*$");
+
+/// "i name group minhex maxhex valuehex kind"
+pub fn parse_param_line(line: &str) -> Option<Param> {
+	let m = PARAM_LINE.captures(line)?;
+	Some(Param::new(
+		num(&m[1])?,
+		&m[2],
+		&m[3],
+		hex_to_float(&m[4]).ok()?,
+		hex_to_float(&m[5]).ok()?,
+		hex_to_float(&m[6]).ok()?,
+		num(&m[7])?,
+	))
+}
+
+/// A refused parameter write: `Q err <target> <index>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QErr {
+	pub target: i32,
+	pub index: i32,
+}
+
+re!(Q_ERR, r"^Q err (\d+) (\d+)");
+
+pub fn parse_q_err(line: &str) -> Option<QErr> {
+	let m = Q_ERR.captures(line)?;
+	Some(QErr { target: num(&m[1])?, index: num(&m[2])? })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionInfo {
+	pub line: String,
+	pub fw: String,
+	pub extra: Vec<String>,
+}
+
+re!(VERSION, r"(\S*_v[\w.\-]+)");
+
+/// The first line of the V reply: `striso_control_<board>_v2.2.4 <uid> <id>`.
+pub fn parse_version(line: &str) -> VersionInfo {
+	let t = line.trim();
+	let fw = match VERSION.captures(line) {
+		Some(m) => m[1].strip_prefix("striso_control_").unwrap_or(&m[1]).to_string(),
+		None => t.split_whitespace().next().unwrap_or("").to_string(),
+	};
+	VersionInfo { line: t.to_string(), fw, extra: Vec::new() }
+}
+
+/// Clamp and round a value the way the firmware does before writing it (apply_params).
+pub fn conform_value(p: &Param, v: f64) -> f64 {
+	conform_to(p.min, p.max, p.kind, v, p.value)
+}
+
+pub fn conform_to(min: f64, max: f64, kind: i32, v: f64, fallback: f64) -> f64 {
+	if !v.is_finite() {
+		return fallback;
+	}
+	let mut v = if v < min {
+		min
+	} else if v > max {
+		max
+	} else {
+		v
+	};
+	if kind != Kind::CONTINUOUS {
+		v = (v + if v >= 0.0 { 0.5 } else { -0.5 }).trunc();
+	}
+	to_float32(v)
+}
