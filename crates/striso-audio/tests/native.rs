@@ -115,71 +115,79 @@ fn exclusive_output_the_library_applies_the_system_volume_shared_windows_does() 
 	b.shutdown();
 }
 
-/// Auto on the real library and its threads (the null backend wakes about every 10 ms, so its
-/// periods differ little; what matters here: it tightens without a dropout on a clean system, and
-/// backs off when the output's wake-ups come late beyond what the buffer bridges). A CI runner's
-/// null playback device wakes late on its own (busy VMs), so "a clean system" does not hold there:
-/// skipped on GitHub; the Mac mini and this PC run it.
+/// Auto on the real library and its threads: the size Auto picks is the one the library opens, and
+/// the library's dropouts (late output wake-ups, made by its test hook) reach Auto, which backs off
+/// and remembers the size that failed. Nothing here waits for a clean stretch of real time, so a
+/// busy machine cannot fail it: its own late wake-ups only add dropouts, and every check holds with
+/// more of them. (Tightening after clean playing is the policy's, on fake time: auto_buffer.rs.)
 #[test]
-fn auto_on_the_null_backend_tightens_cleanly_backs_off_under_late_callbacks() {
+fn auto_on_the_null_backend_opens_at_the_remembered_size_backs_off_on_the_library_s_dropouts() {
 	let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
-	if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true") {
-		println!("skipped: a CI runner is no clean system for the null device");
-		return;
-	}
 	let Some(lib) = support::lib() else { return };
 	let b = Rc::new(NativeAudioBackend::try_load(Some(&lib), BACKEND_NULL).expect("the library"));
-	let logs = Rc::new(RefCell::new(Vec::<String>::new()));
-	let saved = Rc::new(RefCell::new(None::<AudioPrefs>));
-	let (l, sv) = (logs.clone(), saved.clone());
-	let pc = ThroughPc::new(ThroughPcOptions {
-		backend: Some(b.clone()),
-		prefs: AudioPrefs { through: true, input: Some("NULL Capture Device".into()), ..AudioPrefs::default() },
-		log: Some(Box::new(move |s: &str| l.borrow_mut().push(s.to_string()))),
-		on_prefs: Some(Box::new(move |p: &AudioPrefs| *sv.borrow_mut() = Some(p.clone()))),
-		windows: Some(false),
-		auto_timing: AutoTiming {
-			tighten: TimeDelta::seconds(2),
-			remember: TimeDelta::seconds(4),
-			grace: TimeDelta::milliseconds(800),
-			backoff_wait: TimeDelta::milliseconds(500),
-			..AutoTiming::default()
-		},
-		..ThroughPcOptions::default()
-	});
-	let run = |seconds: f64| {
-		let end = Instant::now() + Duration::from_secs_f64(seconds);
-		while Instant::now() < end {
-			sleep(Duration::from_millis(50));
+	let input = AudioPrefs { through: true, input: Some("NULL Capture Device".into()), ..AudioPrefs::default() };
+	let timing = AutoTiming {
+		tighten: TimeDelta::seconds(3600),
+		remember: TimeDelta::seconds(3600),
+		grace: TimeDelta::milliseconds(300),
+		backoff_wait: TimeDelta::milliseconds(200),
+		..AutoTiming::default()
+	};
+	let open = |prefs: AudioPrefs, logs: Rc<RefCell<Vec<String>>>, saved: Rc<RefCell<Option<AudioPrefs>>>| {
+		ThroughPc::new(ThroughPcOptions {
+			backend: Some(b.clone()),
+			prefs,
+			log: Some(Box::new(move |s: &str| logs.borrow_mut().push(s.to_string()))),
+			on_prefs: Some(Box::new(move |p: &AudioPrefs| *saved.borrow_mut() = Some(p.clone()))),
+			windows: Some(false),
+			auto_timing: timing,
+			..ThroughPcOptions::default()
+		})
+	};
+	// ticks until `ok` holds (10 s at most)
+	let until_pc = |pc: &ThroughPc, what: &str, logs: &Rc<RefCell<Vec<String>>>, ok: &dyn Fn(&ThroughPc) -> bool| {
+		let end = Instant::now() + Duration::from_secs(10);
+		while !ok(pc) {
+			assert!(Instant::now() < end, "waited 10 s for {what}\n{}", logs.borrow().join("\n"));
+			sleep(Duration::from_millis(20));
 			pc.tick();
 		}
 	};
-	run(13.0);
+	let streaming = |pc: &ThroughPc| pc.core().st.streaming;
+
+	// the null output's key, from a first run
+	let logs = Rc::new(RefCell::new(Vec::new()));
+	let pc = open(input.clone(), logs.clone(), Rc::new(RefCell::new(None)));
+	until_pc(&pc, "the first run streams", &logs, &streaming);
+	let key = pc.core().output_key();
+	pc.dispose();
+
+	// 64 frames remembered as stable for it: Auto opens the library at 64
+	let logs = Rc::new(RefCell::new(Vec::new()));
+	let saved = Rc::new(RefCell::new(None::<AudioPrefs>));
+	let mut prefs = input;
+	prefs.auto_memory.insert(key.clone(), AutoMemory { stable: Some(64), ..AutoMemory::NONE });
+	let pc = open(prefs, logs.clone(), saved.clone());
+	until_pc(&pc, "the run at 64 streams", &logs, &streaming);
 	let sizes: Vec<String> = logs
 		.borrow()
 		.iter()
 		.filter(|l| l.starts_with("audio: AudioConfig(run"))
 		.filter_map(|l| l.split("\", ").nth(2).and_then(|r| r.split(',').next()).map(str::to_string))
 		.collect();
-	let all = logs.borrow().join("\n");
-	assert_eq!(sizes.first().map(String::as_str), Some("256"), "{all}");
-	assert!(sizes.iter().any(|s| s == "64"), "tightened all the way on a clean system\n{all}");
-	// miniaudio's null playback device sometimes takes an outsized burst right after a start (its
-	// timer, not a real device: macOS, and any machine loaded with the other CI jobs at once)
-	// (Linux: the CI runs it in a container without real-time scheduling, next to other jobs: its
-	// dropouts there are the container's, so only the tightening and its memory are checked)
-	let drops: i64 = pc.dropouts_last_minute().values().sum();
-	assert!(drops <= 1 || cfg!(target_os = "linux"), "at most one (the null device's) dropout while tightening\n{all}");
-	assert!(saved.borrow().as_ref().is_some_and(|p| p.auto_memory.values().any(|m| m.stable.is_some())), "a size remembered as stable");
+	assert_eq!(sizes.first().map(String::as_str), Some("64"), "{}", logs.borrow().join("\n"));
 
-	// every 10th output wake-up 1-25 ms late: more than the 10 ms the null device bridges
-	b.test_jitter(25000, 10, true);
-	run(4.0);
+	// every 5th output wake-up 1-25 ms late: more than the 10 ms the null device bridges
+	b.test_jitter(25000, 5, true);
+	let failed =
+		|saved: &Rc<RefCell<Option<AudioPrefs>>>| saved.borrow().as_ref().and_then(|p| p.auto_memory.get(&key).and_then(|m| m.failed));
+	until_pc(&pc, "Auto to back off", &logs, &|pc| pc.period() > 64 && failed(&saved).is_some());
 	b.test_jitter(0, 0, false);
 	let all = logs.borrow().join("\n");
-	assert!(all.contains("dropout: output late"), "{all}");
+	println!("{all}");
+	assert!(all.contains("dropout: output late"), "the library's dropout, logged with its cause\n{all}");
 	assert!(all.contains("backing off"), "{all}");
-	assert!(saved.borrow().as_ref().is_some_and(|p| p.auto_memory.values().any(|m| m.failed.is_some())));
-	assert!(pc.period() > 64);
+	assert!(pc.dropouts_last_minute().get(&DropSide::Output).copied().unwrap_or(0) > 0, "counted on the output's side\n{all}");
+	assert!(failed(&saved).is_some_and(|f| f >= 64), "the size that failed remembered\n{all}");
 	pc.dispose();
 }
