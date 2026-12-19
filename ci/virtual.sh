@@ -62,6 +62,4 @@ macos)
 esac
 rustup toolchain install # (the pinned one, rust-toolchain.toml)
 cargo test --locked -j "$jobs" -p striso-virtual
-# (one test at a time: they take turns already, and a board left by one while the next loads or
-# unloads a build has crashed the test process at its end, 1 run in 4 here)
-cargo test --locked -j "$jobs" -p striso-live -- --test-threads=1
+cargo test --locked -j "$jobs" -p striso-live

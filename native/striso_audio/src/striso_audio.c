@@ -260,10 +260,10 @@ static void drain_queue(ioq_evq* q) {
     while (ioq_evq_pop(q, &it)) log_event(it.type, ev_time(it.t_us), it.a, it.b, it.c);
 }
 
-/* the devices' real-time setup, from ioquay's event log */
-static void drain_nio(void) {
+/* the devices' real-time setup, from ioquay's event log: the events of streams `cap` and `play`
+ * (their numbers, -1: none; a stream just closed is gone, so its number is taken before) */
+static void drain_nio_of(int cap, int play) {
     ioq_event ev[64];
-    const int cap = G.cap ? ioq_stream_number(G.cap) : -1, play = G.play ? ioq_stream_number(G.play) : -1;
     int n;
     while ((n = ioq_events(G.ioq_seq, ev, 64)) > 0) {
         for (int i = 0; i < n; i++) {
@@ -273,6 +273,10 @@ static void drain_nio(void) {
             log_event(SA_EV_RT, t > G.t0_us ? t - G.t0_us : 0, ev[i].capture, ev[i].a, 0);
         }
     }
+}
+
+static void drain_nio(void) {
+    drain_nio_of(G.cap ? ioq_stream_number(G.cap) : -1, G.play ? ioq_stream_number(G.play) : -1);
 }
 
 static void drain_events(void) {
@@ -576,9 +580,10 @@ static void rec_service(void) {
 
 static void close_playback(int32_t state, int32_t err) {
     if (G.play) {
-        ioq_stream_close(G.play); /* no playback callback after this */
-        drain_nio();
+        const int number = ioq_stream_number(G.play);
+        ioq_stream_close(G.play); /* no playback callback after this; the stream is freed */
         G.play = NULL;
+        drain_nio_of(G.cap ? ioq_stream_number(G.cap) : -1, number);
     }
     G.play_open = 0;
     sa_pass* p = G.pass_owned;
@@ -602,9 +607,10 @@ static void close_capture(int32_t state, int32_t err) {
     rec_stop(G.rec_open ? SA_REC_STOPPED : G.rec_state, state == SA_DEV_LOST ? SA_ERR_LOST : SA_OK);
     close_playback(SA_DEV_CLOSED, SA_OK);
     if (G.cap) {
-        ioq_stream_close(G.cap);
-        drain_nio();
+        const int number = ioq_stream_number(G.cap);
+        ioq_stream_close(G.cap); /* the stream is freed */
         G.cap = NULL;
+        drain_nio_of(number, G.play ? ioq_stream_number(G.play) : -1);
     }
     G.cap_open = 0;
     ioq_stf(&G.lvl_l, 0);
