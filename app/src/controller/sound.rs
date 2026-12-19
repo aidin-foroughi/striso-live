@@ -820,8 +820,9 @@ impl AppController {
 		}));
 		o.fake = fake;
 		if kept_here {
-			let roots: Vec<String> = b.save_roots().unwrap_or_default().iter().map(|p| p.to_string_lossy().into_owned()).collect();
-			o.roots = Some(Box::new(move || roots.clone()));
+			// asked each time: the drive appears when the board is in its bootloader
+			let b = b.clone();
+			o.roots = Some(Box::new(move || b.save_roots().unwrap_or_default().iter().map(|p| p.to_string_lossy().into_owned()).collect()));
 		}
 		let res = save_touch(&self.rt, &config, o).await;
 		self.st_mut().saving = false;
