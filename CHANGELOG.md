@@ -9,9 +9,10 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
 - **Rust and GPUI instead of Flutter.** The whole app is Rust now: the UI on GPUI (the same look,
   DESIGN.md), the protocol, the session and the controller in crates of their own, USB on nusb
   (WinUSB, IOKit) instead of libusb, the virtual board and the audio library behind Rust FFI (the
-  audio library itself, C on ioquay, is unchanged). The app is about a third of the Flutter one's
-  size, starts faster and sits idle. macOS builds with the Command Line Tools alone (no Xcode), and
-  the app builds on Linux too.
+  audio library itself, C on ioquay, is unchanged). On Windows the app is half the Flutter one's
+  size (19 MB against 39 MB), shows its window in 0.4 s instead of 1.3 to 1.6 s, uses about half
+  the memory and a tenth of the CPU while idle. macOS builds with the Command Line Tools alone (no
+  Xcode), and the app builds on Linux too.
 
 - **The keys as the board reports them.** The board view, the note names, the tuning labels, the
   chord readout and the key equalizer take the keys from the firmware's key layout (StcG): which
