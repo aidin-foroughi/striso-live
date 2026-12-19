@@ -60,7 +60,13 @@ try {
   [void][Alive]::SetWindowPos($h, [IntPtr]::Zero, -32000, -32000, 0, 0, 0x0215)
   $scale = [Alive]::GetDpiForWindow($h) / 96.0
   function LParam([int]$x, [int]$y) { [IntPtr]::new((([long]($y -band 0xFFFF)) -shl 16) -bor ([long]($x -band 0xFFFF))) }
-  function Hit([int]$x, [int]$y) { [Alive]::Ask($h, 0x84, [IntPtr]::Zero, (LParam $x $y)) }
+  # GPUI answers WM_NCHITTEST from its own hit test of the pointer's last place, made when it draws:
+  # the pointer moves there first (WM_MOUSEMOVE, client coordinates), a frame passes, then the ask
+  function Hit([int]$x, [int]$y) {
+    $c0 = [Alive+POINT]::new(); [void][Alive]::ClientToScreen($h, [ref]$c0)
+    for ($k = 0; $k -lt 3; $k++) { [void][Alive]::Ask($h, 0x200, [IntPtr]::Zero, (LParam ($x - $c0.X) ($y - $c0.Y))); Start-Sleep -Milliseconds 80 }
+    [Alive]::Ask($h, 0x84, [IntPtr]::Zero, (LParam $x $y))
+  }
   $end = (Get-Date).AddSeconds($Seconds); $n = 0; $framed = $false
   while ((Get-Date) -lt $end) {
     if ($p.HasExited) { Fail "the app ended by itself, exit code $($p.ExitCode)"; break }
@@ -84,7 +90,8 @@ try {
       $framed = $true
       $style = [Alive]::GetWindowLongPtrW($h, -16).ToInt64()
       if (($style -band 0xC00000) -ne 0xC00000 -or -not ($style -band 0x40000) -or -not ($style -band 0x80000)) { Fail ('the window lost its caption, sizing or system-menu style: 0x{0:X}' -f $style) }
-      if ($o.Y -ne $r.T) { Fail "the client area starts $($o.Y - $r.T) px under the window's top: a system title bar is there" }
+      # (GPUI keeps the frame's top pixel for the OS's border)
+      if ($o.Y - $r.T -gt 1) { Fail "the client area starts $($o.Y - $r.T) px under the window's top: a system title bar is there" }
       # (the window's own width: a small screen caps the size asked for)
       if ($c.R -ne ($r.R - $r.L) - 2 * ($o.X - $r.L)) { Fail "the client area is $($c.R) px wide in a $($r.R - $r.L) px window" }
       # HTTOP, HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE, HTLEFT, HTRIGHT, HTBOTTOM, HTCLIENT
