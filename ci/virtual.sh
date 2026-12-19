@@ -3,12 +3,14 @@
 # (striso_virtual), the firmware built for this PC. The zip for this platform comes from the
 # firmware main's latest green CI run (artifact virtual-<platform>: the firmware the app is
 # developed against), or with FIRMWARE_TAG from that release (checked against its SHA256SUMS); its
-# C API must be the one packages/striso_virtual wants. Then packages/striso_virtual (dart test) and
-# test/virtual_board_test.dart (flutter test), with the firmware source at the zip's commit.
+# C API must be the one crates/striso-virtual wants. Then the tests on it, with the firmware source
+# at the zip's commit and the native audio library built (null backend: no device is opened):
+# crates/striso-virtual's (the client, save, reset, audio) and the app's (its controller on Virtual
+# and as the USB Striso; the screens on Virtual against their goldens).
 # Needs gh signed in (GH_TOKEN on GitHub).
 # Usage: [FIRMWARE_TAG=<tag>] ci/virtual.sh
 . "$(dirname "$0")/lib.sh"
-need gh jq git flutter dart
+need gh jq git cargo rustup cmake
 case "$os" in
 windows) platform=windows-x64; need cygpath ;;
 macos) platform=macos-universal; need unzip ;;
@@ -38,14 +40,26 @@ rm -rf "$dir" && mkdir -p "$dir"
 )
 manifest="$(echo "$dir"/striso_virtual-*-"$platform"/manifest.json)"
 cat "$manifest"
-want="$(sed -n 's/^const svApiVersion = \([0-9]*\);/\1/p' packages/striso_virtual/lib/src/bindings.dart)"
+want="$(sed -n 's/^pub const SV_API_VERSION: i32 = \([0-9]*\);/\1/p' crates/striso-virtual/src/bindings.rs)"
 got="$(jq -r .api_version "$manifest")"
-[ "$got" = "$want" ] || { echo "ci: the firmware's striso_virtual has C API $got, packages/striso_virtual wants $want" >&2; exit 1; }
+[ "$got" = "$want" ] || { echo "ci: the firmware's striso_virtual has C API $got, crates/striso-virtual wants $want" >&2; exit 1; }
 lib="$(dirname "$manifest")/$(jq -r .library "$manifest")"
 if [ "$os" = windows ]; then lib="$(cygpath -m "$lib")"; fi
 export STRISO_VIRTUAL_LIB="$lib"
 firmware_source "$(jq -r .commit "$manifest")"
 [ -n "${STRISO_FW_DIR:-}" ] || { echo "ci: no firmware source at the zip's commit" >&2; exit 1; }
-(cd packages/striso_virtual && dart pub get && dart test)
-flutter pub get
-flutter test test/virtual_board_test.dart
+# the native audio library (Virtual's sound tests play into its null backend)
+case "$os" in
+windows)
+  cmake -S native/striso_audio -B build/striso_audio
+  cmake --build build/striso_audio --config Release -j "$jobs"
+  export STRISO_AUDIO_LIB="$PWD/build/striso_audio/Release/striso_audio.dll"
+  ;;
+macos)
+  sh native/striso_audio/build_macos.sh
+  export STRISO_AUDIO_LIB="$PWD/native/striso_audio/build/macos/libstriso_audio.dylib"
+  ;;
+esac
+rustup toolchain install # (the pinned one, rust-toolchain.toml)
+cargo test --release --locked -j "$jobs" -p striso-virtual
+cargo test --release --locked -j "$jobs" -p striso-live
