@@ -447,6 +447,11 @@ impl Screen {
 			.into_any_element()
 	}
 
+	/// one row of a menu (a popover of one's own: "Put on key…")
+	pub fn menu_item_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {
+		self.menu_row(n, it, cx)
+	}
+
 	fn menu_row(&mut self, n: usize, it: MenuItem, cx: &mut Context<Self>) -> AnyElement {
 		if it.divider {
 			return div().my(px(theme::XS)).h(px(1.0)).bg(c(theme::HAIRLINE)).into_any_element();

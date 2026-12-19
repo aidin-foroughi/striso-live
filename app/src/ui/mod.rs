@@ -385,6 +385,7 @@ impl Render for Screen {
 			.overflow_hidden()
 			.bg(theme::c(theme::BG0));
 		root = self.bind_keys(root, cx);
+		root = self.preset_drop_target(root, cx);
 		root = if stage {
 			root.child(self.stage_view(window, cx))
 		} else {
