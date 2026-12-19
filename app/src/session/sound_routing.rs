@@ -59,7 +59,17 @@ impl SoundRouting {
 		every: Duration,
 		stall: Duration,
 	) -> Rc<Self> {
-		Rc::new_cyclic(|me| Self { audio, resources, midi, log: Box::new(log), every, stall, rt, me: me.clone(), inner: RefCell::new(Inner::default()) })
+		Rc::new_cyclic(|me| Self {
+			audio,
+			resources,
+			midi,
+			log: Box::new(log),
+			every,
+			stall,
+			rt,
+			me: me.clone(),
+			inner: RefCell::new(Inner::default()),
+		})
 	}
 
 	/// Why the virtual board makes no sound now (None: it plays, or there is none).
@@ -150,7 +160,11 @@ impl SoundRouting {
 		self.inner.borrow_mut().v = Some(v.clone());
 		v.start_realtime(); // until the output runs
 		if !self.audio.set_source(v.source_fn(), v.source_user()) {
-			let why = if self.audio.core().backend.is_none() { "audio is off in this run" } else { "the audio engine cannot play the virtual Striso" };
+			let why = if self.audio.core().backend.is_none() {
+				"audio is off in this run"
+			} else {
+				"the audio engine cannot play the virtual Striso"
+			};
 			self.inner.borrow_mut().silent = Some(why.into());
 		}
 		if midi_on && let Some(m) = &self.midi {
@@ -218,10 +232,24 @@ impl SoundRouting {
 			(i.v.is_some(), i.midi_on)
 		};
 		let heard = self.heard();
-		self.resources.set(Res::AUDIO_OUTPUT, open && st.playback == DevState::Running, &out_name.unwrap_or_else(|| "default output".into()));
+		self.resources.set(
+			Res::AUDIO_OUTPUT,
+			open && st.playback == DevState::Running,
+			&out_name.unwrap_or_else(|| "default output".into()),
+		);
 		self.resources.set(Res::AUDIO_INPUT, open && st.capture == DevState::Running, "the Striso’s USB audio");
 		self.resources.set(Res::AUDIO_ENGINE, open || self.audio.ticking(), self.audio.route().name());
-		self.resources.set(Res::VIRTUAL_BOARD, has_v, if !has_v { "" } else if heard { "in the output’s callback" } else { "on its own clock" });
+		self.resources.set(
+			Res::VIRTUAL_BOARD,
+			has_v,
+			if !has_v {
+				""
+			} else if heard {
+				"in the output’s callback"
+			} else {
+				"on its own clock"
+			},
+		);
 		self.resources.set(Res::MIDI, midi_on, "inputs");
 	}
 

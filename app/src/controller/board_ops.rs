@@ -91,16 +91,19 @@ impl AppController {
 				Some(was) if was != now => {
 					let w = self.me.clone();
 					self.toast_action(
-						&format!("{} on key {key}, in place of {}. Save to keep it.", engine_info(&now, 0).label, engine_info(&was, 0).label),
+						&format!(
+							"{} on key {key}, in place of {}. Save to keep it.",
+							engine_info(&now, 0).label,
+							engine_info(&was, 0).label
+						),
 						"Undo",
 						Rc::new(move || {
 							if let Some(c) = w.upgrade() {
 								let c2 = c.clone();
-								c.rt
-									.spawn(async move {
-										c2.undo_voice_key().await;
-									})
-									.detach();
+								c.rt.spawn(async move {
+									c2.undo_voice_key().await;
+								})
+								.detach();
 							}
 						}),
 					);
@@ -159,7 +162,12 @@ impl AppController {
 			let at = list.iter().position(|v| v.index == st.current);
 			out.insert(
 				e.clone(),
-				SettingsVoice { count: list.len(), current: at.is_some(), preset: at.and_then(|a| list[a].preset.clone()).unwrap_or_default(), list },
+				SettingsVoice {
+					count: list.len(),
+					current: at.is_some(),
+					preset: at.and_then(|a| list[a].preset.clone()).unwrap_or_default(),
+					list,
+				},
 			);
 		}
 		out
@@ -394,11 +402,9 @@ impl AppController {
 
 	pub fn current_engine(&self) -> String {
 		let st = self.st();
-		st.voices
-			.iter()
-			.find(|v| v.index == st.current)
-			.map(|v| v.engine.clone())
-			.unwrap_or_else(|| if st.voice_name.is_empty() { String::new() } else { st.voice_name.split(':').next().unwrap_or("").to_string() })
+		st.voices.iter().find(|v| v.index == st.current).map(|v| v.engine.clone()).unwrap_or_else(|| {
+			if st.voice_name.is_empty() { String::new() } else { st.voice_name.split(':').next().unwrap_or("").to_string() }
+		})
 	}
 
 	/// The engine button: the engine's voice key pressed on the board (StcK), so the firmware picks
@@ -579,14 +585,17 @@ impl AppController {
 		}
 		self.refresh_board_presets().await;
 		let p = self.st().board_presets.as_ref().and_then(|l| l.presets.iter().find(|x| Some(x.id) == r.id).cloned());
-		self.toast(&format!("Saved \"{}\" on the Striso", p.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| title.trim().to_string())), "");
+		self.toast(
+			&format!("Saved \"{}\" on the Striso", p.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| title.trim().to_string())),
+			"",
+		);
 		p
 	}
 
 	/// Load: the preset as the sound; when it was not exact for this engine, the report stays up
 	/// (what was clamped, skipped, missing), as the board said it.
 	pub async fn open_board_preset(&self, p: &BoardPreset) -> Option<OpenReport> {
-		let Some(c) = self.preset_begin() else { return None };
+		let c = self.preset_begin()?;
 		let r = c.open_preset(p.id).await;
 		self.preset_end();
 		let Some(r) = r else {
@@ -646,7 +655,10 @@ impl AppController {
 			self.toast(&format!("Not written: {e}"), "error");
 			return false;
 		}
-		self.toast(&format!("Shared \"{}\" as {}", p.title, path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()), "");
+		self.toast(
+			&format!("Shared \"{}\" as {}", p.title, path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
+			"",
+		);
 		true
 	}
 
@@ -694,11 +706,10 @@ impl AppController {
 					Rc::new(move || {
 						if let Some(c) = w.upgrade() {
 							let (c2, p) = (c.clone(), p2.clone());
-							c.rt
-								.spawn(async move {
-									c2.open_board_preset(&p).await;
-								})
-								.detach();
+							c.rt.spawn(async move {
+								c2.open_board_preset(&p).await;
+							})
+							.detach();
 						}
 					}),
 				);

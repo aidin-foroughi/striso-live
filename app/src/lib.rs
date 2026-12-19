@@ -25,6 +25,7 @@ pub mod morph_model;
 pub mod params_model;
 pub mod session;
 pub mod store;
+pub mod usb;
 pub mod virtual_support;
 pub mod gpui_rt;
 #[rustfmt::skip]

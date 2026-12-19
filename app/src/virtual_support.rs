@@ -278,7 +278,9 @@ impl VirtualStrisoRuntime {
 		let me = self.clone();
 		async move {
 			let Some(l) = me.lib() else {
-				return Err(VirtualError(me.failure().map(|f| f.message).unwrap_or_else(|| "No firmware build is chosen for Virtual.".into())));
+				return Err(VirtualError(
+					me.failure().map(|f| f.message).unwrap_or_else(|| "No firmware build is chosen for Virtual.".into()),
+				));
 			};
 			let inst = match me.instrument().filter(|i| i.alive()) {
 				Some(i) => i,
@@ -298,7 +300,11 @@ impl VirtualStrisoRuntime {
 						"virtual: {}, firmware {}{}{}",
 						l.path(),
 						l.firmware_version(),
-						if had_flash { format!(", its settings from {}", me.flash_file.as_ref().map(|f| f.display().to_string()).unwrap_or_default()) } else { String::new() },
+						if had_flash {
+							format!(", its settings from {}", me.flash_file.as_ref().map(|f| f.display().to_string()).unwrap_or_default())
+						} else {
+							String::new()
+						},
 						me.module_store.as_ref().map(|m| format!(", engine slots in {}", m.display())).unwrap_or_default()
 					));
 					me.changed();
