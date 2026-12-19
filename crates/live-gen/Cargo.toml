@@ -1,0 +1,9 @@
+[package]
+name = "live-gen"
+description = "The design tokens and the parameters' icons as the app's Rust"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true

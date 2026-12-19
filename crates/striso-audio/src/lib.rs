@@ -1,0 +1,1 @@
+//! The Striso's USB audio through the computer, Record, Virtual's output and MIDI inputs, over the native striso_audio library (native/striso_audio, C on ioquay), loaded at run time (a port of the Dart package striso_audio).

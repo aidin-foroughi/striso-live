@@ -1,0 +1,11 @@
+[package]
+name = "striso-usb"
+description = "The Striso's USB console (interface 2) on nusb"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+striso-proto.workspace = true
+futures.workspace = true
+nusb.workspace = true

@@ -56,3 +56,6 @@ app.*.map.json
 
 # hardware suite reports (tools/hwtest.ps1, tools/hwtest.sh, striso_bench --json)
 /test-results/
+
+# the Rust builds
+/target/

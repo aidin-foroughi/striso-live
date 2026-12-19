@@ -1,0 +1,12 @@
+[package]
+name = "striso-virtual"
+description = "The Striso firmware compiled for this computer (striso_virtual), loaded at run time"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+striso-proto.workspace = true
+futures.workspace = true
+libloading.workspace = true
+serde_json.workspace = true

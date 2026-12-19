@@ -1,0 +1,16 @@
+[package]
+name = "striso-bench"
+description = "The Striso's USB audio latency, dropouts and Through PC measured headlessly"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+striso-proto.workspace = true
+striso-usb.workspace = true
+striso-audio.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+[[bin]]
+name = "striso_bench"
+path = "src/main.rs"

@@ -1,0 +1,52 @@
+# Striso Live in Rust: the app on GPUI over the crates that talk to the board.
+#   crates/striso-proto    the console protocol, the stream, the board's layouts and settings, harmony,
+#                          tuning, presets, modules; the single-threaded async runtime (rt) and the
+#                          transport they run on. The firmware is the source of truth: nothing here
+#                          models it.
+#   crates/striso-usb      the Striso's USB console (interface 2) on nusb (WinUSB, IOKit, usbfs)
+#   crates/striso-virtual  the firmware compiled for this computer (striso_virtual, loaded at run time)
+#   crates/striso-audio    Through PC, Record and Virtual's output and MIDI inputs, over the native
+#                          striso_audio library (native/striso_audio, C on ioquay)
+#   crates/striso-bench    the Striso's USB audio measured headlessly (a CLI)
+#   crates/live-gen        the design tokens (design/tokens.json) and the parameters' icons as Rust
+#   app/                   the app (StrisoLive): the window, the screens, the controller
+[workspace]
+resolver = "3"
+members = ["crates/striso-proto", "crates/striso-usb", "crates/striso-virtual", "crates/striso-audio", "crates/striso-bench", "crates/live-gen", "app"]
+
+[workspace.package]
+version = "1.4.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+striso-proto = { path = "crates/striso-proto" }
+striso-usb = { path = "crates/striso-usb" }
+striso-virtual = { path = "crates/striso-virtual" }
+striso-audio = { path = "crates/striso-audio" }
+# GPUI, pinned to one commit of its repository (main, 2026-12-18), as the awva app: 0.3.0 wakes an
+# idle window on every vblank on Windows (gpui #740), fixed on main by #757 and not released yet. A
+# bump is its own change, with the screenshots and ci/local.sh on every OS.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798", default-features = false, features = ["font-kit", "image", "wayland", "x11"] }
+futures = "0.3"
+futures-timer = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+libloading = "0.8"
+image = { version = "0.25", default-features = false, features = ["png"] }
+regex = "1"
+crc32fast = "1"
+nusb = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = "symbols"
+debug = false
+
+# the tests' builds: GPUI's own code optimized (the screenshots render in release speed)
+[profile.dev.package."*"]
+opt-level = 2
