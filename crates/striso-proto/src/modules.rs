@@ -33,10 +33,15 @@ fn cmd(code: char, payload: &[u8]) -> Vec<u8> {
 
 /// Stci into a slot, the package's bytes after it, in one go (the console's upload stream).
 pub fn module_install_command(package: &[u8]) -> Vec<u8> {
-	let n = package.len() as u32;
-	let mut c = cmd(ModuleCodes::INSTALL, &[0x73]);
-	c.extend_from_slice(&n.to_le_bytes());
+	let mut c = module_install_head(package.len());
 	c.extend_from_slice(package);
+	c
+}
+
+/// The install command without the package (Stcm, 's', its length): the package follows it.
+pub fn module_install_head(len: usize) -> Vec<u8> {
+	let mut c = cmd(ModuleCodes::INSTALL, &[0x73]);
+	c.extend_from_slice(&(len as u32).to_le_bytes());
 	c
 }
 

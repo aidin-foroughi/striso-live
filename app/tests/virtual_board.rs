@@ -623,7 +623,7 @@ fn midi_bytes_from_a_controller_reach_the_virtual_firmwares_own_midi_input_uncha
 }
 
 // the engine slots on the real firmware (Stci, Stco, Stcz, sv_options.module_store): a package with
-// this PC's image put on Virtual from the library, Virtual started again with it on its first voice,
+// this PC's image put on Virtual (its slots empty) from the library, Virtual started again with it on its first voice,
 // kept in the data folder's module store; erased. The package comes from the firmware's build
 // ($STRISO_PACKAGE_DIR: <id>.awvapkg); skipped without one.
 #[test]
@@ -634,6 +634,8 @@ fn engine_slots_on_the_real_firmware_put_on_virtual_then_erased() {
 	let Some(pkg) = pkg else { return eprintln!("skipped: no $STRISO_PACKAGE_DIR/accordion.awvapkg") };
 	let r = virtual_rig(lib, true);
 	let ctl = r.ctl.clone();
+	// a board whose slots are empty (the factory store's would hold the accordion already)
+	ctl.virtual_rt.factory.set(false);
 	r.play_virtual();
 	if ctl.st().module_slots.is_none() {
 		eprintln!("skipped: this build has no engine slots (Stco)");

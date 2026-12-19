@@ -6,7 +6,7 @@
 //! async methods are awaited there. Commands go out one at a time: each waits for its reply lines
 //! (its collector says which lines are its own and when it is done), its timeout, or the end of the
 //! connection. Writes go out in the order they were asked for.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::rc::{Rc, Weak};
@@ -21,7 +21,7 @@ use crate::board_state::{
 use crate::dials::{DialInfo, dial_list_command, dial_set_command, is_dial_line, parse_dial_list, parse_dial_reply};
 use crate::layout::{KeyLayout, is_key_layout_end, is_key_layout_header, is_key_layout_key, parse_key_layout};
 use crate::modules::{
-	ModuleInstall, ModuleLine, ModuleSlot, crc32, is_module_slot_line, module_erase_command, module_install_command, module_slots_command,
+	ModuleInstall, ModuleLine, ModuleSlot, crc32, is_module_slot_line, module_erase_command, module_install_head, module_slots_command,
 	parse_module_line, parse_module_slots,
 };
 use crate::presets::{
@@ -111,6 +111,8 @@ pub type TraceHandler = Rc<dyn Fn(&str)>;
 struct Request {
 	id: u64,
 	bytes: Vec<u8>,
+	/// sent after `bytes`, a piece at a time ([`Body`])
+	body: Option<Body>,
 	collect: Option<Collector>,
 	timeout: Duration,
 	idle: Duration,
@@ -119,6 +121,30 @@ struct Request {
 	timer: Option<Task<()>>,
 	idle_timer: Option<Task<()>>,
 }
+
+/// A request's payload, sent after its command a piece at a time: before each piece the request
+/// must still be the current one and `stop` unset (its collector sets it at the board's first
+/// error: a payload the board stopped taking must not go on, or the board would read the rest as
+/// commands). Stopped, nothing else is sent for [`BODY_QUIET`] (the board drops a payload cut off
+/// after 100 ms without a byte), then the request ends.
+#[derive(Clone)]
+pub struct Body {
+	pub data: Rc<Vec<u8>>,
+	pub piece: usize,
+	pub stop: Rc<Cell<bool>>,
+	/// every piece was sent (the collector may end the request at an error from then on)
+	pub sent_all: Rc<Cell<bool>>,
+}
+
+impl Body {
+	pub fn new(data: Rc<Vec<u8>>, piece: usize) -> Self {
+		Self { data, piece: piece.max(1), stop: Rc::default(), sent_all: Rc::default() }
+	}
+}
+
+/// How long the console is left quiet after a payload is stopped part way (the board's stale
+/// interval, 100 ms, and a margin).
+pub const BODY_QUIET: Duration = Duration::from_millis(250);
 
 /// A write for the writer task: bytes (None: only a mark that every earlier write is done), and
 /// where its result goes.
@@ -472,6 +498,18 @@ impl StrisoClient {
 	/// until its collector is done with them, `timeout` passes, or (`idle` > 0) no line of its own
 	/// came for `idle` after its last.
 	pub async fn request(&self, bytes: Vec<u8>, collect: Collector, timeout: Duration, idle: Duration) -> Reply {
+		self.request_with_body(bytes, None, collect, timeout, idle).await
+	}
+
+	/// [`Self::request`] with a payload sent after the command, a piece at a time ([`Body`]).
+	pub async fn request_with_body(
+		&self,
+		bytes: Vec<u8>,
+		body: Option<Body>,
+		collect: Collector,
+		timeout: Duration,
+		idle: Duration,
+	) -> Reply {
 		let (tx, rx) = oneshot::channel();
 		{
 			let mut st = self.st.borrow_mut();
@@ -480,6 +518,7 @@ impl StrisoClient {
 			st.queue.push_back(Request {
 				id,
 				bytes,
+				body,
 				collect: Some(collect),
 				timeout,
 				idle,
@@ -494,7 +533,7 @@ impl StrisoClient {
 	}
 
 	fn pump(&self) {
-		let (id, bytes) = {
+		let (id, bytes, body) = {
 			let mut st = self.st.borrow_mut();
 			if st.current.is_some() || st.queue.is_empty() || !st.open {
 				return;
@@ -508,20 +547,50 @@ impl StrisoClient {
 				}
 			}));
 			let bytes = r.bytes.clone();
+			let body = r.body.clone();
 			st.current = Some(r);
-			(id, bytes)
+			(id, bytes, body)
 		};
 		let w = self.write(bytes);
 		let me = self.me.clone();
+		let rt = self.rt.clone();
 		self.rt
 			.spawn(async move {
-				if w.await.is_err()
-					&& let Some(c) = me.upgrade()
-				{
-					c.finish(id, true);
+				if w.await.is_err() {
+					if let Some(c) = me.upgrade() {
+						c.finish(id, true);
+					}
+					return;
+				}
+				let Some(b) = body else { return };
+				for piece in b.data.chunks(b.piece) {
+					if b.stop.get() {
+						break;
+					}
+					let Some(c) = me.upgrade().filter(|c| c.is_current(id)) else { return };
+					let w = c.write(piece.to_vec());
+					drop(c);
+					if w.await.is_err() {
+						if let Some(c) = me.upgrade() {
+							c.finish(id, true);
+						}
+						return;
+					}
+				}
+				if b.stop.get() {
+					rt.sleep(BODY_QUIET).await;
+					if let Some(c) = me.upgrade() {
+						c.finish(id, false);
+					}
+				} else {
+					b.sent_all.set(true);
 				}
 			})
 			.detach();
+	}
+
+	fn is_current(&self, id: u64) -> bool {
+		self.st.borrow().current.as_ref().is_some_and(|r| r.id == id)
 	}
 
 	fn finish(&self, id: u64, timed_out: bool) {
@@ -883,13 +952,19 @@ impl StrisoClient {
 			begin: Option<crate::modules::ModuleBegin>,
 			end: Option<ModuleLine>,
 			mismatch: Option<String>,
+			progress: usize,
 		}
 		let total = package.len();
 		let pkg: Rc<Vec<u8>> = Rc::new(package.to_vec());
 		let s: Rc<RefCell<S>> = Rc::default();
 		let (s2, p2, prog) = (s.clone(), pkg.clone(), on_progress.clone());
-		self.request(
-			module_install_command(package),
+		// the package 4 KB at a time, stopped at the board's first error: after "m err timeout"
+		// the board has left the package and would read the rest as commands
+		let body = Body::new(pkg.clone(), 4096);
+		let (stop, sent_all) = (body.stop.clone(), body.sent_all.clone());
+		self.request_with_body(
+			module_install_head(total),
+			Some(body),
 			Box::new(move |l| {
 				let Some(m) = parse_module_line(l) else { return Take::No };
 				match m {
@@ -898,6 +973,7 @@ impl StrisoClient {
 						Take::More
 					}
 					ModuleLine::Progress(p) => {
+						s2.borrow_mut().progress += 1;
 						let bad = p.bytes < 0 || p.bytes as usize > total || crc32(&p2, 0, 0, Some(p.bytes as usize)) != p.crc;
 						if bad {
 							let mut s = s2.borrow_mut();
@@ -910,9 +986,15 @@ impl StrisoClient {
 						}
 						Take::More
 					}
-					ModuleLine::Done(_) | ModuleLine::Error(_) => {
+					ModuleLine::Done(_) => {
 						s2.borrow_mut().end = Some(m);
 						Take::Done
+					}
+					ModuleLine::Error(_) => {
+						s2.borrow_mut().end = Some(m);
+						stop.set(true);
+						// still sending: the sender ends the request once the console is quiet
+						if sent_all.get() { Take::Done } else { Take::More }
 					}
 					ModuleLine::Erased(_) => Take::No,
 				}
@@ -929,7 +1011,12 @@ impl StrisoClient {
 				if let Some(f) = &on_progress {
 					f(total, total);
 				}
-				ModuleInstall { done: Some(d), tag, error: s.mismatch }
+				// a crc32 at every 4 KB boundary before the last byte (each checked above)
+				let want = total.saturating_sub(1) / 4096;
+				let error = s
+					.mismatch
+					.or_else(|| (s.progress != want).then(|| format!("the board reported {} crc32s of the {want} 4 KB steps", s.progress)));
+				ModuleInstall { done: Some(d), tag, error }
 			}
 			Some(ModuleLine::Error(e)) => {
 				ModuleInstall { done: None, tag, error: Some(if e.reason.is_empty() { "refused".into() } else { e.reason }) }

@@ -431,3 +431,179 @@ fn live_state_transposition_as_the_board_reports_it_no_guess_from_the_octave_but
 	live.set_transpose(-1);
 	assert_eq!(live.transpose_fifths, 5); // D -> C#
 }
+
+// an engine package's install ---------------------------------------------------------------------
+
+/// A board that takes an install (Stci) as the firmware does: "m begin", a crc32 (upper-case hex,
+/// as chprintf writes it) at every 4 KB boundary, "m ok"; or, with `fail_at`, "m err <why>" once
+/// that many package bytes arrived. Every write is noted with its time.
+struct InstallBoard {
+	rt: Rt,
+	tx: RefCell<Option<mpsc::UnboundedSender<Vec<u8>>>>,
+	rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
+	lost: Completer<UsbError>,
+	fail_at: Option<(usize, &'static str)>,
+	skip_crc: bool,
+	pkg: RefCell<Vec<u8>>,
+	want: Cell<usize>,
+	answered: Cell<bool>,
+	writes: RefCell<Vec<(Duration, Vec<u8>)>>,
+}
+
+impl InstallBoard {
+	fn new(rt: Rt, fail_at: Option<(usize, &'static str)>, skip_crc: bool) -> Rc<Self> {
+		let (tx, rx) = mpsc::unbounded();
+		Rc::new(Self {
+			rt,
+			tx: RefCell::new(Some(tx)),
+			rx: RefCell::new(Some(rx)),
+			lost: Completer::new(),
+			fail_at,
+			skip_crc,
+			pkg: RefCell::default(),
+			want: Cell::new(0),
+			answered: Cell::new(false),
+			writes: RefCell::default(),
+		})
+	}
+
+	fn say(&self, s: &str) {
+		if let Some(tx) = self.tx.borrow().as_ref() {
+			let _ = tx.unbounded_send(s.as_bytes().to_vec());
+		}
+	}
+
+	fn take(&self, bytes: &[u8]) {
+		if bytes.starts_with(b"Stci") {
+			self.want.set(u32::from_le_bytes(bytes[5..9].try_into().unwrap()) as usize);
+			self.say("m begin ok x86_64-windows 4\r\n");
+			return self.take_package(&bytes[9..]);
+		}
+		self.take_package(bytes)
+	}
+
+	fn take_package(&self, bytes: &[u8]) {
+		if self.answered.get() || self.want.get() == 0 {
+			return;
+		}
+		let before = self.pkg.borrow().len();
+		self.pkg.borrow_mut().extend_from_slice(bytes);
+		let p = self.pkg.borrow().clone();
+		if let Some((at, why)) = self.fail_at
+			&& p.len() >= at
+		{
+			self.answered.set(true);
+			self.say(&format!("m err {why}\r\n"));
+			return;
+		}
+		for b in (before / 4096 + 1)..=((p.len().min(self.want.get() - 1)) / 4096) {
+			if !(self.skip_crc && b == 2) {
+				self.say(&format!("m {} {:08X}\r\n", b * 4096, crc32(&p, 0, 0, Some(b * 4096))));
+			}
+		}
+		if p.len() >= self.want.get() {
+			self.answered.set(true);
+			self.say("m ok 3 sax 1.0 2\r\n");
+		}
+	}
+}
+
+impl Transport for InstallBoard {
+	fn label(&self) -> String {
+		"install".into()
+	}
+	fn take_data(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
+		self.rx.borrow_mut().take().expect("the data, taken once")
+	}
+	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
+		self.lost.wait()
+	}
+	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		async { Ok(()) }.boxed_local()
+	}
+	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		self.writes.borrow_mut().push((self.rt.now(), bytes.clone()));
+		self.take(&bytes);
+		// a USB write takes a moment: the board's reply to a piece comes before the next one goes
+		let rt = self.rt.clone();
+		async move {
+			rt.sleep(Duration::from_millis(2)).await;
+			Ok(())
+		}
+		.boxed_local()
+	}
+	fn close(&self) -> LocalBoxFuture<'static, ()> {
+		let _ = self.tx.borrow_mut().take();
+		async {}.boxed_local()
+	}
+}
+
+fn package(n: usize) -> Vec<u8> {
+	(0..n).map(|i| (i * 7 + i / 300) as u8).collect()
+}
+
+#[test]
+fn an_install_sends_the_package_4_kb_at_a_time_its_upper_case_crc32s_checked() {
+	assert!(matches!(parse_module_line("m 4096 0A0B0C0D"), Some(ModuleLine::Progress(p)) if p.crc == 0x0a0b0c0d));
+	let m = ManualRuntime::new();
+	let b = InstallBoard::new(m.rt(), None, false);
+	let c = StrisoClient::new(b.clone(), m.rt());
+	let pkg = package(70000);
+	let p2 = pkg.clone();
+	let r = m.run(async move {
+		c.connect().await.unwrap();
+		c.install_module(&p2, None).await
+	});
+	assert_eq!((r.done.map(|d| d.slot), r.error), (Some(3), None));
+	let w = b.writes.borrow();
+	let pieces: Vec<usize> = w.iter().skip_while(|(_, x)| !x.starts_with(b"Stci")).skip(1).map(|(_, x)| x.len()).collect();
+	assert_eq!(pieces.len(), 70000_usize.div_ceil(4096), "{pieces:?}");
+	assert!(pieces.iter().all(|&n| n <= 4096));
+	assert_eq!(*b.pkg.borrow(), pkg);
+}
+
+#[test]
+fn an_install_whose_crc32s_the_board_did_not_all_report_is_an_error() {
+	let m = ManualRuntime::new();
+	let b = InstallBoard::new(m.rt(), None, true);
+	let c = StrisoClient::new(b.clone(), m.rt());
+	let pkg = package(20000);
+	let r = m.run(async move {
+		c.connect().await.unwrap();
+		c.install_module(&pkg, None).await
+	});
+	assert!(r.error.as_deref().is_some_and(|e| e.contains("3 crc32s of the 4")), "{:?}", r.error);
+}
+
+/// After the board's "m err timeout" it reads what comes as commands: the rest of the package must
+/// not follow, and nothing else goes until the board has dropped what it had (the console quiet).
+#[test]
+fn an_install_stops_sending_at_the_boards_first_error_and_the_console_stays_quiet_a_moment() {
+	for why in ["timeout: no byte for 140 ms at 8192 of 70000", "slot 3 write failed"] {
+		let m = ManualRuntime::new();
+		let rt = m.rt();
+		let b = InstallBoard::new(rt.clone(), Some((8192, why)), false);
+		let c = StrisoClient::new(b.clone(), rt.clone());
+		let pkg = package(70000);
+		let t_err: Rc<Cell<Option<Duration>>> = Rc::default();
+		let t2 = t_err.clone();
+		let rt2 = rt.clone();
+		let r = m.run(async move {
+			c.connect().await.unwrap();
+			let r = c.install_module(&pkg, None).await;
+			t2.set(Some(rt2.now()));
+			let _ = c.get_change_count().await;
+			r
+		});
+		assert_eq!(r.error.as_deref(), Some(why));
+		let w = b.writes.borrow();
+		let at = w.iter().position(|(_, x)| x.starts_with(b"Stci")).unwrap();
+		let sent: usize = w[at + 1..].iter().filter(|(_, x)| !x.starts_with(b"Stc")).map(|(_, x)| x.len()).sum();
+		assert!(sent <= 8192 + 4096, "{why}: {sent} bytes of the package went after the error");
+		// the error came with the piece that reached 8192; the next command waited for the quiet
+		let err_at = w.iter().take_while(|(_, x)| !x.starts_with(b"Stcy")).filter(|(_, x)| !x.starts_with(b"Stc")).nth(1).unwrap().0;
+		let next = w.iter().find(|(_, x)| x.starts_with(b"Stcy")).expect("the next command").0;
+		assert!(next - err_at >= BODY_QUIET, "{why}: the next command {:?} after the error", next - err_at);
+		assert!(t_err.get().is_some());
+	}
+}

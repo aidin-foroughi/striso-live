@@ -482,8 +482,8 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		assert_eq!(after.get(14).expect("key 14").state, "ok");
 		assert!(after.saved(), "nothing left to write");
 		c.disconnect().await;
-		// the same settings, without the module: the key is missing (no other engine on it)
-		let b2 = realtime(BoardOptions { flash: Some(b.flash()), ..Default::default() });
+		// the same settings, without the module (empty slots): the key is missing (no other engine on it)
+		let b2 = realtime(BoardOptions { flash: Some(b.flash()), empty_slots: true, ..Default::default() });
 		let c2 = connect(&rt, &b2).await;
 		let bare = c2.get_voice_keys().await.expect("the voice keys");
 		assert_eq!(bare.get(14).expect("key 14").state, "missing");

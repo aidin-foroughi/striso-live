@@ -18,6 +18,10 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   factory), made once and kept from then on as the board's slots are. A board whose slots are empty
   plays strisy alone: the other engines' voice keys stay dark, and the voice key editor names the
   engine that isn't installed.
+- **Installing an engine stops at the board's first error.** The package goes 4 KB at a time and
+  stops at the board's first `m err` (after `m err timeout` the board would read the rest as
+  commands); the console then stays quiet a moment before the next command. The board's crc32s are
+  read in either case of hex, and an install must report one at every 4 KB step.
 - **`--board-smoke`.** The real board's check in seconds, unattended: connect, the connect time,
   the firmware, the voice, preset, parameter and slot counts, the console's round trips, a clean
   disconnect, exit 0 or 1.
