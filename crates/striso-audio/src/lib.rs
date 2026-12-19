@@ -12,6 +12,7 @@
 //!   board_link.rs   the board's side of Through PC (its USB audio counters, its ring target)
 pub mod auto_buffer;
 pub mod backend;
+pub mod board_link;
 pub mod fake;
 pub mod midi;
 pub mod midi_inputs;
@@ -21,6 +22,7 @@ pub mod through_pc;
 
 pub use auto_buffer::*;
 pub use backend::*;
+pub use board_link::*;
 pub use fake::*;
 pub use midi::*;
 pub use midi_inputs::*;

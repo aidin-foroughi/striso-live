@@ -5141,7 +5141,6 @@ dependencies = [
  "futures",
  "libloading",
  "regex",
- "serde",
  "serde_json",
  "striso-proto",
 ]
