@@ -124,6 +124,12 @@ fn midi_out_switched_with_its_keys_and_the_dials() {
 	// Poly: the board's settings key 2, pressed over USB; what the board then reports
 	s.click_on("midi-mode-2");
 	s.until("poly", 3.0, |c| c.st().board_state.as_ref().and_then(|b| b.midi().map(str::to_string)).as_deref() == Some("poly"));
+	// the key's toast (what Poly is) lies over the last dials, the rate's among them: read, let go
+	s.until("the key's toast", 5.0, |c| c.toasts().iter().any(|t| t.text.starts_with("Normal MIDI mode")));
+	for t in s.ctl.toasts() {
+		s.ctl.dismiss_toast(t.id);
+	}
+	s.pump(20);
 	// a drag on the rate's slider to its end: the value at the release goes to the board
 	let b = s.bounds("dial-rate").expect("the rate's slider");
 	let (x0, y) = (f32::from(b.origin.x), f32::from(b.origin.y + b.size.height / 2.0));
@@ -131,7 +137,7 @@ fn midi_out_switched_with_its_keys_and_the_dials() {
 	s.down(x0 + 12.0, y, 1);
 	s.drag(x0 + w + 200.0, y);
 	s.up(x0 + w + 200.0, y, 1);
-	s.until("the rate at its maximum", 10.0, |c| c.st().board_state.as_ref().and_then(|b| b.rate()) == Some(15));
+	s.until("the rate at its maximum", 5.0, |c| c.st().board_state.as_ref().and_then(|b| b.rate()) == Some(15));
 }
 
 #[test]
@@ -212,7 +218,7 @@ fn through_pc_and_record_with_the_striso() {
 	s.click_on("audio-buffer-0");
 	s.pump(200);
 	assert!(s.ctl.audio.prefs().is_auto());
-	// (Auto reopened the devices: Through PC plays again before Record, a slow runner too)
+	// (Auto reopened the devices: Through PC plays again before Record, once the fake devices run)
 	for _ in 0..100 {
 		if s.ctl.audio.playing() {
 			break;
@@ -230,10 +236,12 @@ fn through_pc_and_record_with_the_striso() {
 	audio.run(48000 * 62, 0.3);
 	s.pump(300);
 	assert!(s.has("audio-record"), "Stop");
+	// the pointer off Record: its tooltip would show after the hover delay (time on the GPUI clock)
+	s.hover(60.0, 980.0);
+	s.pump(20);
 	let img = s.image();
 	ui::sane("setup_recording", &img);
-	// (2 %: the live figures, latency, the ring and the meters, move with a slow runner's timing)
-	ui::check("setup_recording", &img, 0.02);
+	ui::check("setup_recording", &img, 0.01);
 	s.click_on("audio-record");
 	s.until("stopped", 5.0, |c| !c.audio.recording());
 	assert!(s.has("audio-reveal"), "Show in folder");

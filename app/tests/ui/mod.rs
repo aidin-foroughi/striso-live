@@ -110,9 +110,21 @@ impl Drop for Shot {
 }
 
 impl Shot {
-	/// `ms` of real time: the controller and the board run, then a frame is drawn
+	/// `ms` of real time, and then as long as the app waits for the board ([`settled`]): the
+	/// controller and the board run, then a frame is drawn
 	pub fn pump(&mut self, ms: u64) {
-		let end = Instant::now() + Duration::from_millis(ms * slow());
+		self.run_for(ms);
+		let end = Instant::now() + SETTLE;
+		while !settled(&self.ctl) {
+			assert!(Instant::now() < end, "the app still waits for the board after {} s", SETTLE.as_secs());
+			self.run_for(5);
+		}
+		self.draw();
+	}
+
+	/// `ms` of real time: the controller and the board run, the screen ticks
+	fn run_for(&mut self, ms: u64) {
+		let end = Instant::now() + Duration::from_millis(ms);
 		let mut last = Instant::now();
 		loop {
 			// (GPUI's own timers, on its test clock, keep pace with real time)
@@ -128,7 +140,6 @@ impl Shot {
 			}
 			std::thread::sleep(Duration::from_millis(5));
 		}
-		self.draw();
 	}
 
 	/// pumps until `f` holds (or `secs` pass: then it panics with `what`)
@@ -323,10 +334,14 @@ impl Shot {
 	}
 }
 
-/// How much longer real time is given on GitHub's hosted runners (3x: their Macs are slow enough
-/// for a board's reply to miss a wait made for this PC's); 1 elsewhere.
-pub fn slow() -> u64 {
-	if std::env::var_os("GITHUB_ACTIONS").is_some() { 3 } else { 1 }
+/// How long [`Shot::pump`] waits for the app to settle before it fails the test.
+const SETTLE: Duration = Duration::from_secs(30);
+
+/// Nothing the app asked of the board is under way: no command sent or queued, no write unsent, no
+/// value the board has not read back, the lists read. A screen drawn then shows the board's answers
+/// however slow the machine.
+pub fn settled(c: &AppController) -> bool {
+	c.client().is_none_or(|cl| !cl.busy()) && !c.sound().any_pending() && !c.st().lists_loading
 }
 
 pub fn os() -> &'static str {
