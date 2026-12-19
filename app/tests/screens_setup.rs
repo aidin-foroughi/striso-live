@@ -215,6 +215,7 @@ fn through_pc_and_record_with_the_striso() {
 	// a recording of 1:02
 	s.click_on("audio-record");
 	s.until("recording", 5.0, |c| c.audio.recording());
+	s.pump(200); // (the screenshot's moment, as its golden's)
 	let path = audio.s().record_paths.last().cloned().expect("a file");
 	assert!(path.contains("Striso Live Recordings"), "{path}");
 	audio.run(48000 * 62, 0.3);
