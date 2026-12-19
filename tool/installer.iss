@@ -1,5 +1,5 @@
 ; Inno Setup script for a per-user Striso Live installer (no admin rights needed).
-; Built in CI (release.yml) from the repository root, after flutter build windows --release:
+; Built in CI (release.yml) from the repository root, after ci/app.sh (tool/package.sh's bundle):
 ;   iscc /DAppVersion=1.3.0 tool\installer.iss   ->  dist\StrisoLive-1.3.0-windows-setup.exe
 #ifndef AppVersion
   #define AppVersion "1.0.0"
@@ -14,7 +14,7 @@ DefaultGroupName=Striso Live
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=StrisoLive-{#AppVersion}-windows-setup
-SetupIconFile=..\windows\runner\resources\app_icon.ico
+SetupIconFile=..\assets\icon\StrisoLive.ico
 UninstallDisplayIcon={app}\StrisoLive.exe
 Compression=lzma2
 SolidCompression=yes
@@ -23,9 +23,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Files]
-; the whole Release folder: the app, its DLLs and the C++ runtime next to the exe (app-local:
-; msvcp140, msvcp140_atomic_wait, vcruntime140, vcruntime140_1; windows/CMakeLists.txt)
-Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+; the whole bundle: the app, the audio library and the C++ runtime next to the exe (app-local:
+; msvcp140, msvcp140_atomic_wait, vcruntime140, vcruntime140_1; tool/package.sh)
+Source: "..\build\app\Striso Live\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{group}\Striso Live"; Filename: "{app}\StrisoLive.exe"

@@ -1,0 +1,60 @@
+# Striso Live, the app in Rust on GPUI: the native audio library and its self-test, rustfmt,
+# clippy, the tests (the protocol, the session, the controller, the screens against their goldens),
+# the bench's simulation, then the build, its bundle and a smoke run, on Windows, macOS and Linux;
+# the archives uploaded as workflow artifacts. Tagged releases: release.yml. Unsigned builds;
+# README.md says how to open them past SmartScreen/Gatekeeper. The job's steps are ci/app.sh: this
+# file sets up the runner and calls it; ci/local.sh runs the same script on a PC (Windows, Linux in
+# Docker) and a Mac before a push.
+name: Striso Live
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive # (native/striso_audio/third_party/ioquay, with its miniaudio fork)
+
+      - name: Linux packages (GPUI's Fontconfig, Wayland, xkbcommon, XCB, Vulkan and Mesa's software Vulkan; ALSA; clang, Ninja)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ninja-build pkg-config libasound2-dev \
+            libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+
+      - name: the native library, rustfmt, clippy, the tests, the bench's simulation, the build, its bundle, a smoke run (ci/app.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/app.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: striso-live-${{ runner.os }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.tar.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-${{ runner.os }}
+          path: target/screens
+          if-no-files-found: ignore
