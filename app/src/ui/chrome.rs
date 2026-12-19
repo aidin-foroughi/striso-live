@@ -281,6 +281,15 @@ impl Screen {
 			}
 			return true;
 		}
+		// Tab and Shift+Tab walk the controls (the order they are drawn in)
+		if k == "tab" && !m.control && !m.platform && !m.alt {
+			if m.shift {
+				window.focus_prev(cx);
+			} else {
+				window.focus_next(cx);
+			}
+			return true;
+		}
 		// typing in a field, or a dialog over everything: leave the keys alone
 		if self.typing(window, cx) || self.dialog.is_some() {
 			return false;

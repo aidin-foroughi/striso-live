@@ -46,11 +46,11 @@ impl Screen {
 			)
 			.child(div().w(px(theme::XS)))
 			.child(icons::icon(Icon::ChevronDown, theme::TEXT3, 14.0));
+		face = self.marked(face, ID);
 		let Some(m) = m else {
 			return tip(face, "MIDI input needs the audio engine (striso_audio); the on-screen board plays.").into_any_element();
 		};
 		face = self.hoverable(face, &sid, cx);
-		face = self.marked(face, ID);
 		face = tip(
 			face,
 			"What plays the virtual Striso: MIDI and MPE controllers on this computer (a Striso through its USB MIDI port too), and the on-screen board",

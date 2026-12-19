@@ -134,7 +134,7 @@ fn main() {
 			cx.spawn(async move |cx: &mut AsyncApp| {
 				if let Err(e) = opened.await {
 					app_log().err(&format!("no window: {e:#}"));
-					let _ = cx.update(|cx| cx.quit());
+					cx.update(|cx| cx.quit());
 				}
 			})
 			.detach();
@@ -159,7 +159,7 @@ fn main() {
 			cx.spawn(async move |cx: &mut AsyncApp| {
 				cx.background_executor().timer(Duration::from_secs_f64(s)).await;
 				app_log().info(&smoke_line(&c, s));
-				let _ = cx.update(|cx| begin_quit(&c, &q, cx));
+				cx.update(|cx| begin_quit(&c, &q, cx));
 			})
 			.detach();
 		}
@@ -176,7 +176,7 @@ fn begin_quit(c: &Rc<AppController>, q: &Rc<Cell<bool>>, cx: &mut App) {
 		let _ = c.rt.timeout(Duration::from_secs(3), c.shutdown()).await;
 		c.dispose();
 		app_log().close();
-		let _ = cx.update(|cx| cx.quit());
+		cx.update(|cx| cx.quit());
 	})
 	.detach();
 }

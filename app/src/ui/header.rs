@@ -34,6 +34,10 @@ const TABS: [(AppTab, &str, &str, &str); 3] = [
 
 impl Screen {
 	pub(super) fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+		// the keys reach the app with nothing else focused (a dialog's field gone, a click on bare space)
+		if window.focused(cx).is_none() {
+			window.focus(&self.root, cx);
+		}
 		let width = f32::from(window.viewport_size().width);
 		let narrow = width < 1100.0;
 		let lights = self.chrome.window_bar && self.chrome.traffic_lights && !window.is_fullscreen();
