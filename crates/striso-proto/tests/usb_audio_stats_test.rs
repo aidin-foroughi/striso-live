@@ -30,9 +30,15 @@ fn uac1_firmware_every_number() {
 	let s = parse_usb_audio_stats(&UAC1).unwrap();
 	assert_eq!(s.streaming, Some(true));
 	assert_eq!(s.uac, None);
-	assert_eq!([s.alt, s.sent, s.missed, s.built, s.size47, s.size48, s.size49], [Some(1), Some(2001), Some(3), Some(2001), Some(4), Some(1993), Some(4)]);
+	assert_eq!(
+		[s.alt, s.sent, s.missed, s.built, s.size47, s.size48, s.size49],
+		[Some(1), Some(2001), Some(3), Some(2001), Some(4), Some(1993), Some(4)]
+	);
 	assert_eq!(s.rate_hz, Some(48000.0));
-	assert_eq!([s.ring_now, s.ring_filtered, s.ring_min, s.ring_max, s.ring_target, s.ring_size], [Some(150), Some(146), Some(98), Some(190), Some(144), Some(512)]);
+	assert_eq!(
+		[s.ring_now, s.ring_filtered, s.ring_min, s.ring_max, s.ring_target, s.ring_size],
+		[Some(150), Some(146), Some(98), Some(190), Some(144), Some(512)]
+	);
 	assert!(!s.priming);
 	assert_eq!([s.underruns, s.overruns, s.primes, s.host_skipped, s.not_ready], [Some(1), Some(0), Some(2), None, None]);
 	assert_eq!(s.drops(), 1);
@@ -42,9 +48,15 @@ fn uac1_firmware_every_number() {
 fn uac2_firmware_the_new_fields_board_dropouts_are_underruns_plus_host_skipped_plus_not_ready() {
 	let s = parse_usb_audio_stats(&UAC2).unwrap();
 	assert_eq!(s.uac, Some(2));
-	assert_eq!([s.sent, s.missed, s.host_skipped, s.flushed_early, s.built, s.size48], [Some(30012), Some(4), Some(3), Some(1), Some(30012), Some(29950)]);
+	assert_eq!(
+		[s.sent, s.missed, s.host_skipped, s.flushed_early, s.built, s.size48],
+		[Some(30012), Some(4), Some(3), Some(1), Some(30012), Some(29950)]
+	);
 	assert_eq!(s.rate_hz, Some(48000.266));
-	assert_eq!([s.ring_now, s.ring_filtered, s.ring_min, s.ring_max, s.ring_target, s.ring_size], [Some(104), Some(96), Some(65), Some(128), Some(96), Some(512)]);
+	assert_eq!(
+		[s.ring_now, s.ring_filtered, s.ring_min, s.ring_max, s.ring_target, s.ring_size],
+		[Some(104), Some(96), Some(65), Some(128), Some(96), Some(512)]
+	);
 	assert_eq!([s.underruns, s.overruns, s.primes, s.silent_packets, s.fast_starts], [Some(2), Some(1), Some(2), Some(5), Some(1)]);
 	assert_eq!([s.not_ready, s.sof_late, s.sof_lost, s.sof_max_interval_us], [Some(1), Some(7), Some(0), Some(1012)]);
 	assert_eq!([s.fetch_min_us, s.fetch_max_us], [Some(95), Some(140)]);

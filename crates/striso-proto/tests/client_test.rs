@@ -166,7 +166,7 @@ async fn connect_like_the_app(rt: &Rt, board: Rc<dyn Transport>, layout: KeyLayo
 	c.list_voices().await;
 	c.get_params(0).await;
 	c.get_params(1).await;
-	let _ = c.start_stream();
+	c.start_stream();
 	(c, live)
 }
 
@@ -199,15 +199,27 @@ fn without_a_board_module_lines_the_slot_list_install_and_erase_replies_crc32() 
 		"slot end",
 	])
 	.unwrap();
-	assert_eq!(l.iter().map(|s| s.state).collect::<Vec<_>>(), vec![SlotState::Partial, SlotState::Ok, SlotState::Disabled, SlotState::Disabled]);
-	assert_eq!((l[1].id.as_deref(), l[1].version.as_deref(), l[1].abi, l[1].bytes), (Some("accordion"), Some("0.1.0"), Some(2), Some(61440)));
+	assert_eq!(
+		l.iter().map(|s| s.state).collect::<Vec<_>>(),
+		vec![SlotState::Partial, SlotState::Ok, SlotState::Disabled, SlotState::Disabled]
+	);
+	assert_eq!(
+		(l[1].id.as_deref(), l[1].version.as_deref(), l[1].abi, l[1].bytes),
+		(Some("accordion"), Some("0.1.0"), Some(2), Some(61440))
+	);
 	assert_eq!(l[2].reason.as_deref(), Some("abi 1, firmware has 2"));
 	assert_eq!((l[3].id.as_deref(), l[3].holds_engine(), l[3].reason.as_deref()), (None, false, Some("header crc")));
-	assert_eq!(parse_module_line("m begin ok x86_64-windows 4"), Some(ModuleLine::Begin(ModuleBegin { tag: "x86_64-windows".into(), free: 4 })));
+	assert_eq!(
+		parse_module_line("m begin ok x86_64-windows 4"),
+		Some(ModuleLine::Begin(ModuleBegin { tag: "x86_64-windows".into(), free: 4 }))
+	);
 	assert!(matches!(parse_module_line("m 4096 0a0b0c0d"), Some(ModuleLine::Progress(p)) if p.crc == 0x0a0b0c0d));
 	assert!(matches!(parse_module_line("m ok 3 sax 1.0 2"), Some(ModuleLine::Done(d)) if d.slot == 3));
 	assert!(matches!(parse_module_line("m erased 4"), Some(ModuleLine::Erased(_))));
-	assert_eq!(parse_module_line("m err no image for x86_64-windows"), Some(ModuleLine::Error(ModuleError { reason: "no image for x86_64-windows".into() })));
+	assert_eq!(
+		parse_module_line("m err no image for x86_64-windows"),
+		Some(ModuleLine::Error(ModuleError { reason: "no image for x86_64-windows".into() }))
+	);
 	assert!(parse_module_line("slot end").is_none());
 	assert_eq!(crc32(b"123456789", 0, 0, None), 0xCBF43926, "zlib's check value");
 	assert_eq!(crc32(b"456789", crc32(b"123", 0, 0, None), 0, None), 0xCBF43926, "resumable");
@@ -350,7 +362,8 @@ fn live_state_idle_frames_with_pressure_noise_never_light_a_key_or_throw_a_ring(
 	for k in 0..5000 {
 		let id = ids[(r() * ids.len() as f64).floor() as usize];
 		let pres = if r() < 0.3 { (r() * 31.0).floor() as i32 } else { 0 };
-		let (vp, x, y) = (((r() - 0.5) * 400.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32);
+		let (vp, x, y) =
+			(((r() - 0.5) * 400.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32);
 		frame(&mut live, id, pres, vp, x, y, k as f64 * 2.0);
 	}
 	assert_eq!(live.active_count(), 0);

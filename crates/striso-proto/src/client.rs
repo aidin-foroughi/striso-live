@@ -1176,9 +1176,9 @@ impl StrisoClient {
 			.lines
 	}
 
-	/// Asks for the stream (and watches it from now on). The write goes out at once, in order;
-	/// awaiting the future gives its result.
-	pub fn start_stream(&self) -> impl Future<Output = Result<(), UsbError>> + use<> {
+	/// Asks for the stream (and watches it from now on). The write goes out in order; nobody waits
+	/// for it (as the Dart's callers did not).
+	pub fn start_stream(&self) {
 		{
 			let now = self.now();
 			let mut st = self.st.borrow_mut();
@@ -1193,12 +1193,12 @@ impl StrisoClient {
 				}));
 			}
 		}
-		self.write(Cmd::stream_on())
+		self.write_detached(Cmd::stream_on());
 	}
 
-	pub fn stop_stream(&self) -> impl Future<Output = Result<(), UsbError>> + use<> {
+	pub fn stop_stream(&self) {
 		self.st.borrow_mut().streaming = false;
-		self.write(Cmd::stream_off())
+		self.write_detached(Cmd::stream_off());
 	}
 
 	/// Raw bytes, e.g. the bootloader command before a save.

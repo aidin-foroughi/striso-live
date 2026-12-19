@@ -47,7 +47,10 @@ fn stca_as_the_firmware_writes_it_the_keys_their_states_the_edits() {
 	assert!(vk.get(18).unwrap().is_factory());
 	assert_eq!(vk.keys_of("bowed"), vec![12]);
 	assert!(!vk.saved());
-	assert_eq!(vk.edits.iter().map(ToString::to_string).collect::<Vec<_>>(), vec!["a set sGv12a bowed", "a set sGv12p cello", "a blank sGv24a", "a set sGv26a sax"]);
+	assert_eq!(
+		vk.edits.iter().map(ToString::to_string).collect::<Vec<_>>(),
+		vec!["a set sGv12a bowed", "a set sGv12p cello", "a blank sGv24a", "a set sGv26a sax"]
+	);
 	// the lines read back as they came
 	assert_eq!(vk.slots.iter().map(ToString::to_string).collect::<Vec<_>>(), FIRMWARE_STCA[1..13].to_vec());
 	// a cut reply is none

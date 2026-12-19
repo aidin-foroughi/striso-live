@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use futures::FutureExt;
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
-use futures::FutureExt;
 use striso_proto::rt::Completer;
 use striso_proto::{KeyLayout, Transport, UsbError, parse_key_layout};
 

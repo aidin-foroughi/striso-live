@@ -4,8 +4,14 @@ use striso_proto::*;
 
 #[test]
 fn the_replies_j_factory_then_user_a_description_after_bar_unreadable_store_off() {
-	let l = parse_preset_list(&["J 32768 strisy - strisy|", "J 33025 va - pad|", "J 3 va v2.2.4-340 Warm pad|Slow attack | dark.", "J 4 ? - (unreadable)|", "J end 4"])
-		.unwrap();
+	let l = parse_preset_list(&[
+		"J 32768 strisy - strisy|",
+		"J 33025 va - pad|",
+		"J 3 va v2.2.4-340 Warm pad|Slow attack | dark.",
+		"J 4 ? - (unreadable)|",
+		"J end 4",
+	])
+	.unwrap();
 	assert!(l.store_on);
 	assert_eq!(l.presets.iter().map(|p| p.id).collect::<Vec<_>>(), vec![32768, 33025, 3, 4]);
 	assert!(l.presets[1].factory());

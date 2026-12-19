@@ -11,8 +11,14 @@ use support::SilentTransport;
 
 #[test]
 fn the_list_even_steps_fixed_values_a_cut_list_is_none() {
-	let l = parse_dial_list(&["T dial 0 ch 1 16 1", "T dial 2 bend values 12 24 48 96", "T dial 4 sustain 0.000 1.000 0.001", "T dial 6 fine -100.00 100.00 3.125", "T end"])
-		.unwrap();
+	let l = parse_dial_list(&[
+		"T dial 0 ch 1 16 1",
+		"T dial 2 bend values 12 24 48 96",
+		"T dial 4 sustain 0.000 1.000 0.001",
+		"T dial 6 fine -100.00 100.00 3.125",
+		"T end",
+	])
+	.unwrap();
 	assert_eq!(l.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), vec!["ch", "bend", "sustain", "fine"]);
 	assert_eq!((l[0].min, l[0].max, l[0].divisions()), (1.0, 16.0, Some(15)));
 	assert_eq!(l[1].values, Some(vec![12.0, 24.0, 48.0, 96.0]));

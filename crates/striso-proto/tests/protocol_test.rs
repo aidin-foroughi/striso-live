@@ -191,7 +191,10 @@ fn commands() {
 #[test]
 fn reply_parsers() {
 	let v = parse_voice_line("* 12 modal:wine glass").unwrap();
-	assert_eq!((v.index, v.name.as_str(), v.current, v.engine.as_str(), v.preset.as_deref()), (12, "modal:wine glass", true, "modal", Some("wine glass")));
+	assert_eq!(
+		(v.index, v.name.as_str(), v.current, v.engine.as_str(), v.preset.as_deref()),
+		(12, "modal:wine glass", true, "modal", Some("wine glass"))
+	);
 	let s = parse_voice_line("  0 strisy").unwrap();
 	assert_eq!((s.index, s.name.as_str(), s.current, s.engine.as_str(), s.preset.as_deref()), (0, "strisy", false, "strisy", None));
 	assert!(parse_voice_line("3 gain level 3f000000 40a00000 40133333 0").is_none());
@@ -201,7 +204,10 @@ fn reply_parsers() {
 	assert_eq!(l.blocks, 1526);
 	assert!((l.avg_pct() - 10.0).abs() < 0.01);
 	assert!((l.peak_pct() - 20.0).abs() < 0.01);
-	assert_eq!(parse_params_header("params 0 modal:wine glass 20"), Some(ParamsHeader { target: 0, name: "modal:wine glass".into(), count: 20 }));
+	assert_eq!(
+		parse_params_header("params 0 modal:wine glass 20"),
+		Some(ParamsHeader { target: 0, name: "modal:wine glass".into(), count: 20 })
+	);
 	assert_eq!(parse_params_header("params 1 fx 0"), Some(ParamsHeader { target: 1, name: "fx".into(), count: 0 }));
 	let p = parse_param_line("17 cut_env filter 00000000 42a00000 42380000 0").unwrap();
 	assert_eq!((p.index, p.name.as_str(), p.group.as_str(), p.min, p.max, p.value, p.kind), (17, "cut_env", "filter", 0.0, 80.0, 46.0, 0));

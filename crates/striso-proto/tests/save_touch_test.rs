@@ -89,7 +89,14 @@ impl Tmp {
 
 	fn roots(&self) -> Box<dyn Fn() -> Vec<String>> {
 		let p = self.0.clone();
-		Box::new(move || std::fs::read_dir(&p).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.path().to_string_lossy().into_owned()).collect())
+		Box::new(move || {
+			std::fs::read_dir(&p)
+				.unwrap()
+				.flatten()
+				.filter(|e| e.path().is_dir())
+				.map(|e| e.path().to_string_lossy().into_owned())
+				.collect()
+		})
 	}
 
 	fn backups(&self) -> String {
