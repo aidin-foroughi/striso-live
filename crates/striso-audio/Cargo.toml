@@ -9,5 +9,15 @@ publish.workspace = true
 striso-proto.workspace = true
 futures.workspace = true
 libloading.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# the wall clock in local time (the recordings' names, the log's times)
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[[bin]]
+name = "audio_check"
+path = "src/bin/audio_check.rs"
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
