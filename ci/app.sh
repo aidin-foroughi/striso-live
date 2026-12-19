@@ -67,7 +67,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -j "$jobs" -- -D warnings
 echo "::endgroup::"
 echo "::group::tests"
-cargo test --workspace --release --locked -j "$jobs"
+cargo test --workspace --locked -j "$jobs"
 echo "::endgroup::"
 
 echo "::group::the bench's simulation"

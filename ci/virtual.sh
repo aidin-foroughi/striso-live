@@ -61,5 +61,5 @@ macos)
   ;;
 esac
 rustup toolchain install # (the pinned one, rust-toolchain.toml)
-cargo test --release --locked -j "$jobs" -p striso-virtual
-cargo test --release --locked -j "$jobs" -p striso-live
+cargo test --locked -j "$jobs" -p striso-virtual
+cargo test --locked -j "$jobs" -p striso-live
