@@ -1,15 +1,16 @@
-# The window answers: starts a build out of sight (--hidden: off-screen, no focus; no USB, no audio)
-# and, for -Seconds, asks its window every 250 ms whether it still answers, while sending it what
-# a pointer on the frame and a resize cause: hit tests on every edge, the bar and the window
-# buttons, frame changes and new sizes (the window has no system title bar: window_manager
-# answers WM_NCCALCSIZE and WM_NCHITTEST for it). Fails if an answer takes longer than 2 s, if
-# the frame is not what the title bar needs (the caption and sizing styles kept, the client area
-# up to the window's top, the top edge and the maximize button hit-tested as such), if the app
-# ends by itself, or if it does not close on WM_CLOSE.
+# The window answers: starts a build out of sight (--offscreen: the real window, off-screen, no
+# focus; no USB, no audio) and, for -Seconds, asks its window every 250 ms whether it still
+# answers, while sending it what a pointer on the frame and a resize cause: hit tests on every
+# edge, the bar and the window buttons, frame changes and new sizes (the window has no system
+# title bar: GPUI answers WM_NCCALCSIZE and WM_NCHITTEST for it, the header's window-control areas
+# as the caption and the OS's own buttons, so Windows 11's snap layouts open on maximize). Fails if
+# an answer takes longer than 2 s, if the frame is not what the title bar needs (the caption and
+# sizing styles kept, the client area up to the window's top, the edges, the bar and the buttons
+# hit-tested as such), if the app ends by itself, or if it does not close on WM_CLOSE.
 #
-#   pwsh tool/window_alive.ps1 [-Exe build\windows\x64\runner\Release\StrisoLive.exe] [-Seconds 20]
+#   pwsh tool/window_alive.ps1 [-Exe "build\app\Striso Live\StrisoLive.exe"] [-Seconds 20]
 # Exit status: 0 pass, 1 fail.
-param([string]$Exe = 'build\windows\x64\runner\Release\StrisoLive.exe', [int]$Seconds = 20)
+param([string]$Exe = 'build\app\Striso Live\StrisoLive.exe', [int]$Seconds = 20)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -30,11 +31,12 @@ public static class Alive {
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-  public static IntPtr View(IntPtr h) { return FindWindowExW(h, IntPtr.Zero, "FLUTTERVIEW", IntPtr.Zero); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  public static bool IsApp(IntPtr h) { var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64); return s.ToString() == "GPUI::Window"; }
   public static IntPtr Find(uint pid) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
-      if (p == pid && View(h) != IntPtr.Zero) { found = h; return false; } return true; }, IntPtr.Zero);
+      if (p == pid && IsApp(h)) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
   // The answer, or null after 2 s without one.
@@ -47,12 +49,11 @@ public static class Alive {
 $fails = [System.Collections.Generic.List[string]]::new()
 function Fail([string]$what) { if ($fails.Count -lt 20) { $fails.Add($what) }; Write-Host "FAIL: $what" }
 $env:STRISO_LIVE_HOME = Join-Path ([IO.Path]::GetTempPath()) "striso-live-alive-$PID"
-$p = Start-Process -FilePath $Exe -ArgumentList '--hidden', '--no-usb', '--no-audio' -PassThru
+$p = Start-Process -FilePath $Exe -ArgumentList '--offscreen', '--no-usb', '--no-audio' -PassThru
 try {
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 200; $h = [Alive]::Find([uint32]$p.Id) }
   if ($h -eq [IntPtr]::Zero) { throw 'no window within 20 s' }
-  $view = [Alive]::View($h)
   Start-Sleep -Seconds 2
   # out of sight but not minimized: a minimized window is not resized
   [void][Alive]::ShowWindow($h, 4)
@@ -63,10 +64,8 @@ try {
   $end = (Get-Date).AddSeconds($Seconds); $n = 0; $framed = $false
   while ((Get-Date) -lt $end) {
     if ($p.HasExited) { Fail "the app ended by itself, exit code $($p.ExitCode)"; break }
-    foreach ($w in @($h, $view)) {
-      if ($null -eq [Alive]::Ask($w, 0, [IntPtr]::Zero, [IntPtr]::Zero)) { Fail "no answer from the $(if ($w -eq $h) { 'window' } else { 'Flutter view' }) within 2 s (check $n)" }
-    }
-    # a new size, then a frame change: WM_NCCALCSIZE, WM_SIZE, a new frame from Flutter
+    if ($null -eq [Alive]::Ask($h, 0, [IntPtr]::Zero, [IntPtr]::Zero)) { Fail "no answer from the window within 2 s (check $n)" }
+    # a new size, then a frame change: WM_NCCALCSIZE, WM_SIZE, a new frame from the app
     $wide = [int]((1200 + 60 * ($n % 4)) * $scale); $tall = [int]((800 + 40 * ($n % 3)) * $scale)
     [void][Alive]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $wide, $tall, 0x0216)
     [void][Alive]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, 0x0237)
@@ -88,7 +87,8 @@ try {
       if ($o.Y -ne $r.T) { Fail "the client area starts $($o.Y - $r.T) px under the window's top: a system title bar is there" }
       # (the window's own width: a small screen caps the size asked for)
       if ($c.R -ne ($r.R - $r.L) - 2 * ($o.X - $r.L)) { Fail "the client area is $($c.R) px wide in a $($r.R - $r.L) px window" }
-      $want = [ordered]@{ 'the top edge' = 12; 'the bar' = 1; 'minimize' = 1; 'maximize' = 9; 'close' = 1; 'the left edge' = 10; 'the right edge' = 11; 'the bottom edge' = 15; 'the content' = 1 }
+      # HTTOP, HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE, HTLEFT, HTRIGHT, HTBOTTOM, HTCLIENT
+      $want = [ordered]@{ 'the top edge' = 12; 'the bar' = 2; 'minimize' = 8; 'maximize' = 9; 'close' = 20; 'the left edge' = 10; 'the right edge' = 11; 'the bottom edge' = 15; 'the content' = 1 }
       foreach ($k in $want.Keys) { if ($hits[$k] -ne $want[$k]) { Fail "hit test on ${k}: $($hits[$k]), expected $($want[$k])" } }
       Write-Host "frame: window $($r.R - $r.L)x$($r.B - $r.T), client $($c.R)x$($c.B) from the top; hit tests $(($hits.Keys | ForEach-Object { "$_ $($hits[$_])" }) -join ', ')"
     }

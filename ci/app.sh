@@ -103,4 +103,9 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
   grep -q 'audio: engine striso_audio' "$home/logs/striso-live.log" || { echo "the audio library did not load from beside the app" >&2; exit 1; }
 fi
 echo "::endgroup::"
+if [ "$os" = windows ]; then
+  echo "::group::the real window answers (off-screen: its frame, hit tests, resizes, WM_CLOSE)"
+  pwsh -NoProfile -File tool/window_alive.ps1 -Exe "$(cygpath -w "$exe")" -Seconds 20
+  echo "::endgroup::"
+fi
 ls -l dist
