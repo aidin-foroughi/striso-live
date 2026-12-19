@@ -23,8 +23,10 @@ use crate::theme::{self, alpha, c, text};
 
 /// one of the window's own buttons, as Flutter's (and the system's)
 pub const CAPTION_BUTTON: f32 = 46.0;
-/// the traffic lights' room at the bar's left (macOS): the first light 16 px in, 12 px after the last
-pub const LIGHTS_ROOM: f32 = 82.0;
+/// the traffic lights' room at the bar's left (macOS): the first light 16 px in, each 14 wide and 23
+/// apart (AppKit's 9 px gap since macOS 26, 6 before: the room is the wider one's), 12 px after
+/// the last
+pub const LIGHTS_ROOM: f32 = 16.0 + 2.0 * 23.0 + 14.0 + 12.0;
 
 const TABS: [(AppTab, &str, &str, &str); 3] = [
 	(AppTab::Play, "play", "Play", "Voices, the board, chords and the hero knobs (Ctrl+1)"),

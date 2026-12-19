@@ -96,7 +96,9 @@ macos-universal)
   ;;
 *) cargo build --release --locked -j "$jobs" -p striso-live ;;
 esac
-mapfile -t made < <(tool/package.sh "$platform")
+made_out="$(tool/package.sh "$platform")" # (its archives, a line each; macOS' bash 3.2 has no mapfile)
+made=()
+while IFS= read -r l; do made+=("$l"); done <<< "$made_out"
 ls -l "${made[@]}"
 echo "::endgroup::"
 

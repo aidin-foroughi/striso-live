@@ -69,15 +69,26 @@ pub fn open(lib: Option<&PathBuf>, w: f32, h: f32) -> Shot {
 	open_on(rt, ctl, audio, w, h)
 }
 
+/// The app's screen at `w` x `h` over a new controller (started), with no board and the window's
+/// `chrome` (the screenshots' own is [`CHROME`]).
+pub fn open_chrome(w: f32, h: f32, chrome: Chrome) -> Shot {
+	let (rt, ctl, audio) = controller(None);
+	open_with(rt, ctl, audio, w, h, chrome)
+}
+
 /// The app's screen at `w` x `h` over a controller made by the test (started here).
 pub fn open_on(rt: RealRuntime, ctl: Rc<AppController>, audio: Rc<FakeAudioBackend>, w: f32, h: f32) -> Shot {
+	open_with(rt, ctl, audio, w, h, CHROME)
+}
+
+fn open_with(rt: RealRuntime, ctl: Rc<AppController>, audio: Rc<FakeAudioBackend>, w: f32, h: f32, chrome: Chrome) -> Shot {
 	let mut cx =
 		HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
 	cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(theme::INTER)]).expect("Inter");
 	cx.update(striso_live::ui::text_input::bind_keys);
 	let c = ctl.clone();
 	let handle: WindowHandle<Screen> =
-		cx.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| Screen::new(c, CHROME, false, window, cx))).expect("a window");
+		cx.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| Screen::new(c, chrome, false, window, cx))).expect("a window");
 	let screen = cx.update(|cx| handle.entity(cx)).expect("the screen");
 	let window: AnyWindowHandle = handle.into();
 	cx.simulate_window_scale_factor_change(window, 1.0);

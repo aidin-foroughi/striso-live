@@ -55,6 +55,31 @@ fn the_bar_is_laid_out(s: &mut ui::Shot, w: f32) {
 	assert!(rect(s, "tab-setup").2 < rect(s, "status").0, "the tabs clear of the status");
 }
 
+/// macOS: the OS's traffic lights at the bar's left, the app's controls after their room (the
+/// lights end at 76 on macOS 26 and later: 16 in, 14 wide, 23 apart), at the design's size and
+/// the minimum; nothing drawn where they are.
+#[test]
+fn the_macos_bar_leaves_the_traffic_lights_room() {
+	use striso_live::ui::Chrome;
+	for (w, h, name) in [(W, H, "shell_start_macos_bar"), (1000.0, 700.0, "shell_start_macos_bar_min")] {
+		let mut s = ui::open_chrome(w, h, Chrome { draws_controls: false, traffic_lights: true, window_bar: true });
+		s.pump(100);
+		redraw(&mut s);
+		assert!(!has(&mut s, "win-close"), "{name}: no drawn window buttons");
+		let room = striso_live::ui::header::LIGHTS_ROOM;
+		assert!(rect(&mut s, "mode-striso").0 >= room, "{name}: the first control after the lights' room");
+		assert!(rect(&mut s, "mode-virtual").2 < rect(&mut s, "tab-play").0, "{name}: the instrument control clear of the tabs");
+		let img = s.image();
+		ui::sane(name, &img);
+		for x in 0..room as u32 - 4 {
+			for y in 4..theme::HEADER as u32 - 4 {
+				assert!(ui::near(img.get_pixel(x, y), theme::BG0, 3), "{name}: the traffic lights' room is drawn on at ({x}, {y})");
+			}
+		}
+		ui::check(name, &img, 0.002);
+	}
+}
+
 #[test]
 fn the_shell_without_a_board() {
 	let mut s = ui::open(None, W, H);
