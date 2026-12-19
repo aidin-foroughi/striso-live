@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Pixels, SharedString, Task, Window, canvas, div, px};
+use gpui::{AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Pixels, Task, Window, canvas, div, px};
 use striso_proto::dials::DialInfo;
 use striso_proto::protocol::{Param, conform_value};
 use striso_proto::settings_map::SettingsGroup;
@@ -37,7 +37,17 @@ pub struct KeyMeter {
 
 impl Default for KeyMeter {
 	fn default() -> Self {
-		Self { trace: PressureTrace::default(), scale: 0.5, quiet_since: -1e9, id: -2, reset: 0, value: 0.0, hold: 0.0, last: 0.0, median: 0.0 }
+		Self {
+			trace: PressureTrace::default(),
+			scale: 0.5,
+			quiet_since: -1e9,
+			id: -2,
+			reset: 0,
+			value: 0.0,
+			hold: 0.0,
+			last: 0.0,
+			median: 0.0,
+		}
 	}
 }
 
@@ -64,7 +74,12 @@ fn touch_info(name: &str) -> Option<(&'static str, bool, f64, &'static str)> {
 		"velocity" => ("Velocity", true, 1.0, "How much the speed of a strike counts. Raise it if strikes all sound alike."),
 		"tilt" => ("Tilt", false, 1.0, "How much rocking a key forward and back shapes the sound. Negative turns the direction around."),
 		"bend" => ("Bend", false, 0.5, "How far rocking a key sideways bends its pitch. 0 turns bending off."),
-		"threshold" => ("Threshold", false, 0.0, "How light a touch starts a note. Lower starts notes lighter; too low and notes may start by themselves."),
+		"threshold" => (
+			"Threshold",
+			false,
+			0.0,
+			"How light a touch starts a note. Lower starts notes lighter; too low and notes may start by themselves.",
+		),
 		_ => return None,
 	})
 }
@@ -106,7 +121,11 @@ pub const NAMES: [(Names, &str); 7] = [
 
 /// a row of the right column: an 84 px label in text2, the control, a value, a reset
 fn label_row(label: &str) -> Div {
-	div().h(px(theme::ROW + 4.0)).flex().items_center().child(text(div(), theme::BODY, theme::TEXT2).w(px(84.0)).flex_none().child(label.to_string()))
+	div()
+		.h(px(theme::ROW + 4.0))
+		.flex()
+		.items_center()
+		.child(text(div(), theme::BODY, theme::TEXT2).w(px(84.0)).flex_none().child(label.to_string()))
 }
 
 fn fmt_fixed(v: f64, d: usize) -> String {
@@ -158,7 +177,14 @@ impl Screen {
 		if width < 1100.0 {
 			let motion = self.motion_row(window, cx);
 			let fw = self.firmware_row(window, cx);
-			left = left.child(div().pb(px(theme::S)).flex().child(div().flex_1().child(motion)).child(div().w(px(theme::XL))).child(div().flex_1().child(fw)));
+			left = left.child(
+				div()
+					.pb(px(theme::S))
+					.flex()
+					.child(div().flex_1().child(motion))
+					.child(div().w(px(theme::XL)))
+					.child(div().flex_1().child(fw)),
+			);
 		}
 		let panel = match mode {
 			SetupMode::Sensitivity => self.sensitivity(window, cx),
@@ -183,8 +209,14 @@ impl Screen {
 			col = col.child(motion).child(div().h(px(theme::L))).child(fw);
 		}
 		let slots = self.engine_slots(window, cx);
-		let console = self.btn("setup-console", "Console ▸", None, BtnKind::Ghost, false, "", act(|s, _, _| s.ctl.set_console(true)), window, cx);
-		col = col.child(div().h(px(theme::XL))).child(slots).child(div().h(px(theme::M))).child(div().flex().child(console)).child(div().h(px(theme::L)));
+		let console =
+			self.btn("setup-console", "Console ▸", None, BtnKind::Ghost, false, "", act(|s, _, _| s.ctl.set_console(true)), window, cx);
+		col = col
+			.child(div().h(px(theme::XL)))
+			.child(slots)
+			.child(div().h(px(theme::M)))
+			.child(div().flex().child(console))
+			.child(div().h(px(theme::L)));
 		div()
 			.size_full()
 			.flex()
@@ -236,7 +268,9 @@ impl Screen {
 			};
 			col = col.child(empty_note(note));
 		} else {
-			col = col.child(div().h(px(theme::S))).child(text(div(), theme::SMALL, theme::TEXT3).child("Changes are live. Save to keep them."));
+			col = col
+				.child(div().h(px(theme::S)))
+				.child(text(div(), theme::SMALL, theme::TEXT3).child("Changes are live. Save to keep them."));
 		}
 		col.into_any_element()
 	}
@@ -283,7 +317,11 @@ impl Screen {
 			window,
 			cx,
 		);
-		let value = text(div(), theme::BODY, if pending { theme::TEXT3 } else { theme::TEXT1 }).w(px(56.0)).flex_none().text_right().child(fmt_fixed(p.value, decimals));
+		let value = text(div(), theme::BODY, if pending { theme::TEXT3 } else { theme::TEXT1 })
+			.w(px(56.0))
+			.flex_none()
+			.text_right()
+			.child(fmt_fixed(p.value, decimals));
 		let slot = div().w(px(theme::CONTROL)).flex_none();
 		let reset = if changed {
 			let (name, lab) = (p.name.clone(), label.to_lowercase());
@@ -319,7 +357,12 @@ impl Screen {
 		let (name, meta) = if !has {
 			(
 				"No key factors".to_string(),
-				if ctl.connected() { "This firmware has no per-key sensitivity: update the Striso firmware." } else { "Connect to adjust the keys." }.to_string(),
+				if ctl.connected() {
+					"This firmware has no per-key sensitivity: update the Striso firmware."
+				} else {
+					"Connect to adjust the keys."
+				}
+				.to_string(),
 			)
 		} else if let Some(p) = &p {
 			let (tr, tf) = {
@@ -361,8 +404,24 @@ impl Screen {
 			cx,
 		);
 		let has_p = p.is_some();
-		let minus = self.icon_btn("eq-minus", Icon::Remove, "÷ 2%", false, has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_step(0.98)) }), window, cx);
-		let plus = self.icon_btn("eq-plus", Icon::Add, "× 2%", false, has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_step(1.02)) }), window, cx);
+		let minus = self.icon_btn(
+			"eq-minus",
+			Icon::Remove,
+			"÷ 2%",
+			false,
+			has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_step(0.98)) }),
+			window,
+			cx,
+		);
+		let plus = self.icon_btn(
+			"eq-plus",
+			Icon::Add,
+			"× 2%",
+			false,
+			has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_step(1.02)) }),
+			window,
+			cx,
+		);
 		// ×0.50 .. ×2.00 on a log scale
 		let pos = p.as_ref().map_or(0.5, |p| ((p.value.log2().clamp(-1.0, 1.0)) + 1.0) / 2.0);
 		let factor = self.slider(
@@ -391,7 +450,11 @@ impl Screen {
 			window,
 			cx,
 		);
-		let value = text(div(), theme::BODY, theme::TEXT1).w(px(56.0)).flex_none().text_right().child(p.as_ref().map_or(String::new(), |p| format!("×{}", fmt_fixed(p.value, 2))));
+		let value = text(div(), theme::BODY, theme::TEXT1)
+			.w(px(56.0))
+			.flex_none()
+			.text_right()
+			.child(p.as_ref().map_or(String::new(), |p| format!("×{}", fmt_fixed(p.value, 2))));
 		let meter = self.key_meter();
 		let meter_text = self.meter_text();
 		let suggest = self.btn(
@@ -405,13 +468,53 @@ impl Screen {
 			window,
 			cx,
 		);
-		let reset_key = self.btn("eq-reset-key", "Reset key", None, BtnKind::Ghost, false, "", has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_reset_key()) }), window, cx);
-		let reset_all = self.btn("eq-reset-all", "Reset all", None, BtnKind::Ghost, false, "", has.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_reset_all()) }), window, cx);
-		let clear = self.btn("eq-clear", "Clear measurements", None, BtnKind::Ghost, false, "", has.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_clear()) }), window, cx);
+		let reset_key = self.btn(
+			"eq-reset-key",
+			"Reset key",
+			None,
+			BtnKind::Ghost,
+			false,
+			"",
+			has_p.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_reset_key()) }),
+			window,
+			cx,
+		);
+		let reset_all = self.btn(
+			"eq-reset-all",
+			"Reset all",
+			None,
+			BtnKind::Ghost,
+			false,
+			"",
+			has.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_reset_all()) }),
+			window,
+			cx,
+		);
+		let clear = self.btn(
+			"eq-clear",
+			"Clear measurements",
+			None,
+			BtnKind::Ghost,
+			false,
+			"",
+			has.then(|| -> Act { Rc::new(|s, _, _| s.ctl.eq_clear()) }),
+			window,
+			cx,
+		);
 		let mut col = div()
 			.flex()
 			.flex_col()
-			.child(div().flex().flex_wrap().items_center().justify_between().gap_x(px(theme::L)).gap_y(px(theme::XS)).child(micro("Key equalizer", theme::TEXT3)).child(follow_t))
+			.child(
+				div()
+					.flex()
+					.flex_wrap()
+					.items_center()
+					.justify_between()
+					.gap_x(px(theme::L))
+					.gap_y(px(theme::XS))
+					.child(micro("Key equalizer", theme::TEXT3))
+					.child(follow_t),
+			)
 			.child(div().h(px(theme::M)))
 			.child(text(div(), theme::SOUND, theme::TEXT1).id("eq-keyname").child(name))
 			.child(text(div(), theme::SMALL, theme::TEXT2).child(meta))
@@ -453,7 +556,11 @@ impl Screen {
 			"Brings the {} keys you pressed to their middle peak {}. Keys you did not press stay as they are; factors stay between 0.6 and 1.6.{}",
 			r.used,
 			fmt_fixed(r.median.unwrap_or(0.0), 2),
-			if skipped > 0 { format!(" {skipped} press{} too light or too hard to use.", if skipped == 1 { " was" } else { "es were" }) } else { String::new() }
+			if skipped > 0 {
+				format!(" {skipped} press{} too light or too hard to use.", if skipped == 1 { " was" } else { "es were" })
+			} else {
+				String::new()
+			}
 		);
 		let apply = r.clone();
 		self.open_dialog(Dialog {
@@ -468,7 +575,14 @@ impl Screen {
 					let d = text(div(), theme::MICRO, theme::TEXT3).flex_1().px(px(theme::S)).py(px(theme::XS));
 					if left { d.child(s.to_string()) } else { d.text_right().child(s.to_string()) }
 				};
-				let mut table = div().flex().flex_col().child(div().flex().child(head("KEY", true)).child(head("LAST PEAK", false)).child(head("FACTOR NOW", false)).child(head("SUGGESTED", false)));
+				let mut table = div().flex().flex_col().child(
+					div()
+						.flex()
+						.child(head("KEY", true))
+						.child(head("LAST PEAK", false))
+						.child(head("FACTOR NOW", false))
+						.child(head("SUGGESTED", false)),
+				);
 				for ch in &rows {
 					table = table.child(
 						div()
@@ -589,7 +703,7 @@ impl Screen {
 				g.text(&format!("{scale:.1}"), (x0 + w, ty), theme::MICRO.size, c(theme::TEXT3), 400, 1, -1);
 			},
 		)
-		.w(px(300.0))
+		.w_full()
 		.h(px(60.0))
 		.into_any_element()
 	}
@@ -609,7 +723,11 @@ impl Screen {
 		);
 		tip(
 			text(div(), theme::SMALL, theme::TEXT2).id("eq-meter-text").child(s),
-			format!("Measured after this key's factor ×{}; the synth multiplies it by Pressure ×{}.", fmt_fixed(p.value, 2), fmt_fixed(sens, 2)),
+			format!(
+				"Measured after this key's factor ×{}; the synth multiplies it by Pressure ×{}.",
+				fmt_fixed(p.value, 2),
+				fmt_fixed(sens, 2)
+			),
 		)
 		.into_any_element()
 	}
@@ -632,7 +750,10 @@ impl Screen {
 		};
 		let tooltip = reason.map(str::to_string).unwrap_or_else(|| {
 			if caps.is_some_and(|c| c.kept_here) {
-				format!("Writes the touch settings and key factors to {}\u{2019}s settings, kept on this computer (it restarts)", caps.map_or("", |c| c.name))
+				format!(
+					"Writes the touch settings and key factors to {}\u{2019}s settings, kept on this computer (it restarts)",
+					caps.map_or("", |c| c.name)
+				)
 			} else {
 				"Writes the touch settings and key factors to the board (it restarts, about 15 s)".into()
 			}
@@ -651,7 +772,9 @@ impl Screen {
 		let mut col = div().flex().flex_col().items_start().child(b);
 		if saving {
 			col = col.child(
-				div().pt(px(theme::S)).child(div().w(px(160.0)).h(px(2.0)).bg(c(theme::BG3)).child(div().w(px(56.0)).h(px(2.0)).bg(c(theme::ACCENT)))),
+				div()
+					.pt(px(theme::S))
+					.child(div().w(px(160.0)).h(px(2.0)).bg(c(theme::BG3)).child(div().w(px(56.0)).h(px(2.0)).bg(c(theme::ACCENT)))),
 			);
 		}
 		if !st.text.is_empty() {
@@ -695,7 +818,13 @@ impl Screen {
 
 	fn motion_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let view = self.setup_motion_view(window, cx);
-		div().flex().flex_col().child(micro("Motion", theme::TEXT3)).child(div().h(px(theme::S))).child(div().h(px(72.0)).child(view)).into_any_element()
+		div()
+			.flex()
+			.flex_col()
+			.child(micro("Motion", theme::TEXT3))
+			.child(div().h(px(theme::S)))
+			.child(div().h(px(72.0)).child(view))
+			.into_any_element()
 	}
 
 	/// MIDI out as the board has it (StcY): its mode, the channels and the bend range, the volume,
@@ -716,13 +845,18 @@ impl Screen {
 		};
 		let mut col = div().id("midi-out").flex().flex_col().child(micro("MIDI out", theme::TEXT3)).child(div().h(px(theme::XS)));
 		let Some(bs) = bs.filter(|_| !modes.is_empty()) else {
-			let t = if ctl.connected() { "This firmware does not report its MIDI settings." } else { "Connect to see the board's MIDI settings." };
+			let t = if ctl.connected() {
+				"This firmware does not report its MIDI settings."
+			} else {
+				"Connect to see the board's MIDI settings."
+			};
 			return col.child(text(div(), theme::BODY, theme::TEXT2).child(t)).into_any_element();
 		};
 		let mode = bs.midi().map(str::to_string);
 		let current = bs.midi_key().unwrap_or(-1);
 		let keys: Vec<String> = modes.iter().map(|(id, _, _)| id.to_string()).collect();
-		let segs: Vec<(&str, &str, &str)> = modes.iter().enumerate().map(|(i, (_, s, t))| (keys[i].as_str(), s.as_str(), t.as_str())).collect();
+		let segs: Vec<(&str, &str, &str)> =
+			modes.iter().enumerate().map(|(i, (_, s, t))| (keys[i].as_str(), s.as_str(), t.as_str())).collect();
 		let ids: Vec<i32> = modes.iter().map(|(id, _, _)| *id).collect();
 		let seg = self.seg(
 			"midi-mode",
@@ -761,7 +895,9 @@ impl Screen {
 			let channels = parts.join(" · ");
 			if !channels.is_empty() {
 				let short = modes.iter().find(|(id, _, _)| *id == current).map(|(_, s, _)| s.clone()).or(mode.clone()).unwrap_or_default();
-				col = col.child(div().h(px(theme::XS))).child(text(div(), theme::BODY, theme::TEXT1).id("midi-out-channels").child(format!("{short} · {channels}")));
+				col = col
+					.child(div().h(px(theme::XS)))
+					.child(text(div(), theme::BODY, theme::TEXT1).id("midi-out-channels").child(format!("{short} · {channels}")));
 			}
 		}
 		if !have_dials {
@@ -799,7 +935,13 @@ impl Screen {
 		};
 		let span = (max - min).max(1e-9);
 		let pos = shown.map_or(0.0, |v| (pos_of(v) - min) / span);
-		let decimals = if d.step > 0.0 && d.step < 1.0 { 3 } else if d.step % 1.0 != 0.0 { 2 } else { 0 };
+		let decimals = if d.step > 0.0 && d.step < 1.0 {
+			3
+		} else if d.step % 1.0 != 0.0 {
+			2
+		} else {
+			0
+		};
 		let label = shown.map_or("–".to_string(), |v| format!("{}{}", fmt_fixed(v, decimals), dial_unit(&d.name)));
 		let can = board.is_some() && self.ctl.can_send();
 		let (dd, vals, divisions) = (d.clone(), values.clone(), d.divisions());
@@ -882,7 +1024,12 @@ impl Screen {
 			lines.join("\n")
 		});
 		let label = tip(
-			text(div(), theme::BODY, if v.is_none() { theme::TEXT3 } else { theme::TEXT1 }).id("fw").flex_1().min_w_0().truncate().child(shown),
+			text(div(), theme::BODY, if v.is_none() { theme::TEXT3 } else { theme::TEXT1 })
+				.id("fw")
+				.flex_1()
+				.min_w_0()
+				.truncate()
+				.child(shown),
 			tooltip,
 		);
 		let mut r = div().flex().items_center().child(label);
@@ -929,6 +1076,3 @@ impl Screen {
 		div().into_any_element()
 	}
 }
-
-#[allow(dead_code)]
-fn _unused(_: SharedString) {}

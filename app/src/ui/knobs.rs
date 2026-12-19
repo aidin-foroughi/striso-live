@@ -86,7 +86,15 @@ impl Screen {
 
 	/// A knob for parameter `p` of target `t`, `size` px; `enable`: the effect's on/off it depends
 	/// on (off: drawn at 40%, still editable; a tap switches it on).
-	pub fn knob(&mut self, t: i32, p: &Param, size: f32, enable: Option<&Param>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+	pub fn knob(
+		&mut self,
+		t: i32,
+		p: &Param,
+		size: f32,
+		enable: Option<&Param>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> AnyElement {
 		let sid = knob_id(t, p.index);
 		let dragging = self.sound.knob_drag.as_ref().is_some_and(|d| d.t == t && d.name == p.name && d.moved);
 		let focused = self.focus_of(&sid, cx).is_focused(window);
@@ -98,9 +106,11 @@ impl Screen {
 		let off = enable.is_some_and(|e| e.value < 0.5);
 		let tracks_only = self.ctl.st().lists_loading;
 		let (min, max, value) = (p.min, p.max, p.value);
+		let (layout, key) = (self.layout.clone(), sid.clone());
 		let dial = canvas(
 			|_, _, _| (),
 			move |b: Bounds<Pixels>, _, window: &mut Window, cx: &mut App| {
+				layout.borrow_mut().insert(key.clone(), b);
 				let mut g = Painter { window, cx };
 				paint_dial(&mut g, b, min, max, value, focused, tracks_only, pending);
 			},
@@ -167,8 +177,15 @@ impl Screen {
 						cx.notify();
 						return;
 					}
-					s.sound.knob_drag =
-						Some(KnobDrag { t, name: n1.clone(), raw: p.value, began: false, last: e.position, moved: false, enable: en_name.clone() });
+					s.sound.knob_drag = Some(KnobDrag {
+						t,
+						name: n1.clone(),
+						raw: p.value,
+						began: false,
+						last: e.position,
+						moved: false,
+						enable: en_name.clone(),
+					});
 					s.start_drag(Drag::Pointer { on_move: Rc::new(knob_move), on_up: Rc::new(knob_up) }, e.position, window, cx);
 				}),
 			)
@@ -333,6 +350,12 @@ pub fn paint_dial(g: &mut Painter, b: Bounds<Pixels>, min: f64, max: f64, value:
 	if !tracks_only {
 		let na = ang(f);
 		let (dx, dy) = (na.cos(), na.sin());
-		g.line((cx + dx * disc * 0.35, cy + dy * disc * 0.35), (cx + dx * (disc - 2.0), cy + dy * (disc - 2.0)), 2.0, c(theme::TEXT1), true);
+		g.line(
+			(cx + dx * disc * 0.35, cy + dy * disc * 0.35),
+			(cx + dx * (disc - 2.0), cy + dy * (disc - 2.0)),
+			2.0,
+			c(theme::TEXT1),
+			true,
+		);
 	}
 }

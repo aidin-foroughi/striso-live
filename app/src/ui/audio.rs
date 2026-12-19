@@ -98,22 +98,28 @@ impl Screen {
 			a.through(),
 			if label { Some("Through PC") } else { None },
 			&tooltip,
-			enabled.then(|| -> super::BoolAct { Rc::new(|s, v, _, cx| {
-				s.ctl.audio.set_through(v);
-				cx.notify();
-			}) }),
+			enabled.then(|| -> super::BoolAct {
+				Rc::new(|s, v, _, cx| {
+					s.ctl.audio.set_through(v);
+					cx.notify();
+				})
+			}),
 			window,
 			cx,
 		);
-		let pip = div()
-			.id("through-pip")
-			.cursor_pointer()
-			.child(self.level_pip())
-			.on_click(cx.listener(|s: &mut Screen, _, _, cx| {
-				s.ctl.set_tab(AppTab::Setup);
-				cx.notify();
-			}));
-		div().flex().flex_none().items_center().gap(px(theme::S)).when(!enabled, |el| el.opacity(0.35)).child(toggle).child(pip).into_any_element()
+		let pip = div().id("through-pip").cursor_pointer().child(self.level_pip()).on_click(cx.listener(|s: &mut Screen, _, _, cx| {
+			s.ctl.set_tab(AppTab::Setup);
+			cx.notify();
+		}));
+		div()
+			.flex()
+			.flex_none()
+			.items_center()
+			.gap(px(theme::S))
+			.when(!enabled, |el| el.opacity(0.35))
+			.child(toggle)
+			.child(pip)
+			.into_any_element()
 	}
 
 	/// 6 px: hollow when off, the input level as brightness while running, accent while looking,
@@ -126,7 +132,11 @@ impl Screen {
 		}
 		if s == ThroughState::Running && a.output_note().is_none() {
 			let v = level_pos(a.level()) as f32;
-			return if v > 0.995 { pip(theme::ERROR, 6.0, false) } else { div().size(px(6.0)).flex_none().rounded_full().bg(t(0.2 + 0.8 * v)) };
+			return if v > 0.995 {
+				pip(theme::ERROR, 6.0, false)
+			} else {
+				div().size(px(6.0)).flex_none().rounded_full().bg(t(0.2 + 0.8 * v))
+			};
 		}
 		pip(tone_color(a.tone()), 6.0, false)
 	}
@@ -208,7 +218,11 @@ impl Screen {
 			items.push((o.clone(), format!("{o} (not connected)")));
 		}
 		let sel = self.device_select("audio-output", &items, p.output.clone().unwrap_or_default(), false, true, window, cx);
-		col = col.child(tipped("row-output", row("Output", sel), if virt { "Virtual plays to this output" } else { "Through PC plays to this output" }));
+		col = col.child(tipped(
+			"row-output",
+			row("Output", sel),
+			if virt { "Virtual plays to this output" } else { "Through PC plays to this output" },
+		));
 		if let Some(h) = a.output_hint() {
 			let warn = a.core().output_bluetooth();
 			col = col.child(
@@ -260,7 +274,11 @@ impl Screen {
 				String::new()
 			};
 			let phase = a.core().auto_buffer.phase();
-			col = col.child(under(format!("Recommended · now {} frames{dev}{}", a.period(), if phase.is_empty() { String::new() } else { format!(" · {phase}") })));
+			col = col.child(under(format!(
+				"Recommended · now {} frames{dev}{}",
+				a.period(),
+				if phase.is_empty() { String::new() } else { format!(" · {phase}") }
+			)));
 		}
 		col = col.child(tipped("row-latency", row_tall("Latency", self.latency_view()), &self.latency_tip()));
 		let g = a.granted_line();
@@ -285,7 +303,8 @@ impl Screen {
 					}
 				})
 				.collect();
-			let segs: Vec<(&str, &str, &str)> = (0..sizes.len()).map(|i| (keys[i].as_str(), labels[i].as_str(), tips[i].as_str())).collect();
+			let segs: Vec<(&str, &str, &str)> =
+				(0..sizes.len()).map(|i| (keys[i].as_str(), labels[i].as_str(), tips[i].as_str())).collect();
 			let seg = self.seg(
 				"audio-board",
 				&segs,
@@ -409,7 +428,11 @@ impl Screen {
 		let in_rate = if st.capture_rate > 0 { st.capture_rate } else { 48000 } as f64;
 		let out_rate = if st.playback_rate > 0 { st.playback_rate } else { 48000 } as f64;
 		let per = |min: i64, def: i64, rate: f64| {
-			if min > 0 { format!("{} ms minimum, {} ms default", ms(min as f64 / rate * 1000.0), ms(def as f64 / rate * 1000.0)) } else { "not reported".into() }
+			if min > 0 {
+				format!("{} ms minimum, {} ms default", ms(min as f64 / rate * 1000.0), ms(def as f64 / rate * 1000.0))
+			} else {
+				"not reported".into()
+			}
 		};
 		let input_extra = if cfg!(windows) {
 			if st.capture_exclusive { " + about 1 ms the USB driver adds (measured)".to_string() } else { String::new() }
@@ -433,15 +456,26 @@ impl Screen {
 				"· output {} ms: {} frames per wake-up{}{out_extra}",
 				ms(b.output),
 				st.playback_buffer,
-				if st.playback_exclusive { format!(" (exclusive, volume {} %)", (st.playback_volume * 100.0).round()) } else { " (shared)".into() }
+				if st.playback_exclusive {
+					format!(" (exclusive, volume {} %)", (st.playback_volume * 100.0).round())
+				} else {
+					" (shared)".into()
+				}
 			),
-			format!("· USB {} ms: the board’s ring before each 1 ms packet, {}", ms(b.usb), if b.usb_measured { "as it reports it" } else { "its target (estimated)" }),
+			format!(
+				"· USB {} ms: the board’s ring before each 1 ms packet, {}",
+				ms(b.usb),
+				if b.usb_measured { "as it reports it" } else { "its target (estimated)" }
+			),
 			format!(
 				"Device periods: input {}; output {}.",
 				per(st.capture_dev_min, st.capture_dev_default, in_rate),
 				per(st.playback_dev_min, st.playback_dev_default, out_rate)
 			),
-			format!("The synth itself adds its block before USB, as at the headphone jack. Clock drift corrected: {:.0} ppm.", st.drift_ppm),
+			format!(
+				"The synth itself adds its block before USB, as at the headphone jack. Clock drift corrected: {:.0} ppm.",
+				st.drift_ppm
+			),
 		]
 		.join("\n")
 	}
@@ -452,19 +486,25 @@ impl Screen {
 		let st = a.st();
 		let on = a.playing() && st.latency_ms > 0.0;
 		let b = a.breakdown();
-		let mut col = div().flex().flex_col().child(text(div(), theme::BODY, theme::TEXT1).child(if on { format!("{} ms", ms(b.total())) } else { "–".into() }));
+		let mut col = div().flex().flex_col().child(text(div(), theme::BODY, theme::TEXT1).child(if on {
+			format!("{} ms", ms(b.total()))
+		} else {
+			"–".into()
+		}));
 		if on {
-			col = col.child(div().h(px(2.0))).child(text(div(), theme::MICRO, theme::TEXT3).child(
-				format!(
-					"in {} · ring {} · out {} · usb {}{}",
-					ms(b.input),
-					ms(b.ring),
-					ms(b.output),
-					if b.usb_measured { "" } else { "~" },
-					ms(b.usb)
-				)
-				.to_uppercase(),
-			));
+			col = col.child(div().h(px(2.0))).child(
+				text(div(), theme::MICRO, theme::TEXT3).child(
+					format!(
+						"in {} · ring {} · out {} · usb {}{}",
+						ms(b.input),
+						ms(b.ring),
+						ms(b.output),
+						if b.usb_measured { "" } else { "~" },
+						ms(b.usb)
+					)
+					.to_uppercase(),
+				),
+			);
 		}
 		col
 	}
@@ -485,7 +525,11 @@ impl Screen {
 				ms(st.play_recent_gap_us as f64 / 1000.0),
 				st.out_late
 			),
-			format!("Threads: input {}; output {}. Each dropout is in the console with its cause.", RtFlags::text(st.rt_capture), RtFlags::text(st.rt_playback)),
+			format!(
+				"Threads: input {}; output {}. Each dropout is in the console with its cause.",
+				RtFlags::text(st.rt_capture),
+				RtFlags::text(st.rt_playback)
+			),
 		]
 		.join("\n")
 	}
@@ -504,10 +548,9 @@ impl Screen {
 			.flex_col()
 			.child(text(div(), theme::BODY, if n > 0 { theme::TEXT1 } else { theme::TEXT2 }).child(format!("{n} in the last minute")))
 			.child(div().h(px(2.0)))
-			.child(
-				text(div(), theme::MICRO, theme::TEXT3)
-					.child(format!("board {} · input {} · output {}", g(DropSide::Board), g(DropSide::Input), g(DropSide::Output)).to_uppercase()),
-			)
+			.child(text(div(), theme::MICRO, theme::TEXT3).child(
+				format!("board {} · input {} · output {}", g(DropSide::Board), g(DropSide::Input), g(DropSide::Output)).to_uppercase(),
+			))
 	}
 
 	/// The gain: −40 to +6 dB in half dB; while dragged the value shows, set at the release; a
@@ -518,7 +561,17 @@ impl Screen {
 		let shown = if db <= AudioPrefs::MIN_DB {
 			"off".to_string()
 		} else {
-			format!("{}{:.1} dB", if db > 0.0 { "+" } else if db < 0.0 { "−" } else { "" }, db.abs())
+			format!(
+				"{}{:.1} dB",
+				if db > 0.0 {
+					"+"
+				} else if db < 0.0 {
+					"−"
+				} else {
+					""
+				},
+				db.abs()
+			)
 		};
 		let slider = self.slider(
 			"audio-gain",
@@ -591,7 +644,9 @@ impl Screen {
 				.items_start()
 				.child(div().pt(px(5.0)).child(pip(tone_color(tone), 6.0, false)))
 				.child(div().w(px(theme::S)))
-				.child(text(div(), theme::SMALL, if tone == Tone::Problem { theme::TEXT1 } else { theme::TEXT2 }).flex_1().child(a.message())),
+				.child(
+					text(div(), theme::SMALL, if tone == Tone::Problem { theme::TEXT1 } else { theme::TEXT2 }).flex_1().child(a.message()),
+				),
 		);
 		let live = a.live_line();
 		if !live.is_empty() {
@@ -609,7 +664,9 @@ impl Screen {
 				false,
 				"",
 				act(|_, _, _| {
-					let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").spawn();
+					let _ = std::process::Command::new("open")
+						.arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+						.spawn();
 				}),
 				window,
 				cx,
@@ -647,11 +704,11 @@ impl Screen {
 		let mut top = div().flex().items_center().child(b).child(div().w(px(theme::M)));
 		if rec {
 			let bits = striso_audio::ThroughCore::bits_text(a.st().record_bits);
-			top = top.child(
-				text(div(), theme::BODY, theme::TEXT1)
-					.id("audio-rec-time")
-					.child(format!("{}{}", clock_text(a.record_seconds()), if bits.is_empty() { String::new() } else { format!(" · {bits}") })),
-			);
+			top = top.child(text(div(), theme::BODY, theme::TEXT1).id("audio-rec-time").child(format!(
+				"{}{}",
+				clock_text(a.record_seconds()),
+				if bits.is_empty() { String::new() } else { format!(" · {bits}") }
+			)));
 		}
 		let mut col = div().flex().flex_col().child(top);
 		if !rec && let Some(last) = last {
@@ -668,7 +725,12 @@ impl Screen {
 				cx,
 			);
 			let name = tip(
-				text(div(), theme::SMALL, theme::TEXT2).id(ElementId::Name(SharedString::from("audio-last"))).flex_1().min_w_0().truncate().child(base(&last)),
+				text(div(), theme::SMALL, theme::TEXT2)
+					.id(ElementId::Name(SharedString::from("audio-last")))
+					.flex_1()
+					.min_w_0()
+					.truncate()
+					.child(base(&last)),
 				last.clone(),
 			);
 			col = col.child(div().pt(px(theme::XS)).flex().items_center().child(name).child(reveal));

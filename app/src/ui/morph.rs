@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Bounds, Context, CursorStyle, ElementId, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window, canvas,
-	div, px,
+	AnyElement, App, Bounds, Context, CursorStyle, ElementId, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window,
+	canvas, div, px,
 };
 use striso_proto::params::{CORNER_POS, corner_weights};
 
@@ -59,14 +59,18 @@ impl Screen {
 			.child(text(div(), theme::TITLE, theme::TEXT1).child("Morph"))
 			.child(div().w(px(theme::M)));
 		if n > 0 {
-			bar = bar.child(text(div(), theme::SMALL, theme::TEXT2).child(format!("{} · {n} corner{}", mode_name(mode), if n == 1 { "" } else { "s" })));
+			bar = bar.child(text(div(), theme::SMALL, theme::TEXT2).child(format!(
+				"{} · {n} corner{}",
+				mode_name(mode),
+				if n == 1 { "" } else { "s" }
+			)));
 		}
 		let toggle: Act = Rc::new(move |s, _, _| {
 			let open = s.ctl.st().morph_open;
 			s.ctl.set_morph_open(!open);
 		});
 		let tg = toggle.clone();
-		let bar = bar.on_click(cx.listener(move |s: &mut Screen, _, w, cx| {
+		let bar = bar.relative().child(self.mark("morph-toggle")).on_click(cx.listener(move |s: &mut Screen, _, w, cx| {
 			tg(s, w, cx);
 			cx.notify();
 		}));
@@ -95,7 +99,11 @@ impl Screen {
 		let modes = [MorphMode::Hand, MorphMode::Orbit, MorphMode::Tilt];
 		let seg = self.seg(
 			"morph-mode",
-			&[("hand", "Hand", "Drag the handle"), ("orbit", "Orbit", "The handle circles on its own"), ("tilt", "Tilt", "Tilt the instrument to move the handle")],
+			&[
+				("hand", "Hand", "Drag the handle"),
+				("orbit", "Orbit", "The handle circles on its own"),
+				("tilt", "Tilt", "Tilt the instrument to move the handle"),
+			],
 			modes.iter().position(|m| *m == mode),
 			Rc::new(move |s, i, _, cx| {
 				s.ctl.morph_set_mode(modes[i]);
@@ -175,16 +183,13 @@ impl Screen {
 			.border_color(c(if filled { theme::ACCENT } else { theme::TEXT3 }))
 			.when(filled, |el| el.bg(c(theme::ACCENT)))
 			.child(text(div(), theme::SMALL.weight(600), if filled { theme::ACCENT_INK } else { theme::TEXT2 }).child(CORNER_LETTERS[k]));
-		let go = div()
-			.id(ElementId::Name(sid))
-			.flex_none()
-			.cursor_pointer()
-			.child(disc)
-			.on_click(cx.listener(move |s: &mut Screen, _, _, cx| {
+		let go = div().id(ElementId::Name(sid)).flex_none().cursor_pointer().child(disc).on_click(cx.listener(
+			move |s: &mut Screen, _, _, cx| {
 				s.ctl.morph_go_corner(k);
 				s.ctl.ping();
 				cx.notify();
-			}));
+			},
+		));
 		let go = tip(go, if filled { "Jump to this corner" } else { "Capture the sound into this corner" });
 		let capture = self.btn(
 			&format!("morph-capture-{k}"),
@@ -205,7 +210,13 @@ impl Screen {
 			.items_center()
 			.child(go)
 			.child(div().w(px(theme::S)))
-			.child(text(div(), theme::BODY, if name.is_some() && filled { theme::TEXT1 } else { theme::TEXT3 }).flex_1().min_w_0().truncate().child(shown))
+			.child(
+				text(div(), theme::BODY, if name.is_some() && filled { theme::TEXT1 } else { theme::TEXT3 })
+					.flex_1()
+					.min_w_0()
+					.truncate()
+					.child(shown),
+			)
 			.child(capture);
 		if name.is_some() {
 			row = row.child(self.icon_btn(

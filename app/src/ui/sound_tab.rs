@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, ClipboardItem, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div, point,
-	px,
+	AnyElement, ClipboardItem, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div,
+	point, px,
 };
 use striso_proto::params::{Preset, preset_to_c};
 use striso_proto::protocol::{Kind, Param};
@@ -111,8 +111,24 @@ impl Screen {
 		let edited = any && self.ctl.edited();
 		let (can_undo, can_redo) = (self.ctl.can_undo(), self.ctl.can_redo());
 		let name = self.sound_name(theme::SOUND.size, false, window, cx);
-		let undo = self.icon_btn("btn-undo", Icon::Undo, "Undo (Ctrl+Z)", false, can_undo.then(|| -> Act { Rc::new(|s, _, _| s.ctl.undo()) }), window, cx);
-		let redo = self.icon_btn("btn-redo", Icon::Redo, "Redo (Ctrl+Y)", false, can_redo.then(|| -> Act { Rc::new(|s, _, _| s.ctl.redo()) }), window, cx);
+		let undo = self.icon_btn(
+			"btn-undo",
+			Icon::Undo,
+			"Undo (Ctrl+Z)",
+			false,
+			can_undo.then(|| -> Act { Rc::new(|s, _, _| s.ctl.undo()) }),
+			window,
+			cx,
+		);
+		let redo = self.icon_btn(
+			"btn-redo",
+			Icon::Redo,
+			"Redo (Ctrl+Y)",
+			false,
+			can_redo.then(|| -> Act { Rc::new(|s, _, _| s.ctl.redo()) }),
+			window,
+			cx,
+		);
 		let reset = self.btn(
 			"btn-reset",
 			"Reset",
@@ -177,7 +193,15 @@ impl Screen {
 		const ID: &str = "mutate-menu";
 		let open = self.menu.as_deref() == Some(ID);
 		let mut b = self
-			.icon_btn(ID, Icon::ChevronDown, "What and how much Mutate changes", false, act(|s, _, _| s.toggle_menu(&ID.into())), window, cx)
+			.icon_btn(
+				ID,
+				Icon::ChevronDown,
+				"What and how much Mutate changes",
+				false,
+				act(|s, _, _| s.toggle_menu(&ID.into())),
+				window,
+				cx,
+			)
 			.relative();
 		if open {
 			let scope = self.ctl.mutate_scope();
@@ -229,8 +253,11 @@ impl Screen {
 	fn ab_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let on = self.ctl.ab_on();
 		let has = self.ctl.has_sound();
-		let tooltip =
-			if on { "Hearing A, the preset as loaded. Click again for B, your edits." } else { "A/B: hold (or press B) to hear the preset as loaded; click toggles" };
+		let tooltip = if on {
+			"Hearing A, the preset as loaded. Click again for B, your edits."
+		} else {
+			"A/B: hold (or press B) to hear the preset as loaded; click toggles"
+		};
 		let press: Option<Act> = has.then(|| -> Act {
 			Rc::new(|s, _, _| {
 				let on = s.ctl.ab_on();
@@ -364,9 +391,14 @@ impl Screen {
 		for (name, ps) in Self::param_groups(&params) {
 			let mut knobs = div().flex().flex_wrap().items_center().gap(px(theme::S));
 			for p in &ps {
-				knobs = knobs.child(if p.kind == Kind::ON_OFF { self.toggle_ctl(0, p, true, window, cx) } else { self.knob(0, p, theme::KNOB, None, window, cx) });
+				knobs = knobs.child(if p.kind == Kind::ON_OFF {
+					self.toggle_ctl(0, p, true, window, cx)
+				} else {
+					self.knob(0, p, theme::KNOB, None, window, cx)
+				});
 			}
-			wrap = wrap.child(div().flex().flex_col().child(micro(&pretty_name(&name), theme::TEXT3)).child(div().h(px(theme::S))).child(knobs));
+			wrap = wrap
+				.child(div().flex().flex_col().child(micro(&pretty_name(&name), theme::TEXT3)).child(div().h(px(theme::S))).child(knobs));
 		}
 		wrap.into_any_element()
 	}
@@ -431,7 +463,16 @@ impl Screen {
 		let mut col = div()
 			.flex()
 			.flex_col()
-			.child(div().flex().flex_wrap().items_center().justify_between().gap_x(px(theme::L)).child(micro("My sounds", theme::TEXT3)).child(seg))
+			.child(
+				div()
+					.flex()
+					.flex_wrap()
+					.items_center()
+					.justify_between()
+					.gap_x(px(theme::L))
+					.child(micro("My sounds", theme::TEXT3))
+					.child(seg),
+			)
 			.child(div().h(px(theme::XS)));
 		if list.is_empty() {
 			col = col.child(text(div(), theme::BODY, theme::TEXT2).py(px(theme::XS)).child("Sounds you save appear here."));
@@ -461,7 +502,8 @@ impl Screen {
 			col = col.child(row);
 		}
 		let import = self.btn("sounds-import", "Import", None, BtnKind::Ghost, false, "", act(|s, _, cx| s.import_sounds(cx)), window, cx);
-		let export = self.btn("sounds-export", "Export all", None, BtnKind::Ghost, false, "", act(|s, _, cx| s.export_sounds(cx)), window, cx);
+		let export =
+			self.btn("sounds-export", "Export all", None, BtnKind::Ghost, false, "", act(|s, _, cx| s.export_sounds(cx)), window, cx);
 		col.child(div().h(px(theme::S))).child(div().flex().child(import).child(export)).into_any_element()
 	}
 

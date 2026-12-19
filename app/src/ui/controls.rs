@@ -104,7 +104,13 @@ impl MenuItem {
 
 /// the elevation of popovers, menus, dialogs and toasts: 0 8 24 rgba(0,0,0,0.55)
 pub fn shadow() -> Vec<gpui::BoxShadow> {
-	vec![gpui::BoxShadow { color: c(theme::SHADOW), offset: point(px(0.0), px(8.0)), blur_radius: px(24.0), spread_radius: px(0.0), inset: false }]
+	vec![gpui::BoxShadow {
+		color: c(theme::SHADOW),
+		offset: point(px(0.0), px(8.0)),
+		blur_radius: px(24.0),
+		spread_radius: px(0.0),
+		inset: false,
+	}]
 }
 
 /// A filled circle of `size` in `color` (hollow: its line only).
@@ -149,6 +155,24 @@ pub fn tip(el: Stateful<Div>, s: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 impl Screen {
+	/// An invisible layer over a control that records where it was drawn, by its id
+	/// (`self.layout`): the tests find a control by its id and press it as a user would.
+	pub fn mark(&self, id: &str) -> AnyElement {
+		let layout = self.layout.clone();
+		let key = SharedString::from(id.to_string());
+		canvas(
+			|_, _, _| (),
+			move |b: Bounds<Pixels>, _, _: &mut Window, _: &mut App| {
+				layout.borrow_mut().insert(key.clone(), b);
+			},
+		)
+		.absolute()
+		.top_0()
+		.left_0()
+		.size_full()
+		.into_any_element()
+	}
+
 	/// `el` as a control in the Tab order, named `name`, answering `keys`; its ring while it has the
 	/// keyboard's focus. A disabled control is skipped.
 	pub fn focusable(
@@ -268,7 +292,7 @@ impl Screen {
 		if !label.is_empty() {
 			el = el.child(text(div(), theme::BODY.weight(500), fg).whitespace_nowrap().truncate().child(label.to_string()));
 		}
-		el = self.hoverable(el, &sid, cx);
+		el = self.hoverable(el, &sid, cx).relative().child(self.mark(&sid));
 		el = tip(el, tooltip.to_string());
 		if let Some(f) = on.clone() {
 			el = el.cursor_pointer().on_click(cx.listener(move |s: &mut Screen, _, window, cx| {
@@ -280,7 +304,16 @@ impl Screen {
 	}
 
 	/// A 28 x 28 ghost icon button, always with a tooltip.
-	pub fn icon_btn(&mut self, id: &str, icon: Icon, tooltip: &str, pressed: bool, on: Option<Act>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+	pub fn icon_btn(
+		&mut self,
+		id: &str,
+		icon: Icon,
+		tooltip: &str,
+		pressed: bool,
+		on: Option<Act>,
+		window: &Window,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
 		self.btn(id, "", Some(icon), BtnKind::Ghost, pressed, tooltip, on, window, cx)
 	}
 
@@ -352,6 +385,7 @@ impl Screen {
 		if let Some(l) = label {
 			el = el.child(text(div(), theme::BODY, theme::TEXT2).whitespace_nowrap().child(l.to_string()));
 		}
+		el = el.relative().child(self.mark(id));
 		el = tip(el, tooltip.to_string());
 		if let Some(f) = press.clone() {
 			el = el.cursor_pointer().on_click(cx.listener(move |s: &mut Screen, _, window, cx| {
@@ -398,7 +432,7 @@ impl Screen {
 		if let Some(w) = width {
 			el = el.w(px(w));
 		}
-		el = self.hoverable(el, &sid, cx);
+		el = self.hoverable(el, &sid, cx).child(self.mark(&sid));
 		el = tip(el, tooltip.to_string());
 		let open: Act = {
 			let sid = sid.clone();
@@ -480,7 +514,7 @@ impl Screen {
 		if !it.trailing.is_empty() {
 			row = row.child(text(div(), theme::SMALL, theme::TEXT3).flex_none().child(it.trailing.clone()));
 		}
-		row = self.hoverable(row, &sid, cx);
+		row = self.hoverable(row, &sid, cx).relative().child(self.mark(&sid));
 		if it.enabled
 			&& let Some(f) = it.on
 		{
@@ -496,15 +530,7 @@ impl Screen {
 	/// A horizontal slider: a 4 px track (accent up to the value, bg3 after), a 14 px text1 thumb
 	/// ringed in bg0. `v` in 0..1; `on(v, phase)` while dragged ("begin", "change", "end"), and
 	/// for the arrow keys (a 1/100 step, Shift 1/1000), Home and End.
-	pub fn slider(
-		&mut self,
-		id: &str,
-		v: f64,
-		name: &str,
-		on: Option<ValueAct>,
-		window: &Window,
-		cx: &mut Context<Self>,
-	) -> Stateful<Div> {
+	pub fn slider(&mut self, id: &str, v: f64, name: &str, on: Option<ValueAct>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
 		let enabled = on.is_some();
 		let v = v.clamp(0.0, 1.0) as f32;
 		let sid: SharedString = id.to_string().into();
@@ -528,7 +554,14 @@ impl Screen {
 			},
 		)
 		.size_full();
-		let mut el = div().id(ElementId::Name(sid.clone())).role(Role::Slider).aria_label(SharedString::from(name.to_string())).h(px(18.0)).w_full().relative().child(track);
+		let mut el = div()
+			.id(ElementId::Name(sid.clone()))
+			.role(Role::Slider)
+			.aria_label(SharedString::from(name.to_string()))
+			.h(px(18.0))
+			.w_full()
+			.relative()
+			.child(track);
 		let Some(f) = on else { return el };
 		let fd = f.clone();
 		el = el.cursor_pointer().on_mouse_down(
@@ -570,6 +603,11 @@ impl Screen {
 
 	/// an accent-tinted chip (DEMO, VIRTUAL): small, 500, the colour on its 14 % tint
 	pub fn chip(&self, s: &str, color: u32) -> Div {
-		text(div(), theme::SMALL.weight(500), color).px(px(6.0)).py(px(1.0)).rounded(px(theme::RADIUS_SMALL)).bg(alpha(color, 0.14)).child(s.to_string())
+		text(div(), theme::SMALL.weight(500), color)
+			.px(px(6.0))
+			.py(px(1.0))
+			.rounded(px(theme::RADIUS_SMALL))
+			.bg(alpha(color, 0.14))
+			.child(s.to_string())
 	}
 }

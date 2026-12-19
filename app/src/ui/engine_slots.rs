@@ -32,7 +32,12 @@ impl Screen {
 		let library = ctl.engine_library();
 		let busy = ctl.modules_busy() || saving;
 		let connected = ctl.connected();
-		let mut col = div().flex().flex_col().items_start().child(micro(&if connected { format!("Engines on {target}") } else { "Engines".into() }, theme::TEXT3)).child(div().h(px(theme::XS)));
+		let mut col = div()
+			.flex()
+			.flex_col()
+			.items_start()
+			.child(micro(&if connected { format!("Engines on {target}") } else { "Engines".into() }, theme::TEXT3))
+			.child(div().h(px(theme::XS)));
 		if !connected {
 			col = col.child(text(div(), theme::BODY, theme::TEXT2).child("Connect the Striso or play Virtual to see its engine slots."));
 		} else if let Some(slots) = &slots {
@@ -60,7 +65,12 @@ impl Screen {
 			);
 		}
 		if let Some(n) = note {
-			col = col.child(text(div(), theme::SMALL, if n.error { theme::ERROR } else { theme::TEXT2 }).id("slots-note").pt(px(theme::S)).child(n.text));
+			col = col.child(
+				text(div(), theme::SMALL, if n.error { theme::ERROR } else { theme::TEXT2 })
+					.id("slots-note")
+					.pt(px(theme::S))
+					.child(n.text),
+			);
 		}
 		if slots.is_some() && !library.is_empty() {
 			col = col.child(div().h(px(theme::M))).child(micro("Engine library", theme::TEXT3)).child(div().h(px(theme::XS)));
@@ -86,7 +96,13 @@ impl Screen {
 					cx,
 				);
 				col = col.child(
-					div().w_full().h(px(theme::ROW)).flex().items_center().child(text(div(), theme::BODY, theme::TEXT1).flex_1().min_w_0().truncate().child(name)).child(b),
+					div()
+						.w_full()
+						.h(px(theme::ROW))
+						.flex()
+						.items_center()
+						.child(text(div(), theme::BODY, theme::TEXT1).flex_1().min_w_0().truncate().child(name))
+						.child(b),
 				);
 			}
 		}
@@ -142,10 +158,24 @@ impl Screen {
 			.flex()
 			.items_center()
 			.child(text(div(), theme::SMALL, theme::TEXT3).w(px(52.0)).flex_none().child(format!("slot {}", s.slot)))
-			.child(text(div(), theme::BODY, colour).id(ElementId::Name(format!("slot-{}", s.slot).into())).flex_1().min_w_0().truncate().child(name));
+			.child(
+				text(div(), theme::BODY, colour)
+					.id(ElementId::Name(format!("slot-{}", s.slot).into()))
+					.flex_1()
+					.min_w_0()
+					.truncate()
+					.child(name),
+			);
 		if !right.is_empty() {
 			let col = if s.state == SlotState::Disabled { theme::ERROR } else { theme::TEXT3 };
-			r = r.child(tip(text(div(), theme::SMALL, col).id(ElementId::Name(format!("slot-{}-right", s.slot).into())).max_w(px(160.0)).truncate().child(right.clone()), right));
+			r = r.child(tip(
+				text(div(), theme::SMALL, col)
+					.id(ElementId::Name(format!("slot-{}-right", s.slot).into()))
+					.max_w(px(160.0))
+					.truncate()
+					.child(right.clone()),
+				right,
+			));
 		}
 		if s.state != SlotState::Empty {
 			let (slot, what) = (s.slot, s.id.clone().unwrap_or_else(|| "what is in it".into()));
