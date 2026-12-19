@@ -4,6 +4,7 @@
 //! time for the board (its own threads): [`Rig::pass`]. (test/support/virtual.dart and app2.dart)
 #![allow(dead_code)]
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -53,16 +54,36 @@ pub struct VirtualUsb {
 	pub probes: Cell<u32>,
 	/// the next opens that find the board busy (another program holds it)
 	pub busy: Cell<u32>,
+	/// commands answered with these lines instead of reaching the board (a reply the firmware the
+	/// board runs does not give); the map may change while it plays
+	pub answers: Rc<RefCell<HashMap<char, Vec<String>>>>,
 }
 
 impl VirtualUsb {
 	pub fn new(board: VirtualBoard, rt: Rt) -> Rc<Self> {
-		Rc::new(Self { board, rt, present: Cell::new(true), transports: RefCell::new(Vec::new()), probes: Cell::new(0), busy: Cell::new(0) })
+		Rc::new(Self {
+			board,
+			rt,
+			present: Cell::new(true),
+			transports: RefCell::new(Vec::new()),
+			probes: Cell::new(0),
+			busy: Cell::new(0),
+			answers: Rc::new(RefCell::new(HashMap::new())),
+		})
 	}
 
 	/// Transports open now.
 	pub fn open(&self) -> usize {
 		self.transports.borrow().iter().filter(|t| t.is_open()).count()
+	}
+
+	/// Transports made (connects tried past a busy board).
+	pub fn opened(&self) -> usize {
+		self.transports.borrow().len()
+	}
+
+	pub fn answer(&self, cmd: char, lines: &[&str]) {
+		self.answers.borrow_mut().insert(cmd, lines.iter().map(|l| l.to_string()).collect());
 	}
 }
 
@@ -80,7 +101,7 @@ impl UsbBackend for VirtualUsb {
 		}
 		let t = Rc::new(VirtualBoardTransport::new(self.board.clone(), self.rt.clone()));
 		self.transports.borrow_mut().push(t.clone());
-		t
+		Rc::new(CannedTransport::new(t, self.answers.clone(), self.rt.clone()))
 	}
 
 	fn dispose(&self) -> LocalBoxFuture<'static, ()> {
@@ -147,11 +168,19 @@ pub struct RigOptions {
 	/// the settings in a file (the firmware and engine folders, Virtual's flash) instead of memory
 	pub on_disk: bool,
 	pub options: AppOptions,
+	/// what the user left the Striso as (overrides `disconnected`)
+	pub intent: Option<&'static str>,
+	/// a scripted console on USB instead of the virtual board
+	pub scripted: Option<Rc<ScriptedUsb>>,
+	/// these settings (the next start of an app)
+	pub store: Option<Rc<Store>>,
+	/// the virtual board on USB starts unplugged
+	pub absent: bool,
 }
 
 impl Default for RigOptions {
 	fn default() -> Self {
-		Self { usb: false, disconnected: true, through: false, on_disk: false, options: AppOptions::default() }
+		Self { usb: false, disconnected: true, through: false, on_disk: false, options: AppOptions::default(), intent: None, scripted: None, store: None, absent: false }
 	}
 }
 
@@ -160,19 +189,27 @@ impl Rig {
 		let m = ManualRuntime::new();
 		let rt = m.rt();
 		let tmp = tempfile::tempdir().expect("a temp dir");
-		let store = Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() });
-		if o.disconnected {
+		let store = o.store.clone().unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
+		if let Some(i) = o.intent {
+			store.set("usbIntent", i);
+		} else if o.disconnected && o.store.is_none() {
 			store.set("usbIntent", "off");
 		}
 		let board = o.usb.then(|| start_board(&lib));
 		let usb = board.as_ref().map(|b| VirtualUsb::new(b.clone(), rt.clone()));
+		if let Some(u) = &usb {
+			u.present.set(!o.absent);
+		}
 		let audio = Rc::new(FakeAudioBackend::new(None, None));
 		let midi = Rc::new(FakeMidiBackend::new(true));
 		let mut options = o.options;
 		options.virtual_lib = Some(lib.clone());
-		options.no_usb = !o.usb;
+		options.no_usb = !o.usb && o.scripted.is_none();
 		let mut d = AppDeps::new(rt.clone(), options, store.clone());
-		d.usb = usb.clone().map(|u| u as Rc<dyn UsbBackend>);
+		d.usb = match &o.scripted {
+			Some(s) => Some(s.clone() as Rc<dyn UsbBackend>),
+			None => usb.clone().map(|u| u as Rc<dyn UsbBackend>),
+		};
 		d.audio_backend = Some(audio.clone());
 		d.midi_backend = Some(midi.clone());
 		d.backup_dir = Some(tmp.path().join("backups"));
@@ -288,5 +325,129 @@ impl Rig {
 		if let Some(b) = &self.board {
 			b.dispose();
 		}
+	}
+}
+
+/// The command a write is ("StcV" -> 'V'), or None for anything else.
+pub fn command_of(bytes: &[u8]) -> Option<char> {
+	(bytes.len() == 4 && &bytes[..3] == b"Stc").then(|| bytes[3] as char)
+}
+
+fn lines_of(lines: &[String]) -> Vec<u8> {
+	lines.iter().map(|l| format!("{l}\r\n")).collect::<String>().into_bytes()
+}
+
+/// The virtual board's console, but the commands in `answers` are answered with those lines
+/// instead of reaching the board.
+pub struct CannedTransport {
+	board: Rc<VirtualBoardTransport>,
+	answers: Rc<RefCell<HashMap<char, Vec<String>>>>,
+	rt: Rt,
+	tx: mpsc::UnboundedSender<Vec<u8>>,
+	rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
+	forward: Rc<RefCell<Option<striso_proto::rt::Task<()>>>>,
+}
+
+impl CannedTransport {
+	pub fn new(board: Rc<VirtualBoardTransport>, answers: Rc<RefCell<HashMap<char, Vec<String>>>>, rt: Rt) -> Self {
+		let (tx, rx) = mpsc::unbounded();
+		Self { board, answers, rt, tx, rx: RefCell::new(Some(rx)), forward: Rc::new(RefCell::new(None)) }
+	}
+}
+
+impl Transport for CannedTransport {
+	fn label(&self) -> String {
+		self.board.label()
+	}
+	fn take_data(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
+		self.rx.borrow_mut().take().expect("taken once")
+	}
+	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
+		self.board.lost()
+	}
+	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		let (b, tx, rt, slot) = (self.board.clone(), self.tx.clone(), self.rt.clone(), self.forward.clone());
+		async move {
+			b.open().await?;
+			let mut data = b.take_data();
+			let t = rt.spawn(async move {
+				use futures::StreamExt;
+				while let Some(x) = data.next().await {
+					if tx.unbounded_send(x).is_err() {
+						break;
+					}
+				}
+			});
+			*slot.borrow_mut() = Some(t);
+			Ok(())
+		}
+		.boxed_local()
+	}
+	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		if let Some(c) = command_of(&bytes)
+			&& let Some(a) = self.answers.borrow().get(&c)
+		{
+			let _ = self.tx.unbounded_send(lines_of(a));
+			return futures::future::ready(Ok(())).boxed_local();
+		}
+		self.board.write(bytes)
+	}
+	fn close(&self) -> LocalBoxFuture<'static, ()> {
+		self.forward.borrow_mut().take();
+		self.board.close()
+	}
+}
+
+/// A console that answers only with `answers` (command -> its lines) and is silent otherwise, as a
+/// firmware that does not know a command is: an old firmware.
+pub struct ScriptedTransport {
+	answers: HashMap<char, Vec<String>>,
+	tx: mpsc::UnboundedSender<Vec<u8>>,
+	rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
+}
+
+impl Transport for ScriptedTransport {
+	fn label(&self) -> String {
+		"scripted".into()
+	}
+	fn take_data(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
+		self.rx.borrow_mut().take().expect("taken once")
+	}
+	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
+		futures::future::pending().boxed_local()
+	}
+	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		futures::future::ready(Ok(())).boxed_local()
+	}
+	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		if let Some(a) = command_of(&bytes).and_then(|c| self.answers.get(&c)) {
+			let _ = self.tx.unbounded_send(lines_of(a));
+		}
+		futures::future::ready(Ok(())).boxed_local()
+	}
+	fn close(&self) -> LocalBoxFuture<'static, ()> {
+		futures::future::ready(()).boxed_local()
+	}
+}
+
+/// A Striso on USB whose console is a [`ScriptedTransport`].
+pub struct ScriptedUsb(pub HashMap<char, Vec<String>>);
+
+impl ScriptedUsb {
+	pub fn new(answers: &[(char, &[&str])]) -> Rc<Self> {
+		Rc::new(Self(answers.iter().map(|(c, l)| (*c, l.iter().map(|x| x.to_string()).collect())).collect()))
+	}
+}
+
+impl UsbBackend for ScriptedUsb {
+	fn probe(&self) -> LocalBoxFuture<'static, Result<Probe, String>> {
+		futures::future::ready(Ok(Probe { present: true, at: "scripted".into() })).boxed_local()
+	}
+	fn transport(&self) -> Rc<dyn Transport> {
+		let (tx, rx) = mpsc::unbounded();
+		Rc::new(ScriptedTransport { answers: self.0.clone(), tx, rx: RefCell::new(Some(rx)) })
+	}
+	fn dispose(&self) -> LocalBoxFuture<'static, ()> {
+		futures::future::ready(()).boxed_local()
 	}
 }
