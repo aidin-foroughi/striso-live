@@ -1,0 +1,44 @@
+<!--
+  Striso Live's Windows installer (WiX 5: tool/package.sh builds it from the bundle,
+  build/app/Striso Live). Per user, no administrator rights: %LOCALAPPDATA%\Programs\Striso Live
+  and a Start menu shortcut; a newer version replaces an older one (the UpgradeCode stays the same
+  for ever). Defines: Version (Cargo.toml's), Bundle (the bundle's folder), Icon (the app's .ico).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Striso Live" Manufacturer="Striso" Version="$(Version)" Language="1033"
+           UpgradeCode="E85745D9-48D7-45C4-9DB7-AD46F59FD764" Scope="perUserOrMachine" Compressed="yes">
+    <!-- (perUserOrMachine: per user, MSIINSTALLPERUSER=1, unless ALLUSERS=1 is given; per user,
+         Program Files is %LOCALAPPDATA%\Programs) -->
+    <SummaryInformation Description="Striso Live $(Version)" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Striso Live is installed already." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="StrisoLive.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="StrisoLive.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/aidin-foroughi/striso-live" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Striso Live 1.3 and older came with an Inno Setup installer into the same folder: it is
+         uninstalled first (Settings > Apps), or its uninstaller would later take this one's files -->
+    <Property Id="INNO_SETUP_INSTALL">
+      <RegistrySearch Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0E5C3A-7B1D-4B8E-9E57-57C0F0550279}_is1"
+                      Name="UninstallString" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT INNO_SETUP_INSTALL"
+            Message="Striso Live 1.3 or older is installed with its old installer: uninstall it first (Settings &gt; Apps &gt; Striso Live), then run this one again. Your settings stay." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Striso Live" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="App" Title="Striso Live">
+      <!-- the whole bundle, as tool/package.sh made it -->
+      <Files Directory="INSTALLFOLDER" Include="$(Bundle)\**" />
+      <Component Directory="ProgramMenuFolder" Id="StartMenuShortcut">
+        <Shortcut Id="StrisoLiveShortcut" Name="Striso Live" Description="Striso Live" Target="[INSTALLFOLDER]StrisoLive.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="StrisoLive.ico" />
+        <RegistryValue Root="HKMU" Key="Software\Striso Live" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

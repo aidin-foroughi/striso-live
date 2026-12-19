@@ -4,7 +4,7 @@
 #
 # Downloads the latest release's StrisoLive-windows-x64.zip, checks it against its published
 # SHA-256, stops a Striso Live running from the install folder, replaces the app in
-# %LOCALAPPDATA%\Programs\Striso Live (the installer's folder too: its uninstaller is kept), adds a
+# %LOCALAPPDATA%\Programs\Striso Live (the .msi's folder too: Settings > Apps still uninstalls it), adds a
 # Start menu shortcut and starts the app. Run it again to update.
 #
 # Options (environment variables, set before running, e.g. $env:STRISO_LIVE_VERSION = 'v1.3.0'):

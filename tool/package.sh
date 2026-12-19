@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Striso Live as people get it: its bundle (the app, the native audio library beside it) and the
-# bundle's archives, from the Rust build (target/release, macOS target/universal: ci/app.sh) and
-# the native library's (build/striso_audio, macOS native/striso_audio/build_macos.sh).
+# Striso Live as people get it: its bundle (the app, the native audio library beside it, the
+# third-party notices) and the bundle's archives and installer, from the Rust build (target/release,
+# macOS target/universal: ci/app.sh), the native library's (build/striso_audio, macOS
+# native/striso_audio/build_macos.sh) and the notices (target/THIRD-PARTY-NOTICES.txt:
+# tool/notices.sh).
 #   windows-x64      build/app/Striso Live/: StrisoLive.exe, striso_audio.dll, the Windows MIDI
 #                    Services SDK's DLL and .pri (MIDI 2.0), the Microsoft C++ runtime app-local
 #                    (msvcp140, msvcp140_atomic_wait, vcruntime140, vcruntime140_1: a virtual
-#                    Striso library needs them on a PC without the Redistributable), README.md
+#                    Striso library needs them on a PC without the Redistributable), README.md,
+#                    THIRD-PARTY-NOTICES.txt
 #                    -> dist/StrisoLive-<version>-windows-x64.zip (unzip anywhere, run StrisoLive.exe)
+#                       and .msi (WiX 5: per user, no administrator; tool/installer.wxs)
 #   macos-universal  build/app/Striso Live.app: Contents/MacOS/Striso Live, Contents/Frameworks/
-#                    libstriso_audio.dylib, Contents/Resources/StrisoLive.icns; every binary arm64 +
-#                    x86_64 (checked); ad-hoc signed with the entitlements (USB, audio input)
+#                    libstriso_audio.dylib, Contents/Resources/StrisoLive.icns and the notices;
+#                    every binary arm64 + x86_64 (checked); signed with the hardened runtime and the
+#                    entitlements (USB, audio input, Virtual's library: tool/StrisoLive.entitlements)
 #                    -> dist/StrisoLive-<version>-macos.zip and .dmg
-#   linux-x64        build/app/striso-live/: StrisoLive, libstriso_audio.so
+#   linux-x64        build/app/striso-live/: StrisoLive, libstriso_audio.so, README.md, the notices
 #                    -> dist/StrisoLive-<version>-linux-x64.tar.gz
+# Signing (tool/sign.sh): with SIGNING=true, Authenticode (the binaries, then the .msi) and
+# Developer ID (the bundle, then the .dmg, notarized, both stapled); else macOS ad hoc.
 # The app finds the audio library beside it (macOS: ../Frameworks).
 # Usage: tool/package.sh <platform> [app]   app: the executable (default target/release/StrisoLive(.exe),
 #        macOS target/universal/StrisoLive). Prints the archives' paths (from the repository's root).
@@ -23,8 +30,27 @@ cd "$root"
 version="$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)"
 [ -n "$version" ] || { echo "package.sh: no version in Cargo.toml" >&2; exit 1; }
 out="$root/build/app"
+notices="$root/target/THIRD-PARTY-NOTICES.txt"
+[ -s "$notices" ] || { echo "package.sh: no $notices (tool/notices.sh makes it)" >&2; exit 1; }
+sign="$root/tool/sign.sh"
+"$sign" check
 mkdir -p "$out" dist
 py="$(command -v python3 || command -v python)"
+# WiX 5.0.2 (MS-RL; WiX 6 and later carry the Open Source Maintenance Fee), the NuGet package pinned
+# (version, sha256), in ~/.cache/striso-live-tools; it runs on .NET 6 or later
+wix() {
+  local v=5.0.2 sum=f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173 d t got
+  d="${XDG_CACHE_HOME:-$HOME/.cache}/striso-live-tools/wix-$v"
+  if [ ! -x "$d/tools/net6.0/any/wix.exe" ]; then
+    t="$(mktemp -d)"
+    curl -fsSL --retry 3 -o "$t/wix.zip" "https://api.nuget.org/v3-flatcontainer/wix/$v/wix.$v.nupkg"
+    got="$(sha256sum "$t/wix.zip" | cut -d' ' -f1)"
+    [ "$got" = "$sum" ] || { echo "package.sh: WiX $v: sha256 $got, expected $sum" >&2; exit 1; }
+    mkdir -p "$t/x" && (cd "$t/x" && unzip -q ../wix.zip)
+    mkdir -p "$(dirname "$d")" && rm -rf "$d" && mv "$t/x" "$d" && rm -rf "$t"
+  fi
+  echo "$d/tools/net6.0/any/wix.exe"
+}
 case "$platform" in
 windows-x64)
   app="${2:-target/release/StrisoLive.exe}"
@@ -44,11 +70,20 @@ windows-x64)
     [ -n "$f" ] || { echo "package.sh: the C++ runtime's $dll was not found (Visual Studio's redistributable)" >&2; exit 1; }
     cp "$(cygpath -u "$f")" "$b/"
   done
-  cp README.md "$b/"
+  cp README.md "$notices" "$b/"
+  "$sign" windows "$b/StrisoLive.exe" "$b/striso_audio.dll"
   z="dist/StrisoLive-$version-windows-x64.zip"
   rm -f "$z"
   "$py" -I -c 'import shutil, sys; shutil.make_archive(sys.argv[1][:-4], "zip", sys.argv[2], sys.argv[3])' "$root/$z" "$out" "Striso Live"
+  m="dist/StrisoLive-$version-windows-x64.msi"
+  rm -f "$m"
+  "$(wix)" build -nologo -arch x64 -d "Version=$version" -d "Bundle=$(cygpath -w "$b")" \
+    -d "Icon=$(cygpath -w "$root/assets/icon/StrisoLive.ico")" -o "$(cygpath -w "$root/$m")" \
+    "$(cygpath -w "$root/tool/installer.wxs")"
+  rm -f "${m%.msi}.wixpdb"
+  "$sign" windows "$m"
   echo "$z"
+  echo "$m"
   ;;
 macos-universal)
   app="${2:-target/universal/StrisoLive}"
@@ -65,6 +100,7 @@ macos-universal)
     sips -z $((2 * s)) $((2 * s)) assets/icon/StrisoLive.png --out "$set_dir/icon_${s}x${s}@2x.png" > /dev/null
   done
   iconutil -c icns "$set_dir" -o "$b/Contents/Resources/StrisoLive.icns"
+  cp "$notices" "$b/Contents/Resources/"
   rm -rf "$(dirname "$set_dir")"
   cat > "$b/Contents/Info.plist" << END
 <?xml version="1.0" encoding="UTF-8"?>
@@ -96,16 +132,16 @@ END
     case " $archs " in *" x86_64 "*) ;; *) bad=1 ;; esac
   done
   [ "$bad" = 0 ] || { echo "package.sh: not universal (arm64 + x86_64): see above" >&2; exit 1; }
-  codesign --force --sign - "$b/Contents/Frameworks/libstriso_audio.dylib"
-  codesign --force --sign - --entitlements tool/StrisoLive.entitlements "$b"
+  "$sign" macos-bundle "$b" "$root/tool/StrisoLive.entitlements"
+  # the disk image: the app and a link to /Applications (signed, notarized and stapled with
+  # SIGNING=true, and the app stapled with it), then the zip of the app as it is now
   zip="dist/StrisoLive-$version-macos.zip"
   dmg="dist/StrisoLive-$version-macos.dmg"
   rm -f "$zip" "$dmg"
-  ditto -c -k --sequesterRsrc --keepParent "$b" "$zip"
   stage="$(mktemp -d)"
   ditto "$b" "$stage/Striso Live.app"
   ln -s /Applications "$stage/Applications"
-  # hdiutil on CI runners now and then fails with "Resource busy": retry
+  # hdiutil on CI runners now and then fails with "Resource busy": again, up to 4 times
   n=0
   until hdiutil create -quiet -volname "Striso Live" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; do
     n=$((n + 1))
@@ -114,6 +150,9 @@ END
   done
   rm -rf "$stage"
   hdiutil verify -quiet "$dmg"
+  "$sign" macos-file "$root/$dmg"
+  "$sign" notarize "$root/$dmg" "$b"
+  ditto -c -k --sequesterRsrc --keepParent "$b" "$zip"
   echo "$zip"
   echo "$dmg"
   ;;
@@ -124,7 +163,7 @@ linux-x64)
   mkdir -p "$b"
   cp "$app" "$b/StrisoLive"
   cp build/striso_audio/libstriso_audio.so "$b/"
-  cp README.md "$b/"
+  cp README.md "$notices" "$b/"
   z="dist/StrisoLive-$version-linux-x64.tar.gz"
   rm -f "$z"
   tar -czf "$z" -C "$out" striso-live

@@ -7,12 +7,15 @@
 #
 # Assets (<v> = the version):
 #   StrisoLive-<v>-windows-x64.zip      portable app (unzip, run StrisoLive.exe)
-#   StrisoLive-<v>-windows-setup.exe    per-user installer (Inno Setup, no admin)
+#   StrisoLive-<v>-windows-x64.msi      per-user installer (WiX, no admin)
 #   StrisoLive-<v>-macos.dmg            universal app (Apple silicon + Intel), drag to Applications
 #   StrisoLive-<v>-macos.zip            the same app zipped
 #   StrisoLive-windows-x64.zip, StrisoLive-macos.zip   the same zips under fixed names, so that
 #       releases/latest/download/<name> is a stable link (install-windows.ps1, install-mac.sh)
 #   <fixed name>.sha256, SHA256SUMS.txt
+# Signing (tool/sign.sh: Authenticode through Azure Artifact Signing, Developer ID with notarization)
+# is written in but off: SIGNING below, "true" once the repository has the secrets the build step
+# names (README.md, "Signing").
 name: Release
 
 on:
@@ -22,6 +25,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SIGNING: "false"
 
 concurrency:
   group: release-${{ github.ref }}
@@ -44,12 +50,21 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Inno Setup
-        shell: pwsh
-        run: if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) { choco install innosetup -y --no-progress }
+      - name: .NET 10 (Artifact Signing's client, when signing)
+        if: env.SIGNING == 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
 
       - name: version, tests, build, smoke run, zip and installer (ci/release_build.sh)
         id: build
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_SIGNING_ENDPOINT: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          WINDOWS_SIGNING_ACCOUNT: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          WINDOWS_SIGNING_PROFILE: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
         run: ci/release_build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,7 +72,7 @@ jobs:
           name: release-windows
           path: |
             dist/*.zip
-            dist/*.exe
+            dist/*.msi
           if-no-files-found: error
 
   macos:
@@ -75,6 +90,13 @@ jobs:
 
       - name: version, tests, build (universal), zip and dmg, smoke run (ci/release_build.sh)
         id: build
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
         run: ci/release_build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

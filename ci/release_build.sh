@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Jobs "windows" and "macos" of .github/workflows/release.yml: the version (a tag v* must match
 # Cargo.toml), the firmware tools' requirements (the config reference test runs when they install),
-# then the app job (ci/app.sh: the tests, the build, the bundle, its archives, a smoke run), and on
-# Windows the Inno Setup installer; the fixed-name copies of the zips. Prints "version=<v>" last
+# then the app job (ci/app.sh: the tests, the build, the bundle, its archives and installer, signed
+# with SIGNING=true, a smoke run); the fixed-name copies of the zips. Prints "version=<v>" last
 # (the workflow's output).
 # Usage: ci/release_build.sh
 . "$(dirname "$0")/lib.sh"
@@ -26,11 +26,8 @@ else
 fi
 ci/app.sh
 if [ "$os" = windows ]; then
-  inno="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-  [ -x "$inno" ] || { echo "ci: no Inno Setup 6 (ISCC.exe): choco install innosetup" >&2; exit 127; }
-  "$inno" "/DAppVersion=$v" 'tool\installer.iss'
   cp "dist/StrisoLive-$v-windows-x64.zip" dist/StrisoLive-windows-x64.zip
-  files=("StrisoLive-$v-windows-x64.zip" "StrisoLive-$v-windows-setup.exe" StrisoLive-windows-x64.zip)
+  files=("StrisoLive-$v-windows-x64.zip" "StrisoLive-$v-windows-x64.msi" StrisoLive-windows-x64.zip)
 else
   cp "dist/StrisoLive-$v-macos.zip" dist/StrisoLive-macos.zip
   files=("StrisoLive-$v-macos.zip" "StrisoLive-$v-macos.dmg" StrisoLive-macos.zip)

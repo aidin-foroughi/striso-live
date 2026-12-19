@@ -10,31 +10,37 @@
 #      controller on fake time; the screens drawn by the OS's own renderer against their goldens).
 #      The tests on the virtual board are the job "virtual"'s (ci/virtual.sh).
 #   3. The bench's simulation (no hardware).
-#   4. The app built (macOS: arm64 and x86_64, joined), bundled and archived (tool/package.sh:
-#      dist/StrisoLive-<version>-*), then a smoke run of the bundle: no USB, no window (--hidden),
-#      Virtual asked for (none installed: it says so and goes on); on a PC someone uses the audio
-#      library is not loaded (--no-audio), on GitHub's runners it must load from beside the app.
+#   4. The third-party licences (tool/notices.sh: cargo-about over Cargo.lock): every crate's
+#      licence known and accepted (tool/licences/about.toml), the notices for the bundle.
+#   5. The app built (macOS: arm64 and x86_64, joined), bundled, archived and its installer made
+#      (tool/package.sh: dist/StrisoLive-<version>-*: Windows .zip and .msi, macOS .zip and .dmg,
+#      Linux .tar.gz; signed with SIGNING=true: tool/sign.sh); the installer opened as the OS
+#      would (Windows: the .msi's administrative install; macOS: the .dmg attached, the app's
+#      signature checked) and its files against the bundle's; then a smoke run of the bundle: no
+#      USB, no window (--hidden), Virtual asked for (none installed: it says so and goes on); on a
+#      PC someone uses the audio library is not loaded (--no-audio), on GitHub's runners it must
+#      load from beside the app.
 # Outputs: target/screens/<os>/, dist/.
 # Usage: ci/app.sh        JOBS: the build's parallel jobs (default: the CPU count)
 . "$(dirname "$0")/lib.sh"
 root="$PWD"
 case "$os" in
 windows)
-  need cmake git python cargo rustup pwsh cygpath
+  need cmake git python cargo rustup pwsh cygpath curl unzip msiexec
   platform=windows-x64
   audio_lib="$root/build/striso_audio/Release/striso_audio.dll"
   exe="build/app/Striso Live/StrisoLive.exe"
   ;;
 macos)
   export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-  need git python3 cargo rustup clang lipo ditto codesign sips iconutil hdiutil
+  need git python3 cargo rustup clang lipo ditto codesign sips iconutil hdiutil curl file
   platform=macos-universal
   audio_lib="$root/native/striso_audio/build/macos/libstriso_audio.dylib"
   exe="build/app/Striso Live.app/Contents/MacOS/Striso Live"
   export MACOSX_DEPLOYMENT_TARGET=11.0
   ;;
 *)
-  need cmake ninja clang git python3 cargo rustup pkg-config
+  need cmake ninja clang git python3 cargo rustup pkg-config curl
   platform=linux-x64
   audio_lib="$root/build/striso_audio/libstriso_audio.so"
   exe="build/app/striso-live/StrisoLive"
@@ -76,6 +82,10 @@ cargo run --release --locked -j "$jobs" -p striso-bench --bin striso_bench -- al
 test -s "$tmp/bench-sim.json"
 echo "::endgroup::"
 
+echo "::group::the third-party licences (cargo about: every crate's licence known and accepted)"
+tool/notices.sh
+echo "::endgroup::"
+
 echo "::group::the app"
 case "$platform" in
 macos-universal)
@@ -86,8 +96,36 @@ macos-universal)
   ;;
 *) cargo build --release --locked -j "$jobs" -p striso-live ;;
 esac
-tool/package.sh "$platform"
+mapfile -t made < <(tool/package.sh "$platform")
+ls -l "${made[@]}"
 echo "::endgroup::"
+
+# the files a bundle has, one relative path a line, sorted
+files_of() { (cd "$1" && find . -type f | sort); }
+case "$platform" in
+windows-x64)
+  echo "::group::the installer: the .msi's administrative install has the bundle's files"
+  msi="$(printf '%s\n' "${made[@]}" | grep '\.msi$')"
+  rm -rf "$tmp/msi"
+  mkdir -p "$tmp/msi"
+  MSYS_NO_PATHCONV=1 msiexec /a "$(cygpath -w "$root/$msi")" /qn TARGETDIR="$(cygpath -w "$tmp/msi")" /l*v "$(cygpath -w "$tmp/msi.log")" ||
+    { tail -40 "$tmp/msi.log" >&2; exit 1; }
+  diff <(files_of "build/app/Striso Live") <(files_of "$tmp/msi/PFiles64/Striso Live")
+  echo "::endgroup::"
+  ;;
+macos-universal)
+  echo "::group::the installer: the .dmg attached has the signed bundle"
+  dmg="$(printf '%s\n' "${made[@]}" | grep '\.dmg$')"
+  mnt="$(mktemp -d)"
+  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$dmg"
+  ok=0
+  codesign --verify --strict --deep "$mnt/Striso Live.app" && diff <(files_of "build/app/Striso Live.app") <(files_of "$mnt/Striso Live.app") &&
+    [ "$(readlink "$mnt/Applications")" = /Applications ] && ok=1
+  hdiutil detach -quiet "$mnt"
+  [ "$ok" = 1 ] || { echo "the .dmg's app is not the bundle, or not signed" >&2; exit 1; }
+  echo "::endgroup::"
+  ;;
+esac
 
 echo "::group::smoke run of the bundle (no USB, no window; no audio device here: --no-audio)"
 home="$tmp/striso-live-smoke"

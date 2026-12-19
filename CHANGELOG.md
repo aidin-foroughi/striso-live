@@ -13,6 +13,10 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   size (19 MB against 39 MB), shows its window in 0.4 s instead of 1.3 to 1.6 s, uses about half
   the memory and a tenth of the CPU while idle. macOS builds with the Command Line Tools alone (no
   Xcode), and the app builds on Linux too.
+- **An `.msi` instead of the Inno Setup installer** (per user, no admin rights, upgrades in place;
+  uninstall 1.3's installer first, the `.msi` says so), and `THIRD-PARTY-NOTICES.txt` in every
+  download: the crates, GPUI and the libraries the app includes, with their licences. Signing
+  (Authenticode, Developer ID with notarization) is written in, off until the certificates exist.
 - **strisy built in, every other engine installed.** Virtual starts on a copy of the factory store
   its firmware build ships (every awva engine in the board's slots, as the board leaves the
   factory), made once and kept from then on as the board's slots are. A board whose slots are empty

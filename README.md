@@ -24,8 +24,9 @@ them again to update.
 
 Or download by hand from the [Releases page](https://github.com/aidin-foroughi/striso-live/releases/latest):
 `StrisoLive-<version>-macos.dmg` (open it, drag Striso Live to Applications),
-`StrisoLive-<version>-macos.zip`, `StrisoLive-<version>-windows-setup.exe` (per-user installer) or
-`StrisoLive-<version>-windows-x64.zip` (portable). `SHA256SUMS.txt` has the checksums.
+`StrisoLive-<version>-macos.zip`, `StrisoLive-<version>-windows-x64.msi` (per-user installer) or
+`StrisoLive-<version>-windows-x64.zip` (portable). `SHA256SUMS.txt` has the checksums. Each has
+`THIRD-PARTY-NOTICES.txt`: the software it includes and their licences.
 
 **The builds are not signed.** On macOS the app is signed ad hoc only, so a downloaded copy is
 refused on the first double-click: right-click it, choose **Open**, then **Open** again, or run
@@ -61,8 +62,10 @@ started talking to the board; the nusb timing is to be measured on the board.)
 3. Plug in the Striso: it connects by itself. Without one, **Play Virtual**: the Striso firmware
    on this computer: it opens the chooser of firmware builds (see Testing without the hardware).
 
-The installer (`StrisoLive-<version>-windows-setup.exe`) installs per user without admin rights
-and gets the same SmartScreen warning.
+The installer (`StrisoLive-<version>-windows-x64.msi`) installs per user without admin rights
+(`%LOCALAPPDATA%\Programs\Striso Live`, a Start menu entry, an entry in Settings > Apps; a newer
+version replaces the older one) and gets the same SmartScreen warning. Striso Live 1.3's installer
+(`windows-setup.exe`) must be uninstalled first; the `.msi` says so.
 
 The Striso's USB interface 2 must use the WinUSB driver (the board asks for it itself; if
 Connect says there is no usable driver, the Zadig tool can set WinUSB for *Striso, interface 2*).
@@ -227,13 +230,53 @@ cmake -S native/striso_audio -B build/striso_audio            # Windows; macOS: 
 cmake --build build/striso_audio --config Release -j 4
 cargo test --workspace --release -j 4                         # the crates, the controller, the screens (STRISO_AUDIO_LIB: the native library)
 cargo build --release -p striso-live                          # target/release/StrisoLive(.exe)
-tool/package.sh windows-x64                                   # build/app/Striso Live/, dist/StrisoLive-<version>-windows-x64.zip
-iscc /DAppVersion=<version> tool\installer.iss                # dist/StrisoLive-<version>-windows-setup.exe (Inno Setup 6)
+tool/notices.sh                                               # target/THIRD-PARTY-NOTICES.txt (the bundle's; below)
+tool/package.sh windows-x64                                   # build/app/Striso Live/, dist/StrisoLive-<version>-windows-x64.zip and .msi
 tool/package.sh macos-universal                               # from target/universal/StrisoLive (ci/app.sh joins arm64 and x86_64): Striso Live.app, zip, dmg
 ```
 
+**The installers.** Windows: an `.msi` (WiX 5, `tool/installer.wxs`), per user without admin
+rights; `msiexec /i StrisoLive-<v>-windows-x64.msi ALLUSERS=1` installs it for every user in
+Program Files instead. It is an MSI rather than an MSIX because an MSIX installs only when signed
+by a certificate the PC trusts (no installer could ship before the certificate exists; an MSI
+installs unsigned, with SmartScreen's warning, and is signed by the same step later), and because
+an MSIX app runs in a container that redirects its writes under `%LOCALAPPDATA%` (the settings,
+Virtual's firmware builds and module store) and that loading Virtual's downloaded library would
+have to be fitted to. It replaces 1.3's Inno Setup installer. WiX stays at 5.0.2: from 6 on its
+binaries come under the Open Source Maintenance Fee's terms (a fee for revenue-making users).
+macOS: a `.dmg` with the universal app and a link to Applications; the `.zip` has the same app.
+
+**Third-party licences.** `tool/notices.sh` writes `target/THIRD-PARTY-NOTICES.txt` from
+`Cargo.lock` with cargo-about (its release binary, pinned): every crate the app links on any
+platform it ships for, its licence and the licence's text, then what is not a crate
+(`tool/licences/notices.hbs`: GPUI, ioquay, miniaudio, the MIDI SDK, the C++ runtime) and Inter's
+licence. A crate whose licence cannot be read, or is not one `tool/licences/about.toml` accepts,
+fails it and the job "app" with it: a new licence goes into `about.toml` only once it is known to
+be fine to ship.
+
+**Signing.** `tool/sign.sh`, run by `tool/package.sh`, is written in and off: `SIGNING=true` turns
+it on, and then every credential below must be in the environment (it stops and names the missing
+ones). `ci/local.sh` takes them from fnox (`SIGNING=true ci/local.sh release-windows
+release-macos`; the profile `git config ci.fnox-profile`, default `signing`; the Mac's jobs get them
+over ssh's stdin); the release workflow from the repository's secrets of the same names (and
+`SIGNING: "true"` in `release.yml`). Until then macOS signs ad hoc, with the hardened runtime and the
+entitlements, so every build runs as a signed one will.
+
+- Windows (Authenticode through Azure Artifact Signing: a certificate's key must live in an HSM now,
+  so no `.pfx` can be had): `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` (an app
+  registration with the "Artifact Signing Certificate Profile Signer" role on the profile),
+  `WINDOWS_SIGNING_ENDPOINT` (the account's region, e.g. `https://eus.codesigning.azure.net`),
+  `WINDOWS_SIGNING_ACCOUNT`, `WINDOWS_SIGNING_PROFILE`. The binaries are signed, then the `.msi`.
+- macOS (Developer ID, the hardened runtime, notarized, stapled): `MACOS_CERTIFICATE_P12_BASE64`,
+  `MACOS_CERTIFICATE_PASSWORD` (the "Developer ID Application" certificate with its key, as .p12),
+  `MACOS_SIGNING_IDENTITY` (`Developer ID Application: <name> (<team id>)`),
+  `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`, `MACOS_NOTARY_PASSWORD` (an app-specific
+  password). The app is signed, then the `.dmg`, which is notarized; the `.dmg` and the app are
+  stapled, and the `.zip` is made from the stapled app.
+
 `ci/app.sh` is the whole job: the native library and its self-test, rustfmt, clippy, the tests, the
-bench's simulation, the build, its bundle, a smoke run. The workspace:
+bench's simulation, the licences, the build, its bundle, archives and installer (opened as the OS
+would), a smoke run. The workspace:
 
 - `crates/striso-proto`: the console protocol and stream parser, the client (request queue,
   coalesced parameter writes, stream watchdog), the key layout (StcG), live key state, harmony,
@@ -382,6 +425,7 @@ over 3 minutes.
 - `design/tokens.json`: the design tokens (DESIGN.md); `assets/fonts/Inter.ttf`: Inter (variable),
   SIL Open Font License 1.1 (`assets/fonts/OFL.txt`), compiled into the app so the type is the same
   on Windows and macOS; `assets/icon/`: the app's icon (`tool/make_icons.py`).
-- `tool/`: packaging (`package.sh`, `installer.iss`, `StrisoLive.entitlements`), the install gate
+- `tool/`: packaging (`package.sh`, `installer.wxs`, `sign.sh`, `notices.sh` and `licences/`,
+  `StrisoLive.entitlements`), the install gate
   (`install_gate.sh`, `audio_gate.py`), `window_alive.ps1`; `install-mac.sh`, `install-windows.ps1`:
   the one-line installers. `ci/`: the CI jobs, `ci/local.sh`.

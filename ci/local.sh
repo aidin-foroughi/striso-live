@@ -15,6 +15,10 @@
 # in the run. A job that this machine cannot run ends SKIPPED (exit 77), which is not a pass: the
 # summary says so.
 #
+# SIGNING=true signs the builds of the app and release jobs (tool/sign.sh) with the credentials from
+# fnox (the profile `git config ci.fnox-profile`, default "signing"; the Mac's jobs get them on ssh's
+# stdin, never on a command line or in a file); the virtual jobs run unsigned.
+#
 # Usage: ci/local.sh [--fresh] [<job>...]
 #   jobs: app-windows app-macos app-linux virtual-windows virtual-macos (default: these five)
 #         release-windows release-macos (the release workflow's builds; by name, or when HEAD is
@@ -41,6 +45,34 @@ for j in "${want[@]}"; do
   case " ${all[*]} " in *" $j "*) ;; *) echo "ci/local.sh: no job $j (jobs: ${all[*]})" >&2; exit 2 ;; esac
 done
 wants() { case " ${want[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+signing="${SIGNING:-false}"
+unset SIGNING
+fnox_profile="$(git config --get ci.fnox-profile || echo signing)"
+# the Mac's credentials (tool/sign.sh; Windows' come through fnox exec as they are)
+sign_vars_macos=(MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY MACOS_NOTARY_APPLE_ID MACOS_NOTARY_TEAM_ID MACOS_NOTARY_PASSWORD)
+if [ "$signing" = true ]; then
+  # shellcheck source=/dev/null # (this PC's fnox: the age key unlocked for each call)
+  . "$HOME/.config/fnox/fnox.bash"
+fi
+# shellcheck disable=SC2329 # run by the jobs
+signed() { # <job> <command...>: the app and release jobs with SIGNING and the credentials from fnox, when asked
+  local j="$1"
+  shift
+  case "$signing:$j" in
+  true:app-* | true:release-*) fnox -P "$fnox_profile" exec -- env SIGNING=true "$@" ;;
+  *) "$@" ;;
+  esac
+}
+# shellcheck disable=SC2329 # run by mac_job
+sign_lines() { # <job>: the Mac's credentials as NAME=value lines, for ssh's stdin
+  case "$signing:$1" in
+  true:app-* | true:release-*)
+    fnox -P "$fnox_profile" exec -- bash -c 'for v in "$@"; do printf "%s=%s\n" "$v" "${!v:-}"; done' _ "${sign_vars_macos[@]}"
+    echo SIGNING=true
+    ;;
+  esac
+}
 
 work="$(git config --get ci.work || echo "$HOME/.cache/ci-work")"
 logs="$work/logs/$name-${commit:0:12}"
@@ -87,7 +119,7 @@ job() {
 windows_job() { # <job> <script>
   local c="$work/$name/$1"
   sync_clone "$c"
-  (cd "$c" && JOBS=4 "$2")
+  (cd "$c" && JOBS=4 signed "$1" bash "$2")
 }
 
 # the Linux image: the runner's OS with what the app job installs (built once per Dockerfile)
@@ -121,9 +153,15 @@ mac_job() { # <job> <script>
   GIT_SSH_COMMAND="$ssh_cmd" git push --quiet --force "$mac:ci-work/$name.git" "$commit:refs/heads/ci/$1" '+refs/tags/*:refs/tags/*'
   # the token is the line after `read`, on stdin: never on a command line or in a file
   # shellcheck disable=SC2087 # expanded here on purpose (names, versions), the rest quoted for the Mac
-  "$ssh_cmd" -o BatchMode=yes "$mac" bash -s << EOF
+  {
+    cat << 'EOF'
 IFS= read -r GH_TOKEN
-$token
+while IFS= read -r l && [ "$l" != __end__ ]; do export "${l?}"; done
+EOF
+    echo "$token"
+    sign_lines "$1"
+    echo __end__
+    cat << EOF
 export GH_TOKEN
 set -euo pipefail
 export PATH="\$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" JOBS=4
@@ -141,6 +179,7 @@ git clean -ffdxq -e /build -e /target
 git submodule --quiet foreach --recursive git clean -ffdxq
 "$2"
 EOF
+  } | "$ssh_cmd" -o BatchMode=yes "$mac" bash -s
 }
 
 echo "ci/local.sh: ${commit:0:12}, clones in $work/$name"

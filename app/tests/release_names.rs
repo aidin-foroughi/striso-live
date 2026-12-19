@@ -19,7 +19,7 @@ fn version() -> String {
 }
 
 const WIN_ZIP: &str = "StrisoLive-$v-windows-x64.zip";
-const WIN_SETUP: &str = "StrisoLive-$v-windows-setup.exe";
+const WIN_MSI: &str = "StrisoLive-$v-windows-x64.msi";
 const MAC_ZIP: &str = "StrisoLive-$v-macos.zip";
 const MAC_DMG: &str = "StrisoLive-$v-macos.dmg";
 const FIXED_WIN: &str = "StrisoLive-windows-x64.zip";
@@ -32,7 +32,7 @@ fn workflow() -> String {
 #[test]
 fn the_release_workflow_checks_and_uploads_the_four_names() {
 	let w = workflow();
-	for n in [WIN_ZIP, WIN_SETUP, MAC_ZIP, MAC_DMG] {
+	for n in [WIN_ZIP, WIN_MSI, MAC_ZIP, MAC_DMG] {
 		assert!(w.contains(n), "the release checks and uploads {n}");
 	}
 }
@@ -54,7 +54,7 @@ fn the_fixed_names_the_installers_download_are_made_summed_and_uploaded() {
 #[test]
 fn the_readme_names_the_same_files() {
 	let readme = read("README.md");
-	for n in [WIN_ZIP, WIN_SETUP, MAC_ZIP, MAC_DMG] {
+	for n in [WIN_ZIP, WIN_MSI, MAC_ZIP, MAC_DMG] {
 		assert!(readme.contains(&n.replace("$v", "<version>")), "{n}");
 	}
 	assert!(readme.contains(&format!("`{FIXED_MAC}`")));
