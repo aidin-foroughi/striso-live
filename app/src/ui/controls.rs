@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::icons::{self, Icon};
-use super::{Act, Drag, Screen};
+use super::{Act, ArrowAct, BoolAct, Drag, IndexAct, Screen, ValueAct};
 use crate::theme::{self, alpha, c, text};
 
 /// how a button looks
@@ -35,7 +35,7 @@ pub struct Keys {
 	/// Enter or Space
 	pub press: Option<Act>,
 	/// the arrow keys: +1 up or right, -1 down or left; Shift: fine
-	pub arrow: Option<Rc<dyn Fn(&mut Screen, i32, bool, &mut Window, &mut Context<Screen>)>>,
+	pub arrow: Option<ArrowAct>,
 	pub home: Option<Act>,
 	pub end: Option<Act>,
 }
@@ -291,7 +291,7 @@ impl Screen {
 		id: &str,
 		items: &[(&str, &str, &str)],
 		selected: Option<usize>,
-		on: Rc<dyn Fn(&mut Screen, usize, &mut Window, &mut Context<Screen>)>,
+		on: IndexAct,
 		window: &Window,
 		cx: &mut Context<Self>,
 	) -> Div {
@@ -321,7 +321,7 @@ impl Screen {
 		value: bool,
 		label: Option<&str>,
 		tooltip: &str,
-		on: Option<Rc<dyn Fn(&mut Screen, bool, &mut Window, &mut Context<Screen>)>>,
+		on: Option<BoolAct>,
 		window: &Window,
 		cx: &mut Context<Self>,
 	) -> Stateful<Div> {
@@ -359,7 +359,7 @@ impl Screen {
 				cx.notify();
 			}));
 		}
-		self.focusable(el, format!("{id}"), 8.0, Keys { press, ..Default::default() }, enabled, window, cx)
+		self.focusable(el, id.to_string(), 8.0, Keys { press, ..Default::default() }, enabled, window, cx)
 	}
 
 	/// A select's closed face: bg2 (bg3 under the pointer), 28 px, the label, a chevron in text3;
@@ -501,7 +501,7 @@ impl Screen {
 		id: &str,
 		v: f64,
 		name: &str,
-		on: Option<Rc<dyn Fn(&mut Screen, f64, &'static str, &mut Window, &mut Context<Screen>)>>,
+		on: Option<ValueAct>,
 		window: &Window,
 		cx: &mut Context<Self>,
 	) -> Stateful<Div> {

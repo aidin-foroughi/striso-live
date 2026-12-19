@@ -66,7 +66,7 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		})));
 		let v = c.get_version().await.expect("the version");
 		assert!(v.line.starts_with(&b.firmware_version()));
-		drop(c.start_stream()); // (the write goes out at once; its result is not waited for)
+		c.start_stream(); // (the write goes out at once)
 
 		let voices = c.list_voices().await;
 		assert_eq!(voices.len() as i32, b.state().voices);
@@ -212,7 +212,7 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let (b, c) = (&s.b, &s.c);
-		drop(c.start_stream()); // (the write goes out at once; its result is not waited for)
+		c.start_stream(); // (the write goes out at once)
 		let (voices, voice, load, fx) =
 			futures::join!(c.list_voices(), c.get_params(Target::VOICE), c.get_load(), c.get_params(Target::FX));
 		assert_eq!(voices.len() as i32, b.state().voices);

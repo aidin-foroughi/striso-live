@@ -236,7 +236,7 @@ fn the_binary_stream_injected_keys_and_the_boards_motion_arrive_as_stream_messag
 		let got = Rc::new(RefCell::new(Vec::new()));
 		let g = got.clone();
 		c.set_on_stream(Some(Rc::new(move |src, id, _v: &[i32], _n| g.borrow_mut().push((src, id)))));
-		c.start_stream().await.expect("the stream on");
+		c.start_stream();
 		sleep(&rt, 100).await;
 		b.inject_key(30, 3000, 2000, 0, 0);
 		sleep(&rt, 100).await;

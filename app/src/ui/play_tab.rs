@@ -17,6 +17,9 @@ pub struct PlayUi {
 	pub animating: bool,
 }
 
+/// what builds a menu's items when it opens
+pub type MenuOf = Rc<dyn Fn(&Screen) -> Vec<MenuItem>>;
+
 /// A row of a list (voices, presets, your sounds): the current one in text1 with an accent dot,
 /// others text2; `pending` faint until the board confirms; `ghost` an action ("+ Save current");
 /// `edited` a small accent pip; `menu` its "…" menu.
@@ -33,7 +36,7 @@ pub struct ListRow {
 	/// the dot's colour (0xAARRGGBB), else the accent
 	pub dot: Option<u32>,
 	pub on: Option<Act>,
-	pub menu: Option<Rc<dyn Fn(&Screen) -> Vec<MenuItem>>>,
+	pub menu: Option<MenuOf>,
 }
 
 impl Screen {

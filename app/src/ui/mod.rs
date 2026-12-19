@@ -67,6 +67,17 @@ pub fn act(f: impl Fn(&mut Screen, &mut Window, &mut Context<Screen>) + 'static)
 	Some(Rc::new(f))
 }
 
+/// a value set from a control: the value (a slider's 0..1), the phase ("begin", "change", "end")
+pub type ValueAct = Rc<dyn Fn(&mut Screen, f64, &'static str, &mut Window, &mut Context<Screen>)>;
+/// an on/off set from a control
+pub type BoolAct = Rc<dyn Fn(&mut Screen, bool, &mut Window, &mut Context<Screen>)>;
+/// an item of a row chosen (its index)
+pub type IndexAct = Rc<dyn Fn(&mut Screen, usize, &mut Window, &mut Context<Screen>)>;
+/// an arrow key: the direction (+1, -1) and whether Shift is down (fine)
+pub type ArrowAct = Rc<dyn Fn(&mut Screen, i32, bool, &mut Window, &mut Context<Screen>)>;
+/// what draws an element (a dialog's body)
+pub type Build = Rc<dyn Fn(&mut Screen, &mut Window, &mut Context<Screen>) -> AnyElement>;
+
 /// a pointer drag's moves: where the pointer is, the keys held
 pub type DragMove = Rc<dyn Fn(&mut Screen, Point<Pixels>, Modifiers, &mut Window, &mut Context<Screen>)>;
 
@@ -74,7 +85,7 @@ pub type DragMove = Rc<dyn Fn(&mut Screen, Point<Pixels>, Modifiers, &mut Window
 #[derive(Clone)]
 pub enum Drag {
 	/// a slider: the value under the pointer (0..1), "change" while it moves, "end" at the release
-	Slider { on: Rc<dyn Fn(&mut Screen, f64, &'static str, &mut Window, &mut Context<Screen>)>, bounds: Bounds<Pixels>, last: f64 },
+	Slider { on: ValueAct, bounds: Bounds<Pixels>, last: f64 },
 	/// anything else (a knob, the board, the morph pad): its moves and its release
 	Pointer { on_move: DragMove, on_up: DragMove },
 }
