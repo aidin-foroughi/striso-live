@@ -232,9 +232,22 @@ impl Shot {
 		}));
 	}
 
+	/// A click at (x, y) on the frame drawn last: the pointer's move, press and release reach the
+	/// window one after the other, nothing running between them (what the app does meanwhile could
+	/// move the control from under the pointer), then the app runs.
 	pub fn click(&mut self, x: f32, y: f32) {
-		self.down(x, y, 1);
-		self.up(x, y, 1);
+		let position = point(px(x), px(y));
+		let modifiers = Modifiers::default();
+		for e in [
+			PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
+			PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }),
+			PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }),
+		] {
+			self.cx.update_window(self.window, |_, window, cx| window.dispatch_event(e, cx)).expect("an event");
+		}
+		self.cx.run_until_parked();
+		self.rt.run_until_stalled();
+		self.draw();
 		self.pump(10);
 	}
 
@@ -273,8 +286,9 @@ impl Shot {
 		(f32::from(b.origin.x + b.size.width / 2.0), f32::from(b.origin.y + b.size.height / 2.0))
 	}
 
-	/// a click on a control, by its id
+	/// a click on a control, by its id, where the frame drawn just before has it
 	pub fn click_on(&mut self, id: &str) {
+		self.draw();
 		let (x, y) = self.centre(id);
 		self.click(x, y);
 	}

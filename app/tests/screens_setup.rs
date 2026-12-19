@@ -227,6 +227,9 @@ fn through_pc_and_record_with_the_striso() {
 		s.pump(50);
 	}
 	assert!(s.ctl.audio.playing(), "Through PC plays again: {}", s.ctl.audio.message());
+	// the Striso's own counters (StcU, every 2 s while Through PC plays: the first reply is the
+	// baseline) change the audio section's lines when they come: they have come
+	s.until("the Striso's own counters", 10.0, |c| c.audio.core().board.as_ref().is_some_and(|b| b.ring_min.is_some()));
 	// a recording of 1:02
 	s.click_on("audio-record");
 	s.until("recording", 5.0, |c| c.audio.recording());
