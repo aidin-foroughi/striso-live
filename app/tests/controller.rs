@@ -57,10 +57,7 @@ fn the_firmware_release_connects_the_app_asks_for_what_it_needs_not_a_number() {
 	let Some(lib) = need_virtual("release") else { return };
 	let r = usb_rig(lib, Some("connected"));
 	// the board as it is, but StcV answers with the release's string
-	r.usb
-		.as_ref()
-		.unwrap()
-		.answer('V', &["striso_control_strisoboard_2026-10-25_v2.2.4-335-0-g1a2b3c4_all 0043002B3132510A33383339 STRISO"]);
+	r.usb.as_ref().unwrap().answer('V', &["striso_control_strisoboard_2026-10-25_v2.2.4-335-0-g1a2b3c4_all 0043002B3132510A33383339 STRISO"]);
 	r.start();
 	live_on(&r);
 	assert!(r.ctl.problem().is_none());

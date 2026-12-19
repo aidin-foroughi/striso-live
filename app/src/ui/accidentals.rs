@@ -157,10 +157,7 @@ impl Element {
 					let (xa, xb) = (x0 - BAR_OVER * h - sw / 2.0, x0 + last as f32 * pitch + BAR_OVER * h + sw / 2.0);
 					let rise = BAR_RISE * h * (xb - xa) / (width * h);
 					let (yc, t) = (cy + by * h, BAR_T * h / 2.0);
-					p.fill(
-						&[(xa, yc + rise / 2.0 - t), (xb, yc - rise / 2.0 - t), (xb, yc - rise / 2.0 + t), (xa, yc + rise / 2.0 + t)],
-						color,
-					);
+					p.fill(&[(xa, yc + rise / 2.0 - t), (xb, yc - rise / 2.0 - t), (xb, yc - rise / 2.0 + t), (xa, yc + rise / 2.0 + t)], color);
 				}
 			}
 			Element::Flat { reversed, bowl, extra, stem } => {
@@ -176,16 +173,7 @@ impl Element {
 					draw_bowl(p, sx + sw / 2.0, cy, h, if reversed { -1.0 } else { 1.0 }, if complete { 1.0 } else { bowl }, stroke, color);
 				}
 				if extra > 0.0 {
-					draw_bowl(
-						p,
-						sx + sw / 2.0,
-						cy,
-						h,
-						if reversed { 1.0 } else { -1.0 },
-						if complete { 1.0 } else { extra },
-						stroke,
-						color,
-					);
+					draw_bowl(p, sx + sw / 2.0, cy, h, if reversed { 1.0 } else { -1.0 }, if complete { 1.0 } else { extra }, stroke, color);
 				}
 			}
 		}

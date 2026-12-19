@@ -131,11 +131,7 @@ fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 
 	// the board changes behind the app's back (a console write the app does not interpret, the
 	// instrument's own buttons): the app shows what the board then reports, by its change counter
-	assert_eq!(
-		ctl.st().settings_layout.get(24).and_then(|k| k.engine.clone()).as_deref(),
-		Some("bowed"),
-		"the overlay is the firmware's (StcX)"
-	);
+	assert_eq!(ctl.st().settings_layout.get(24).and_then(|k| k.engine.clone()).as_deref(), Some("bowed"), "the overlay is the firmware's (StcX)");
 	let cello = voice("bowed:cello");
 	let c = ctl.client().unwrap();
 	let _ = r.run(5000, async move { c.send(select_voice_command(cello).unwrap()).await });
@@ -269,8 +265,7 @@ fn a_firmware_release_zip_installed_from_the_picker_checked_kept_played() {
 		z.write_all(&bytes).unwrap();
 		z.start_file(format!("{top}/manifest.json"), o).unwrap();
 		let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-		let m =
-			json!({"version": "test build", "platform": virtual_platform(), "library": name, "sha256": sha, "api_version": SV_API_VERSION});
+		let m = json!({"version": "test build", "platform": virtual_platform(), "library": name, "sha256": sha, "api_version": SV_API_VERSION});
 		z.write_all(m.to_string().as_bytes()).unwrap();
 		z.finish().unwrap();
 	}

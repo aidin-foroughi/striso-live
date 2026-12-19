@@ -4,8 +4,8 @@
 use std::f32::consts::PI;
 
 use gpui::{
-	App, Bounds, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, TextAlign,
-	TextRun, Window, point, px, quad, size,
+	App, Bounds, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, SharedString, StrokeOptions, TextAlign, TextRun,
+	Window, point, px, quad, size,
 };
 
 use crate::theme::{self, c};

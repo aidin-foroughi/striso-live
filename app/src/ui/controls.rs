@@ -104,13 +104,7 @@ impl MenuItem {
 
 /// the elevation of popovers, menus, dialogs and toasts: 0 8 24 rgba(0,0,0,0.55)
 pub fn shadow() -> Vec<gpui::BoxShadow> {
-	vec![gpui::BoxShadow {
-		color: c(theme::SHADOW),
-		offset: point(px(0.0), px(8.0)),
-		blur_radius: px(24.0),
-		spread_radius: px(0.0),
-		inset: false,
-	}]
+	vec![gpui::BoxShadow { color: c(theme::SHADOW), offset: point(px(0.0), px(8.0)), blur_radius: px(24.0), spread_radius: px(0.0), inset: false }]
 }
 
 /// A filled circle of `size` in `color` (hollow: its line only).
@@ -286,16 +280,7 @@ impl Screen {
 	}
 
 	/// A 28 x 28 ghost icon button, always with a tooltip.
-	pub fn icon_btn(
-		&mut self,
-		id: &str,
-		icon: Icon,
-		tooltip: &str,
-		pressed: bool,
-		on: Option<Act>,
-		window: &Window,
-		cx: &mut Context<Self>,
-	) -> Stateful<Div> {
+	pub fn icon_btn(&mut self, id: &str, icon: Icon, tooltip: &str, pressed: bool, on: Option<Act>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
 		self.btn(id, "", Some(icon), BtnKind::Ghost, pressed, tooltip, on, window, cx)
 	}
 
@@ -511,7 +496,15 @@ impl Screen {
 	/// A horizontal slider: a 4 px track (accent up to the value, bg3 after), a 14 px text1 thumb
 	/// ringed in bg0. `v` in 0..1; `on(v, phase)` while dragged ("begin", "change", "end"), and
 	/// for the arrow keys (a 1/100 step, Shift 1/1000), Home and End.
-	pub fn slider(&mut self, id: &str, v: f64, name: &str, on: Option<ValueAct>, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+	pub fn slider(
+		&mut self,
+		id: &str,
+		v: f64,
+		name: &str,
+		on: Option<ValueAct>,
+		window: &Window,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
 		let enabled = on.is_some();
 		let v = v.clamp(0.0, 1.0) as f32;
 		let sid: SharedString = id.to_string().into();
@@ -535,14 +528,7 @@ impl Screen {
 			},
 		)
 		.size_full();
-		let mut el = div()
-			.id(ElementId::Name(sid.clone()))
-			.role(Role::Slider)
-			.aria_label(SharedString::from(name.to_string()))
-			.h(px(18.0))
-			.w_full()
-			.relative()
-			.child(track);
+		let mut el = div().id(ElementId::Name(sid.clone())).role(Role::Slider).aria_label(SharedString::from(name.to_string())).h(px(18.0)).w_full().relative().child(track);
 		let Some(f) = on else { return el };
 		let fd = f.clone();
 		el = el.cursor_pointer().on_mouse_down(
@@ -584,11 +570,6 @@ impl Screen {
 
 	/// an accent-tinted chip (DEMO, VIRTUAL): small, 500, the colour on its 14 % tint
 	pub fn chip(&self, s: &str, color: u32) -> Div {
-		text(div(), theme::SMALL.weight(500), color)
-			.px(px(6.0))
-			.py(px(1.0))
-			.rounded(px(theme::RADIUS_SMALL))
-			.bg(alpha(color, 0.14))
-			.child(s.to_string())
+		text(div(), theme::SMALL.weight(500), color).px(px(6.0)).py(px(1.0)).rounded(px(theme::RADIUS_SMALL)).bg(alpha(color, 0.14)).child(s.to_string())
 	}
 }

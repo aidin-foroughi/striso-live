@@ -52,8 +52,8 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Modifiers, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-	SharedString, Task, Window, canvas, div,
+	AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Modifiers, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+	Task, Window, canvas, div,
 };
 use striso_proto::rt::Subscription;
 
@@ -159,16 +159,7 @@ impl Screen {
 				}
 			}));
 		};
-		for sig in [
-			&ctl.changed,
-			&ctl.audio_state,
-			&ctl.audio_levels,
-			&ctl.values,
-			&ctl.stats,
-			&ctl.toasts_changed,
-			&ctl.morph_pulse,
-			&ctl.live_changed,
-		] {
+		for sig in [&ctl.changed, &ctl.audio_state, &ctl.audio_levels, &ctl.values, &ctl.stats, &ctl.toasts_changed, &ctl.morph_pulse, &ctl.live_changed] {
 			watch(sig);
 		}
 		watch(&crate::app_log::app_log().changed);
