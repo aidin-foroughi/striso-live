@@ -5144,7 +5144,6 @@ dependencies = [
  "futures",
  "futures-timer",
  "regex",
- "serde",
  "serde_json",
 ]
 
