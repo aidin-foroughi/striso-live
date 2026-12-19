@@ -5,6 +5,7 @@
 //!   controls.rs    the small components: buttons, segments, the select, the toggle, the slider
 //!   icons.rs       the UI's icons and the parameters' (param_icons.rs)
 //!   text_input.rs  a one-line text field
+pub mod accidentals;
 pub mod controls;
 pub mod icons;
 pub mod paint;
