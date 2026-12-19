@@ -32,6 +32,8 @@ pub struct PlayUi {
 	pub settings_more: bool,
 	/// "Put on key…" open for an engine, at a point of the window
 	pub put_on_key: Option<(String, Point<Pixels>)>,
+	/// the toolbar's sound name is short of room (under 240 px): the name alone
+	sound_tight: bool,
 }
 
 impl Default for PlayUi {
@@ -44,6 +46,7 @@ impl Default for PlayUi {
 			motion: Rc::new(RefCell::new(MotionAnim::default())),
 			settings_more: false,
 			put_on_key: None,
+			sound_tight: false,
 		}
 	}
 }
@@ -84,7 +87,8 @@ const NAMES: [(Names, &str); 7] = [
 	(Names::Off, "—"),
 ];
 
-const COLOURS: [(KeyColour, &str); 4] = [(KeyColour::Off, "Colour off"), (KeyColour::Degree, "Degree"), (KeyColour::Function, "Function"), (KeyColour::Chord, "Chord tones")];
+const COLOURS: [(KeyColour, &str); 4] =
+	[(KeyColour::Off, "Colour off"), (KeyColour::Degree, "Degree"), (KeyColour::Function, "Function"), (KeyColour::Chord, "Chord tones")];
 
 /// The effect's on/off parameter (chorus, delay, reverb, trem), if it has one.
 pub fn fx_switch(fx: &[Param], p: &Param) -> Option<Param> {
@@ -92,6 +96,24 @@ pub fn fx_switch(fx: &[Param], p: &Param) -> Option<Param> {
 }
 
 impl Screen {
+	/// An invisible child that records where its parent (positioned) was drawn, by `id`, in
+	/// [`Screen::layout`]: the tests find what to click by it.
+	pub fn mark(&self, id: &str) -> AnyElement {
+		let layout = self.layout.clone();
+		let key: SharedString = id.to_string().into();
+		gpui::canvas(
+			|_, _, _| (),
+			move |b: gpui::Bounds<Pixels>, _, _: &mut Window, _: &mut gpui::App| {
+				layout.borrow_mut().insert(key.clone(), b);
+			},
+		)
+		.absolute()
+		.top_0()
+		.left_0()
+		.size_full()
+		.into_any_element()
+	}
+
 	pub(super) fn play_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let w = f32::from(window.viewport_size().width);
 		let menu = self.put_on_key_menu(window, cx);
@@ -211,26 +233,31 @@ impl Screen {
 				)]
 			};
 			let more_id: SharedString = "engine-more".into();
-			let mut more = self.icon_btn(
-				"engine-more",
-				Icon::More,
-				"More",
-				false,
-				act(|s, _, cx| {
-					let id: SharedString = "engine-more".into();
-					s.toggle_menu(&id);
-					cx.notify();
-				}),
-				window,
-				cx,
-			)
-			.relative();
+			let mut more = self
+				.icon_btn(
+					"engine-more",
+					Icon::More,
+					"More",
+					false,
+					act(|s, _, cx| {
+						let id: SharedString = "engine-more".into();
+						s.toggle_menu(&id);
+						cx.notify();
+					}),
+					window,
+					cx,
+				)
+				.relative();
 			if self.menu.as_ref() == Some(&more_id) {
 				more = more.child(self.popover_menu(more_items, 160.0, window, cx));
 			}
-			body = body
-				.child(div().h(px(theme::L)))
-				.child(div().flex().items_center().child(text(div(), theme::TITLE, theme::TEXT1).flex_1().min_w_0().truncate().child(info.label.clone())).child(more));
+			body = body.child(div().h(px(theme::L))).child(
+				div()
+					.flex()
+					.items_center()
+					.child(text(div(), theme::TITLE, theme::TEXT1).flex_1().min_w_0().truncate().child(info.label.clone()))
+					.child(more),
+			);
 			if !info.blurb.is_empty() {
 				body = body.child(text(div(), theme::SMALL, theme::TEXT3).child(info.blurb.clone()));
 			}
@@ -305,14 +332,27 @@ impl Screen {
 			);
 			body = body.child(save);
 		}
-		let content = if scroll { div().id("engine-list").flex_1().min_h_0().overflow_y_scroll().child(body).into_any_element() } else { body.into_any_element() };
+		let content = if scroll {
+			div().id("engine-list").flex_1().min_h_0().overflow_y_scroll().child(body).into_any_element()
+		} else {
+			body.into_any_element()
+		};
 		div().flex().flex_col().size_full().child(toolbar).child(content).into_any_element()
 	}
 
 	/// An engine button: a ring in the engine colour, filled when selected (strisy's grey disc gets
 	/// a dark centre dot); missing engines at 30%. A right click: "Put on key…".
 	#[allow(clippy::too_many_arguments)]
-	fn engine_dot(&mut self, e: &EngineButton, on: bool, size: f32, number: Option<usize>, keys: &[i32], menu: bool, cx: &mut Context<Self>) -> AnyElement {
+	fn engine_dot(
+		&mut self,
+		e: &EngineButton,
+		on: bool,
+		size: f32,
+		number: Option<usize>,
+		keys: &[i32],
+		menu: bool,
+		cx: &mut Context<Self>,
+	) -> AnyElement {
 		let sid: SharedString = format!("engine-{}", e.engine).into();
 		let col = theme::engine_color(&e.engine, Some(e.color));
 		let has = e.count > 0;
@@ -325,7 +365,11 @@ impl Screen {
 				if info.blurb.is_empty() { String::new() } else { format!(": {}", info.blurb) },
 				e.count,
 				if e.count == 1 { "" } else { "s" },
-				if keys.is_empty() { String::new() } else { format!(" · on key {}", keys.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", ")) },
+				if keys.is_empty() {
+					String::new()
+				} else {
+					format!(" · on key {}", keys.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", "))
+				},
 				number.map_or(String::new(), |n| format!(" · {n} on the keyboard")),
 				if menu { "\nRight click: put on key…" } else { "" },
 			)
@@ -335,6 +379,8 @@ impl Screen {
 		let ring = if has { c(col) } else { theme::alpha(col, 0.3) };
 		let mut d = div()
 			.id(ElementId::Name(sid.clone()))
+			.relative()
+			.child(self.mark(&sid))
 			.size(px(size))
 			.flex_none()
 			.flex()
@@ -381,25 +427,31 @@ impl Screen {
 		} else {
 			theme::TEXT2
 		};
-		let mut row = div()
-			.id(ElementId::Name(sid.clone()))
-			.relative()
-			.h(px(theme::ROW))
-			.px(px(theme::XS))
-			.flex()
-			.items_center()
-			.rounded(px(theme::RADIUS_SMALL))
-			.when(hover, |el| el.bg(c(theme::BG2)))
-			.cursor_pointer()
-			.child(div().w(px(14.0)).flex_none().flex().justify_center().when((r.current || r.dot_always) && r.dot.is_some(), |el| el.child(pip(r.dot.unwrap_or(theme::ACCENT), 6.0, false))))
-			.child(
-				text(div(), theme::BODY.weight(if r.current { 500 } else { 400 }), color)
-					.flex_1()
-					.min_w_0()
-					.truncate()
-					.when(r.pending, |el| el.opacity(0.5))
-					.child(r.label.clone()),
-			);
+		let mut row =
+			div()
+				.id(ElementId::Name(sid.clone()))
+				.relative()
+				.child(self.mark(&sid))
+				.h(px(theme::ROW))
+				.px(px(theme::XS))
+				.flex()
+				.items_center()
+				.rounded(px(theme::RADIUS_SMALL))
+				.when(hover, |el| el.bg(c(theme::BG2)))
+				.cursor_pointer()
+				.child(
+					div().w(px(14.0)).flex_none().flex().justify_center().when((r.current || r.dot_always) && r.dot.is_some(), |el| {
+						el.child(pip(r.dot.unwrap_or(theme::ACCENT), 6.0, false))
+					}),
+				)
+				.child(
+					text(div(), theme::BODY.weight(if r.current { 500 } else { 400 }), color)
+						.flex_1()
+						.min_w_0()
+						.truncate()
+						.when(r.pending, |el| el.opacity(0.5))
+						.child(r.label.clone()),
+				);
 		if r.edited {
 			row = row.child(div().pr(px(theme::XS)).child(pip(theme::ACCENT, 5.0, false)));
 		}
@@ -504,10 +556,14 @@ impl Screen {
 			title: title.to_string(),
 			body: Rc::new(move |s, _, cx| s.text_field(&f6, "", "Name", |t| t, cx).into_any_element()),
 			actions: vec![
-				("Cancel".into(), false, act(|s, _, cx| {
-					s.close_dialog();
-					cx.notify();
-				})),
+				(
+					"Cancel".into(),
+					false,
+					act(|s, _, cx| {
+						s.close_dialog();
+						cx.notify();
+					}),
+				),
 				(action.to_string(), true, Some(take)),
 			],
 			width: 420.0,
@@ -536,15 +592,29 @@ impl Screen {
 				act(move |s, w, cx| {
 					let p = b.clone();
 					let title = format!("Rename \"{}\"", p.name);
-					s.ask_name("rename-sound", &title, &p.name.clone(), "Rename", Rc::new(move |s, n, _, _| s.ctl.rename_preset(&p, n)), w, cx);
+					s.ask_name(
+						"rename-sound",
+						&title,
+						&p.name.clone(),
+						"Rename",
+						Rc::new(move |s, n, _, _| s.ctl.rename_preset(&p, n)),
+						w,
+						cx,
+					);
 				}),
 			),
 			MenuItem::item(
 				"Export",
 				act(move |s, _, cx| {
 					let p = e.clone();
-					let name: String = p.name.chars().map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == ' ' || ch == '_' { ch } else { '_' }).collect();
-					let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from).unwrap_or_default();
+					let name: String = p
+						.name
+						.chars()
+						.map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == ' ' || ch == '_' { ch } else { '_' })
+						.collect();
+					let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+						.map(std::path::PathBuf::from)
+						.unwrap_or_default();
 					let rx = cx.prompt_for_new_path(&home, Some(&format!("{name}.json")));
 					let ctl = s.ctl.clone();
 					cx.spawn(async move |_, _| {
@@ -667,7 +737,17 @@ impl Screen {
 			cx,
 		);
 		let gap = || div().w(px(theme::S)).flex_none();
-		let mut controls = div().flex().flex_none().items_center().child(root).child(div().w(px(theme::XS)).flex_none()).child(scale).child(gap()).child(names_sel).child(gap()).child(colour_sel);
+		let mut controls = div()
+			.flex()
+			.flex_none()
+			.items_center()
+			.child(root)
+			.child(div().w(px(theme::XS)).flex_none())
+			.child(scale)
+			.child(gap())
+			.child(names_sel)
+			.child(gap())
+			.child(colour_sel);
 		if colour != KeyColour::Off && wide {
 			controls = controls.child(gap()).child(self.colour_legend());
 		}
@@ -678,14 +758,23 @@ impl Screen {
 		if t != 0 {
 			let what = if t.abs() % 12 == 0 { format!("{} oct", t.abs() / 12) } else { format!("{} st", t.abs()) };
 			controls = controls.child(gap()).child(tip(
-				div().id("transposed").child(text(div(), theme::SMALL, theme::TEXT2).whitespace_nowrap().child(format!("Transposed {}{what}", if t > 0 { "+" } else { "−" }))),
+				div().id("transposed").child(
+					text(div(), theme::SMALL, theme::TEXT2)
+						.whitespace_nowrap()
+						.child(format!("Transposed {}{what}", if t > 0 { "+" } else { "−" })),
+				),
 				"As the Striso reports it. Both octave buttons with Settings held reset it.",
 			));
 		}
 		// the right end: the hover readout while a key is under the pointer, else (in the strip
 		// layout) the sound name
 		let right = if show_sound && !voice_empty && self.play.hover < 0 && self.play.hover_control < 0 {
-			self.sound_name(theme::TITLE.size, false, window, cx)
+			// short of room (a toolbar at 1000 px) the name alone, whole, beats three cut words
+			let column = width - 2.0 * theme::GUTTER - theme::LEFT_NARROW - theme::COLUMN;
+			self.play.sound_tight = column - 560.0 < 240.0;
+			let n = self.sound_name(theme::TITLE.size, false, window, cx);
+			self.play.sound_tight = false;
+			n
 		} else {
 			self.hover_readout(window, cx)
 		};
@@ -706,11 +795,20 @@ impl Screen {
 		let chord = colour == KeyColour::Chord && super::board_view::held_chord(&self.ctl).is_some();
 		use striso_proto::harmony::{ChordRole, TonalFunction};
 		let items: Vec<(String, u32)> = match colour {
-			KeyColour::Function => [(TonalFunction::Tonic, "T"), (TonalFunction::Subdominant, "S"), (TonalFunction::Dominant, "D")].iter().map(|(f, l)| (l.to_string(), function_colour(*f))).collect(),
-			KeyColour::Chord if chord => [(ChordRole::Root, "R"), (ChordRole::Third, "3"), (ChordRole::Fifth, "5"), (ChordRole::Seventh, "7"), (ChordRole::Extension, "+")]
+			KeyColour::Function => [(TonalFunction::Tonic, "T"), (TonalFunction::Subdominant, "S"), (TonalFunction::Dominant, "D")]
 				.iter()
-				.map(|(r, l)| (l.to_string(), chord_colour(*r)))
+				.map(|(f, l)| (l.to_string(), function_colour(*f)))
 				.collect(),
+			KeyColour::Chord if chord => [
+				(ChordRole::Root, "R"),
+				(ChordRole::Third, "3"),
+				(ChordRole::Fifth, "5"),
+				(ChordRole::Seventh, "7"),
+				(ChordRole::Extension, "+"),
+			]
+			.iter()
+			.map(|(r, l)| (l.to_string(), chord_colour(*r)))
+			.collect(),
 			_ => (0..7).map(|d| ((d + 1).to_string(), theme::DEGREES[d])).collect(),
 		};
 		let tooltip = match colour {
@@ -721,7 +819,7 @@ impl Screen {
 			KeyColour::Chord => "Hold a chord to colour its tones across the board; until then the scale degrees",
 			_ => "One hue per scale degree (by letter step: ♭3 and 3 share one); the root is the accent",
 		};
-		let mut row = div().id("colour-legend").flex().flex_none().items_center();
+		let mut row = div().id("colour-legend").relative().child(self.mark("colour-legend")).flex().flex_none().items_center();
 		for (l, col) in items {
 			row = row.child(
 				div()
@@ -833,6 +931,7 @@ impl Screen {
 		let mut face = div()
 			.id(ElementId::Name(sid.clone()))
 			.relative()
+			.child(self.mark(&sid))
 			.h(px(theme::CONTROL))
 			.px(px(theme::S + 2.0))
 			.flex()
@@ -842,7 +941,9 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.when(supported || ctl.playable(), |el| el.bg(c(theme::BG2)))
 			.cursor_pointer()
-			.child(text(div(), theme::SMALL.weight(500), if supported { theme::TEXT1 } else { theme::TEXT3 }).whitespace_nowrap().child(name));
+			.child(
+				text(div(), theme::SMALL.weight(500), if supported { theme::TEXT1 } else { theme::TEXT3 }).whitespace_nowrap().child(name),
+			);
 		if let Some(r) = reference {
 			face = face.child(text(div(), theme::SMALL, theme::TEXT2).id("reference-chip").whitespace_nowrap().child(r));
 		}
@@ -876,11 +977,22 @@ impl Screen {
 			if let Some(tag) = tag {
 				row = row.child(div().w(px(theme::S))).child(micro(tag, theme::DEMO).id("board-tag"));
 			}
-			return div().flex().flex_col().child(text(div(), tt, name_col).id("now-preset").line_clamp(2).child(title)).child(row).into_any_element();
+			return div()
+				.flex()
+				.flex_col()
+				.child(text(div(), tt, name_col).id("now-preset").line_clamp(2).child(title))
+				.child(row)
+				.into_any_element();
 		}
-		let mut row = div().flex().min_w_0().items_baseline().child(text(div(), tt, name_col).id("now-preset").min_w_0().truncate().child(title));
+		let mut row =
+			div().flex().min_w_0().items_baseline().child(text(div(), tt, name_col).id("now-preset").min_w_0().truncate().child(title));
+		if self.play.sound_tight {
+			return row.into_any_element();
+		}
 		if !engine.is_empty() {
-			row = row.child(div().w(px(theme::S)).flex_none()).child(text(div(), theme::SMALL, theme::engine_color(&engine, None)).flex_none().whitespace_nowrap().child(engine_label));
+			row = row
+				.child(div().w(px(theme::S)).flex_none())
+				.child(text(div(), theme::SMALL, theme::engine_color(&engine, None)).flex_none().whitespace_nowrap().child(engine_label));
 		}
 		if let Some(tag) = tag {
 			row = row.child(div().w(px(theme::S)).flex_none()).child(micro(tag, theme::DEMO).id("board-tag").flex_none());
@@ -896,7 +1008,14 @@ impl Screen {
 		let knobs = ctl.main_knobs();
 		let fx = ctl.main_fx();
 		let all_fx = ctl.params(1);
-		let mut col = div().id("hero-panel").size_full().overflow_y_scroll().flex().flex_col().child(self.sound_name(theme::SOUND.size, true, window, cx)).child(div().h(px(theme::L)));
+		let mut col = div()
+			.id("hero-panel")
+			.size_full()
+			.overflow_y_scroll()
+			.flex()
+			.flex_col()
+			.child(self.sound_name(theme::SOUND.size, true, window, cx))
+			.child(div().h(px(theme::L)));
 		if knobs.is_empty() && fx.is_empty() {
 			let t = if !ctl.connected() {
 				"Connect to see this voice's parameters."
@@ -917,7 +1036,10 @@ impl Screen {
 					.items_start()
 					.child(div().pt(px(6.0)).child(pip(theme::ERROR, 6.0, false)))
 					.child(div().w(px(theme::S)))
-					.child(text(div(), theme::SMALL, theme::ERROR).child(format!("The board names hero knobs it does not list: {}", missing.join(", ")))),
+					.child(
+						text(div(), theme::SMALL, theme::ERROR)
+							.child(format!("The board names hero knobs it does not list: {}", missing.join(", "))),
+					),
 			);
 		}
 		let grid = |s: &mut Screen, ps: &[Param], t: i32, window: &mut Window, cx: &mut Context<Screen>| -> Div {

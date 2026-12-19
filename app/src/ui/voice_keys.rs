@@ -3,10 +3,8 @@
 //!   - the voice key editor: Setup, Settings keys, a selected voice key: its engine and preset,
 //!     put back to the factory engine, or none;
 //!   - "Put on key…": an engine's right click in Play: the voice keys, free ones first.
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Point, Pixels, Window, anchored, deferred, div, px};
+use gpui::{AnyElement, Context, Pixels, Point, Window, anchored, deferred, div, px};
 use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY, VoiceKeySlot, VoiceKeys};
 
 use super::controls::{BtnKind, MenuItem, micro, shadow};
@@ -34,13 +32,25 @@ pub fn voice_key_status(s: &VoiceKeySlot) -> String {
 /// engine, else its first.
 pub fn entry_for(ctl: &AppController, engine: &str) -> Option<i32> {
 	let st = ctl.st();
-	st.voices.iter().find(|v| v.index == st.current && v.engine == engine).or_else(|| st.voices.iter().find(|v| v.engine == engine)).map(|v| v.index)
+	st.voices
+		.iter()
+		.find(|v| v.index == st.current && v.engine == engine)
+		.or_else(|| st.voices.iter().find(|v| v.engine == engine))
+		.map(|v| v.index)
 }
 
 /// The voice keys in the order "Put on key…" offers them: free keys, keys whose engine isn't
 /// loaded, then the others; in key order within each.
 pub fn keys_to_offer(vk: &VoiceKeys) -> Vec<VoiceKeySlot> {
-	let rank = |s: &VoiceKeySlot| if s.empty() { 0 } else if s.missing() { 1 } else { 2 };
+	let rank = |s: &VoiceKeySlot| {
+		if s.empty() {
+			0
+		} else if s.missing() {
+			1
+		} else {
+			2
+		}
+	};
 	let mut v = vk.slots.clone();
 	v.sort_by_key(|s| (rank(s), s.key));
 	v
@@ -137,7 +147,11 @@ impl Screen {
 			.flex_col()
 			.child(text(div(), theme::TITLE, theme::TEXT1).child(title))
 			.child(div().h(px(theme::XS)))
-			.child(text(div(), theme::BODY, if s.plays() { theme::TEXT2 } else { theme::TEXT3 }).id("voice-key-status").child(voice_key_status(s)));
+			.child(
+				text(div(), theme::BODY, if s.plays() { theme::TEXT2 } else { theme::TEXT3 })
+					.id("voice-key-status")
+					.child(voice_key_status(s)),
+			);
 		if !editable {
 			return col.into_any_element();
 		}
@@ -156,7 +170,14 @@ impl Screen {
 			} else {
 				None
 			};
-			let row = self.line_row(&format!("voice-key-engine-{e}"), &label(e), s.engine.as_deref() == Some(e.as_str()), theme::engine_color(e, None), on, cx);
+			let row = self.line_row(
+				&format!("voice-key-engine-{e}"),
+				&label(e),
+				s.engine.as_deref() == Some(e.as_str()),
+				theme::engine_color(e, None),
+				on,
+				cx,
+			);
 			col = col.child(row);
 		}
 		if presets.len() > 1 {
@@ -180,7 +201,14 @@ impl Screen {
 				} else {
 					None
 				};
-				let row = self.line_row(&format!("voice-key-preset-{index}"), v.preset.as_deref().unwrap_or(&v.engine), current, theme::engine_color(&v.engine, None), on, cx);
+				let row = self.line_row(
+					&format!("voice-key-preset-{index}"),
+					v.preset.as_deref().unwrap_or(&v.engine),
+					current,
+					theme::engine_color(&v.engine, None),
+					on,
+					cx,
+				);
 				col = col.child(row);
 			}
 		}
@@ -199,7 +227,17 @@ impl Screen {
 				None
 			};
 			let tooltip = format!("Put {} back on key {key}, as the Striso comes", label(&fac));
-			buttons = buttons.child(self.btn("voice-key-factory", &format!("↺ {}", label(&fac)), None, BtnKind::Ghost, false, &tooltip, on, window, cx));
+			buttons = buttons.child(self.btn(
+				"voice-key-factory",
+				&format!("↺ {}", label(&fac)),
+				None,
+				BtnKind::Ghost,
+				false,
+				&tooltip,
+				on,
+				window,
+				cx,
+			));
 		}
 		if !s.empty() {
 			let on = if put {
@@ -212,7 +250,17 @@ impl Screen {
 			} else {
 				None
 			};
-			buttons = buttons.child(self.btn("voice-key-clear", "No voice", None, BtnKind::Ghost, false, &format!("Nothing on key {key}"), on, window, cx));
+			buttons = buttons.child(self.btn(
+				"voice-key-clear",
+				"No voice",
+				None,
+				BtnKind::Ghost,
+				false,
+				&format!("Nothing on key {key}"),
+				on,
+				window,
+				cx,
+			));
 		}
 		col = col.child(buttons);
 		if !saved {
@@ -221,6 +269,3 @@ impl Screen {
 		col.into_any_element()
 	}
 }
-
-#[allow(dead_code)]
-type Keep = Rc<()>;

@@ -12,7 +12,7 @@ use striso_proto::tuning::{QT_DRAW_THRESHOLD, cents_text};
 use super::controls::{BtnKind, micro, pip, tip};
 use super::{Screen, act};
 use crate::controller::{AppTab, Names};
-use crate::theme::{self, alpha, c, serif, text, text_in};
+use crate::theme::{self, c, serif, text};
 
 /// A roman numeral in the serif: the accidental and numeral, the quality mark, maj, the inversion
 /// figures stacked small, the suffix, the applied chord.
@@ -30,7 +30,8 @@ pub fn roman_text(r: &Roman, size: f32, color: Hsla) -> Div {
 	let mut row = div().flex().flex_none().items_center();
 	if let Some(special) = &r.special {
 		// N6, It+6, Fr+6, Ger+6: the letters and the figure
-		let split = ["Ger", "It", "Fr", "N"].iter().find_map(|p| special.strip_prefix(p).filter(|f| matches!(*f, "6" | "+6")).map(|f| (*p, f)));
+		let split =
+			["Ger", "It", "Fr", "N"].iter().find_map(|p| special.strip_prefix(p).filter(|f| matches!(*f, "6" | "+6")).map(|f| (*p, f)));
 		row = match split {
 			Some((name, fig)) => row.child(s(name, 1.0)).child(figs(&[fig.to_string()])),
 			None => row.child(s(special, 1.0)),
@@ -90,7 +91,10 @@ impl Screen {
 		let dim = if released { 0.42 } else { 1.0 };
 		// the chord and key boxes (280 and 300 in the design) leave the middle at least 240 px
 		let compact = compact || width < 280.0 + 300.0 + 2.0 * theme::COLUMN + 2.0 * theme::GUTTER + 240.0;
-		let mut name = div().id("h-name").opacity(dim).child(text(div(), theme::CHORD, theme::TEXT1).truncate().child(a.as_ref().map_or(" ".into(), |a| a.name.clone())));
+		let mut name = div()
+			.id("h-name")
+			.opacity(dim)
+			.child(text(div(), theme::CHORD, theme::TEXT1).truncate().child(a.as_ref().map_or(" ".into(), |a| a.name.clone())));
 		if let Some(alt) = a.as_ref().and_then(|a| a.alt.clone()) {
 			name = tip(name, format!("also written {alt}"));
 		}
@@ -111,7 +115,11 @@ impl Screen {
 				let r = h.roman.as_ref().expect("a numeral");
 				roman = roman.child(roman_text(r, theme::ROMAN.size, c(theme::ACCENT)).opacity(dim));
 				if !narrow_middle {
-					let word = h.func_label.as_ref().map(|f| f.to_lowercase()).unwrap_or_else(|| function_word(h.func.as_deref().unwrap_or("")).to_string());
+					let word = h
+						.func_label
+						.as_ref()
+						.map(|f| f.to_lowercase())
+						.unwrap_or_else(|| function_word(h.func.as_deref().unwrap_or("")).to_string());
 					roman = roman.child(text(div(), theme::SMALL, theme::TEXT2).ml(px(theme::S)).flex_shrink(1.0).truncate().child(word));
 				}
 				roman = roman.child(div().w(px(theme::L)).flex_none());
@@ -130,24 +138,24 @@ impl Screen {
 		}
 		roman = roman.child(self.progression(window, cx));
 		let bh = barry_harris_text(key.as_ref());
-		let mut key_box = div()
-			.w(px(if compact { 220.0 } else { 300.0 }))
-			.flex_none()
-			.flex()
-			.flex_col()
-			.items_end()
-			.justify_center()
-			.child(text(div(), theme::BODY, if key.is_none() { theme::TEXT3 } else { theme::TEXT1 }).child(key.as_ref().map_or("No key".into(), |k| k.name.clone())));
+		let mut key_box =
+			div().w(px(if compact { 220.0 } else { 300.0 })).flex_none().flex().flex_col().items_end().justify_center().child(
+				text(div(), theme::BODY, if key.is_none() { theme::TEXT3 } else { theme::TEXT1 })
+					.child(key.as_ref().map_or("No key".into(), |k| k.name.clone())),
+			);
 		if self.ctl.non_twelve() {
 			let tn = self.ctl.tuning_name();
 			key_box = key_box.child(tip(
-				div().id("tuning-note").max_w_full().child(text(div(), theme::SMALL, theme::TEXT3).truncate().child(format!("chords by spelling · board in {tn}"))),
+				div()
+					.id("tuning-note")
+					.max_w_full()
+					.child(text(div(), theme::SMALL, theme::TEXT3).truncate().child(format!("chords by spelling · board in {tn}"))),
 				format!("Chords, scales and roman numerals are named by the keys’ spelling, as in 12-TET; the board plays {tn}."),
 			));
 		}
 		if let Some(bh) = bh {
 			key_box = key_box.child(tip(
-				div().id("bh-text").max_w_full().child(text(div(), theme::SMALL, theme::TEXT2).truncate().child(bh)),
+				div().id("bh-text").relative().child(self.mark("bh-text")).max_w_full().child(text(div(), theme::SMALL, theme::TEXT2).truncate().child(bh)),
 				"Barry Harris: alternate scale tones belong to the chord and to the diminished seventh chord.\nOn the board the chord tones have solid rims, the diminished tones dashed rims.",
 			));
 		}
@@ -158,16 +166,12 @@ impl Screen {
 					.items_center()
 					.gap(px(theme::XS))
 					.child(text(div(), theme::SMALL, theme::TEXT2).truncate().child(format!("Sounds like {name}")))
-					.child(
-						text(div(), theme::SMALL.weight(500), theme::ACCENT)
-							.id("use-key")
-							.cursor_pointer()
-							.child("Use")
-							.on_click(cx.listener(|s: &mut Screen, _, _, cx| {
-								s.ctl.use_suggested_key();
-								cx.notify();
-							})),
-					),
+					.child(text(div(), theme::SMALL.weight(500), theme::ACCENT).id("use-key").cursor_pointer().child("Use").on_click(
+						cx.listener(|s: &mut Screen, _, _, cx| {
+							s.ctl.use_suggested_key();
+							cx.notify();
+						}),
+					)),
 			);
 		}
 		div()
@@ -193,7 +197,7 @@ impl Screen {
 			let n = if held { h.prog.len() - 1 } else { h.prog.len() };
 			(h.prog.iter().take(n).map(|e| e.a.clone()).collect(), h.prog.is_empty())
 		};
-		let mut row = div().flex().items_center().justify_end().overflow_hidden();
+		let mut row = div().flex().flex_none().items_center();
 		if empty {
 			row = row.child(text(div(), theme::SMALL, theme::TEXT3).whitespace_nowrap().child("Chords you play line up here."));
 		}
@@ -239,6 +243,7 @@ impl Screen {
 				cx,
 			));
 		}
+		// at the right end of its room (the Flutter strip's reversed scroll): the newest in sight
 		div().flex_1().min_w_0().flex().justify_end().overflow_hidden().child(row).into_any_element()
 	}
 
@@ -295,7 +300,8 @@ impl Screen {
 			if pitchy && let Some(q) = ctl.qt_label(id) {
 				parts.push(format!("{} ¢ vs 12-TET", cents_text(q.cents_from12, 1)));
 				if q.nearest() != 0 || q.frac().abs() >= QT_DRAW_THRESHOLD {
-					let frac = if q.frac().abs() >= QT_DRAW_THRESHOLD { format!(" {} ¢", cents_text(q.frac_cents(), 0)) } else { String::new() };
+					let frac =
+						if q.frac().abs() >= QT_DRAW_THRESHOLD { format!(" {} ¢", cents_text(q.frac_cents(), 0)) } else { String::new() };
 					parts.push(format!("nearest quarter tone {} {}{frac}", q.letter, q.accidental_name()));
 				}
 				if q.respelled {
@@ -321,7 +327,11 @@ impl Screen {
 	}
 
 	pub fn hover_readout(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
-		div().id("hover-readout").min_w_0().child(text(div(), theme::SMALL, theme::TEXT2).truncate().child(self.hover_readout_text())).into_any_element()
+		div()
+			.id("hover-readout")
+			.min_w_0()
+			.child(text(div(), theme::SMALL, theme::TEXT2).truncate().child(self.hover_readout_text()))
+			.into_any_element()
 	}
 
 	/// Setup, settings keys mode: the how-to (two lines and More), the selected or hovered key's
@@ -357,12 +367,12 @@ impl Screen {
 			for t in HOW_TO_SETTINGS.iter().skip(2) {
 				col = col.child(text(div(), theme::BODY, theme::TEXT2).pb(px(theme::XS)).child(t.to_string()));
 			}
-			col = col.child(
-				text(div(), theme::SMALL, theme::TEXT3)
-					.child("Keys marked ? depend on the board’s stored settings. Click a voice key to switch voice; click it again for its next preset."),
-			);
+			col = col.child(text(div(), theme::SMALL, theme::TEXT3).child(
+				"Keys marked ? depend on the board’s stored settings. Click a voice key to switch voice; click it again for its next preset.",
+			));
 			col = col.child(div().h(px(theme::S)));
-			let lines: Vec<&str> = SETTINGS_CONTROLS.iter().filter(|(k, _)| *k == 1 || *k == 2).map(|(_, t)| *t).chain([SETTINGS_BOTH_OCTAVES]).collect();
+			let lines: Vec<&str> =
+				SETTINGS_CONTROLS.iter().filter(|(k, _)| *k == 1 || *k == 2).map(|(_, t)| *t).chain([SETTINGS_BOTH_OCTAVES]).collect();
 			for t in lines {
 				col = col.child(text(div(), theme::SMALL, theme::TEXT2).pb(px(theme::XS)).child(t.to_string()));
 			}
@@ -370,7 +380,11 @@ impl Screen {
 		col = col.child(div().h(px(theme::L)));
 		let (f, slot, selected) = {
 			let st = ctl.st();
-			(if id >= 0 { st.settings_layout.get(id).cloned() } else { None }, if id >= 0 { st.voice_keys.get(id).cloned() } else { None }, st.settings_selected)
+			(
+				if id >= 0 { st.settings_layout.get(id).cloned() } else { None },
+				if id >= 0 { st.voice_keys.get(id).cloned() } else { None },
+				st.settings_selected,
+			)
 		};
 		if let Some(slot) = slot {
 			col = col.child(self.voice_key_editor(&slot, id == selected, window, cx));
@@ -381,10 +395,11 @@ impl Screen {
 			return col.child(text(div(), theme::BODY, theme::TEXT2).child(t)).into_any_element();
 		};
 		col = col
-			.child(
-				text(div(), theme::TITLE, if f.danger { theme::ERROR } else { theme::TEXT1 })
-					.child(format!("{}{}", f.title, if f.uncertain { " (?)" } else { "" })),
-			)
+			.child(text(div(), theme::TITLE, if f.danger { theme::ERROR } else { theme::TEXT1 }).child(format!(
+				"{}{}",
+				f.title,
+				if f.uncertain { " (?)" } else { "" }
+			)))
 			.child(div().h(px(theme::XS)));
 		for line in f.describe(id).into_iter().skip(1) {
 			col = col.child(text(div(), theme::BODY, theme::TEXT2).child(line));
@@ -428,7 +443,15 @@ impl Screen {
 	}
 
 	/// A 28 px row with a dot when current (the settings keys' presets, the voice key editor).
-	pub fn line_row(&mut self, id: &str, label: &str, current: bool, dot: u32, on: Option<super::Act>, cx: &mut Context<Self>) -> Stateful<Div> {
+	pub fn line_row(
+		&mut self,
+		id: &str,
+		label: &str,
+		current: bool,
+		dot: u32,
+		on: Option<super::Act>,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
 		let sid: SharedString = id.to_string().into();
 		let enabled = on.is_some();
 		let hover = enabled && self.is_hover(&sid);
@@ -441,7 +464,11 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.when(hover, |el| el.bg(c(theme::BG2)))
 			.child(div().w(px(12.0)).flex_none().when(current, |el| el.child(pip(dot, 6.0, false))))
-			.child(text(div(), theme::BODY.weight(if current { 500 } else { 400 }), if current { theme::TEXT1 } else { theme::TEXT2 }).truncate().child(label.to_string()));
+			.child(
+				text(div(), theme::BODY.weight(if current { 500 } else { 400 }), if current { theme::TEXT1 } else { theme::TEXT2 })
+					.truncate()
+					.child(label.to_string()),
+			);
 		row = self.hoverable(row, &sid, cx);
 		if let Some(f) = on {
 			let f = Rc::clone(&f);
@@ -449,9 +476,4 @@ impl Screen {
 		}
 		row
 	}
-}
-
-#[allow(dead_code)]
-fn _t(c: Hsla) -> Div {
-	text_in(div(), theme::BODY, alpha(theme::TEXT1, c.a))
 }

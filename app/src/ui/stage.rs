@@ -105,7 +105,14 @@ impl Screen {
 			.flex()
 			.flex_col()
 			.child(strip)
-			.child(div().flex_1().min_h_0().relative().child(div().absolute().top_0().left_0().right_0().bottom(px(40.0)).child(board)).child(chord))
+			.child(
+				div()
+					.flex_1()
+					.min_h_0()
+					.relative()
+					.child(div().absolute().top_0().left_0().right_0().bottom(px(40.0)).child(board))
+					.child(chord),
+			)
 			.into_any_element()
 	}
 }

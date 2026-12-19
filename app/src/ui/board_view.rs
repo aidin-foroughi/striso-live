@@ -13,7 +13,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Bounds, Context, CursorStyle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, canvas, div};
+use gpui::{
+	AnyElement, App, Bounds, Context, CursorStyle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, canvas, div,
+};
 use striso_proto::harmony::{
 	BarryHarrisRole, ChordRole, Harmony, HarmonyKind, KeyRelation, MusicKey, TonalFunction, barry_harris_role, chord_role, degree_label,
 	key_relation, pc_of, scale_degree, solfege, tonal_function,
@@ -362,11 +364,15 @@ fn colour_of(f: &Frame, tpc: i32) -> Option<u32> {
 }
 
 fn base_look(f: &Frame, k: &KeyInfo, tpc: i32) -> Look {
-	let Some(key) = f.key.as_ref() else { return Look { rim: None, rim_w: 0.0, label: t(if k.natural() { 0.70 } else { 0.42 }), dash: false } };
+	let Some(key) = f.key.as_ref() else {
+		return Look { rim: None, rim_w: 0.0, label: t(if k.natural() { 0.70 } else { 0.42 }), dash: false };
+	};
 	let bh = barry_harris_role(Some(key), tpc);
 	match key_relation(Some(key), tpc) {
 		KeyRelation::Root => Look { rim: Some(c(theme::ACCENT)), rim_w: 1.5, label: c(theme::ACCENT), dash: false },
-		KeyRelation::RootEnharmonic => Look { rim: Some(alpha(theme::ACCENT, 0.5)), rim_w: 1.5, label: alpha(theme::ACCENT, 0.7), dash: false },
+		KeyRelation::RootEnharmonic => {
+			Look { rim: Some(alpha(theme::ACCENT, 0.5)), rim_w: 1.5, label: alpha(theme::ACCENT, 0.7), dash: false }
+		}
 		// Barry Harris: the sixth chord's tones solid, the diminished chord's dashed
 		KeyRelation::InScale if bh == Some(BarryHarrisRole::Chord) => Look { rim: Some(t(0.42)), rim_w: 1.2, label: t(0.95), dash: false },
 		KeyRelation::InScale if bh == Some(BarryHarrisRole::Dim) => Look { rim: Some(t(0.24)), rim_w: 1.0, label: t(0.68), dash: true },
@@ -383,7 +389,12 @@ fn look(f: &Frame, layout: &KeyLayout, k: &KeyInfo, fifths: i32) -> Look {
 	// a coloured rim replaces the grey one; the root keeps its accent; Barry Harris keeps its dashes
 	let root = f.key.as_ref().is_some_and(|key| tpc == key.tonic) && f.colour != KeyColour::Chord;
 	let chord = f.colour == KeyColour::Chord && f.held_chord.is_some();
-	Look { rim: Some(if root { c(theme::ACCENT) } else { alpha(col, if chord { 0.95 } else { 0.8 }) }), rim_w: 1.5, label: base.label, dash: base.dash }
+	Look {
+		rim: Some(if root { c(theme::ACCENT) } else { alpha(col, if chord { 0.95 } else { 0.8 }) }),
+		rim_w: 1.5,
+		label: base.label,
+		dash: base.dash,
+	}
 }
 
 /// Where a key's label goes: the board's size, the transposition.
@@ -596,22 +607,24 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	p.disc(lx, ly, 3.0, led);
 }
 
-/// The pressure fill: a radial gradient from the tilt point (heat at 1.2 p, at p, at p and 35 %),
-/// as concentric discs inside the key; the key's edge in the gradient's colour there.
+/// The pressure fill: a radial gradient from the tilt point (heat at 1.2 p, at p, at p and 35 %,
+/// over the key's own colour), as opaque concentric discs inside the key (so nothing compounds);
+/// the key's edge in the gradient's colour there.
 fn heat_fill(p: &mut Painter, cx: f32, cy: f32, r: f32, gx: f32, gy: f32, pr: f32) {
 	let fr = r * (0.5 + 1.2 * pr.sqrt());
 	let a = 0.25 + 0.75 * pr;
-	let (c0, c1, c2) = (heat((pr * 1.2).min(1.0), a), heat(pr, a * 0.85), heat(pr, a * 0.35));
+	let base = c(theme::BOARD_NATURAL);
+	let over = |h: u32, a: f32| lerp(base, c(h), a.clamp(0.0, 1.0));
+	let (c0, c1, c2) = (over(theme::heat((pr * 1.2).min(1.0)), a), over(theme::heat(pr), a * 0.85), over(theme::heat(pr), a * 0.35));
 	let at = |f: f32| -> Hsla {
 		let f = f.clamp(0.0, 1.0);
 		if f <= 0.6 { lerp(c0, c1, f / 0.6) } else { lerp(c1, c2, (f - 0.6) / 0.4) }
 	};
-	p.disc(cx, cy, r, c(theme::BOARD_NATURAL));
 	let off = ((gx - cx).powi(2) + (gy - cy).powi(2)).sqrt();
 	// the key's edge, seen from the tilt point: the gradient where the key's rim mostly is
 	p.disc(cx, cy, r, at((r + off * 0.5) / fr));
 	let inner = (r - off).min(fr).max(0.0);
-	let steps = 8;
+	let steps = 14;
 	for i in (1..=steps).rev() {
 		let rr = inner * i as f32 / steps as f32;
 		p.disc(gx, gy, rr, at(rr / fr));
@@ -772,7 +785,8 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo
 		if k.id == selected {
 			p.circle(cx, cy, r + 3.0, 2.0, c(theme::ACCENT));
 		}
-		let text = format!("{}{}", if current_tuning { tuning_short.as_str() } else { f.short.as_str() }, if f.uncertain { "?" } else { "" });
+		let text =
+			format!("{}{}", if current_tuning { tuning_short.as_str() } else { f.short.as_str() }, if f.uncertain { "?" } else { "" });
 		let n = text.chars().count();
 		let k_size = if n > 5 {
 			0.4
@@ -794,7 +808,15 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo
 			} else {
 				String::new()
 			};
-			p.text(&cut(&sub, 11), (cx, cy + r * 0.38), (r * 0.3).max(9.0).round(), c(if v.count > 0 { theme::TEXT2 } else { theme::TEXT3 }), 400, 0, 0);
+			p.text(
+				&cut(&sub, 11),
+				(cx, cy + r * 0.38),
+				(r * 0.3).max(9.0).round(),
+				c(if v.count > 0 { theme::TEXT2 } else { theme::TEXT3 }),
+				400,
+				0,
+				0,
+			);
 		}
 	}
 	// the button to hold
@@ -900,7 +922,15 @@ impl Screen {
 					p.rrect(mid.min(mid + v * bw2 / 2.0), y - 2.0, mid.max(mid + v * bw2 / 2.0), y + 2.0, 2.0, c(theme::TEXT1));
 				}
 				let gtext = if has { format!("{:.2} g", m.abs) } else { "no data".to_string() };
-				p.text(&gtext, (x0, oy + 10.0 + 3.0 * 18.0), theme::SMALL.size, c(if has { theme::TEXT2 } else { theme::TEXT3 }), 400, -1, 0);
+				p.text(
+					&gtext,
+					(x0, oy + 10.0 + 3.0 * 18.0),
+					theme::SMALL.size,
+					c(if has { theme::TEXT2 } else { theme::TEXT3 }),
+					400,
+					-1,
+					0,
+				);
 			},
 		)
 		.size_full()

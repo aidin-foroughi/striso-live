@@ -40,13 +40,23 @@ impl Screen {
 			let st = ctl.st();
 			(st.preset_busy, st.last_open.as_ref().map(|o| o.preset.id))
 		};
-		let mut col = div().id("board-presets").flex().flex_col().child(div().h(px(theme::XL))).child(micro("On the Striso", theme::TEXT3)).child(div().h(px(theme::XS)));
+		let mut col = div()
+			.id("board-presets")
+			.flex()
+			.flex_col()
+			.child(div().h(px(theme::XL)))
+			.child(micro("On the Striso", theme::TEXT3))
+			.child(div().h(px(theme::XS)));
 		if mine.is_empty() {
 			col = col.child(empty_note("Presets you save on the Striso appear here.").py(px(theme::XS)));
 		}
 		for p in mine {
 			let id = p.id;
-			let tooltip = [Some(p.title.clone()), p.description.clone(), p.version.as_ref().map(|v| format!("saved with {v}"))].into_iter().flatten().collect::<Vec<_>>().join("\n");
+			let tooltip = [Some(p.title.clone()), p.description.clone(), p.version.as_ref().map(|v| format!("saved with {v}"))]
+				.into_iter()
+				.flatten()
+				.collect::<Vec<_>>()
+				.join("\n");
 			let pp = p.clone();
 			let pm = p.clone();
 			let row = self.list_row(
@@ -159,12 +169,18 @@ impl Screen {
 		self.open_dialog(Dialog {
 			id: "preset-delete".into(),
 			title: format!("Delete \"{}\" from the Striso?", p.title),
-			body: Rc::new(|_, _, _| text(div(), theme::BODY, theme::TEXT2).child("It is gone from the board. Share it first to keep a copy.").into_any_element()),
+			body: Rc::new(|_, _, _| {
+				text(div(), theme::BODY, theme::TEXT2).child("It is gone from the board. Share it first to keep a copy.").into_any_element()
+			}),
 			actions: vec![
-				("Cancel".into(), false, act(|s, _, cx| {
-					s.close_dialog();
-					cx.notify();
-				})),
+				(
+					"Cancel".into(),
+					false,
+					act(|s, _, cx| {
+						s.close_dialog();
+						cx.notify();
+					}),
+				),
 				(
 					"Delete".into(),
 					true,
@@ -240,17 +256,26 @@ impl Screen {
 				let title = s.text_field("preset-title", "", "Title", |t| t, cx);
 				let desc = s.text_field("preset-description", "", "Description (optional)", |t| t, cx);
 				let (t, d) = (title.read(cx).content.clone(), desc.read(cx).content.clone());
-				let mut col = div().flex().flex_col().child(div().id("preset-title").child(title)).child(div().h(px(theme::S))).child(div().id("preset-description").child(desc));
+				let mut col = div()
+					.flex()
+					.flex_col()
+					.child(div().id("preset-title").child(title))
+					.child(div().h(px(theme::S)))
+					.child(div().id("preset-description").child(desc));
 				if let Some(problem) = AppController::preset_fields_problem(&t, &d) {
 					col = col.child(text(div(), theme::SMALL, theme::ERROR).id("preset-problem").mt(px(theme::S)).child(problem));
 				}
 				col.into_any_element()
 			}),
 			actions: vec![
-				("Cancel".into(), false, act(|s, _, cx| {
-					s.close_dialog();
-					cx.notify();
-				})),
+				(
+					"Cancel".into(),
+					false,
+					act(|s, _, cx| {
+						s.close_dialog();
+						cx.notify();
+					}),
+				),
 				("Save".into(), true, Some(save)),
 			],
 			width: 460.0,
@@ -265,15 +290,18 @@ impl Screen {
 	/// Preset files dropped on the window are installed on the Striso: `root` takes the drop and
 	/// shows the drop note while files are over it.
 	pub fn preset_drop_target(&mut self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-		root.drag_over::<ExternalPaths>(|style, _, _, _| style.bg(alpha(theme::BG0, 0.72))).on_drop(cx.listener(|s: &mut Screen, paths: &ExternalPaths, _, cx| {
-			let files: Vec<PathBuf> = paths.paths().iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).cloned().collect();
-			if files.is_empty() {
-				s.ctl.toast("Drop preset files (.json) to install them on the Striso", "warn");
-			} else {
-				install_all(s.ctl.clone(), files);
-			}
-			cx.notify();
-		}))
+		root.drag_over::<ExternalPaths>(|style, _, _, _| style.bg(alpha(theme::BG0, 0.72))).on_drop(cx.listener(
+			|s: &mut Screen, paths: &ExternalPaths, _, cx| {
+				let files: Vec<PathBuf> =
+					paths.paths().iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))).cloned().collect();
+				if files.is_empty() {
+					s.ctl.toast("Drop preset files (.json) to install them on the Striso", "warn");
+				} else {
+					install_all(s.ctl.clone(), files);
+				}
+				cx.notify();
+			},
+		))
 	}
 }
 
@@ -296,7 +324,8 @@ fn install_all(ctl: std::rc::Rc<AppController>, paths: Vec<PathBuf>) {
 
 /// The user's documents folder (where Share… starts), else the home folder.
 fn dirs_documents() -> PathBuf {
-	let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+	let home =
+		std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
 	let docs = home.join("Documents");
 	if docs.is_dir() { docs } else { home }
 }

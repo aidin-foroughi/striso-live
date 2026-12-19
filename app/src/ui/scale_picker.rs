@@ -25,7 +25,9 @@ pub fn scale_matches(id: &str, q: &str) -> bool {
 		return true;
 	}
 	let Some(s) = scale_def(id) else { return false };
-	s.label.to_lowercase().contains(&q) || s.key.to_lowercase().contains(&q) || scale_formula(id).replace('♭', "b").replace('♯', "#").contains(&q)
+	s.label.to_lowercase().contains(&q)
+		|| s.key.to_lowercase().contains(&q)
+		|| scale_formula(id).replace('♭', "b").replace('♯', "#").contains(&q)
 }
 
 /// The scales a search finds, in the groups' order, each once.
@@ -47,6 +49,7 @@ impl Screen {
 		let mut face = div()
 			.id(ElementId::Name(sid.clone()))
 			.relative()
+			.child(self.mark(MENU))
 			.h(px(theme::CONTROL))
 			.w(px(180.0))
 			.pl(px(theme::S + 2.0))
@@ -58,7 +61,7 @@ impl Screen {
 			.rounded(px(theme::RADIUS_SMALL))
 			.bg(c(if hover { theme::BG3 } else { theme::BG2 }))
 			.cursor_pointer()
-			.child(text(div(), theme::BODY, theme::TEXT1).flex_1().min_w_0().truncate().child(scale_label(value)))
+			.child(text(div(), theme::BODY, theme::TEXT1).flex_shrink(1.0).min_w_0().truncate().child(scale_label(value)))
 			.child(icons::icon(Icon::ChevronDown, theme::TEXT3, 16.0))
 			.on_click(cx.listener(|s: &mut Screen, _, _, cx| {
 				let id: SharedString = MENU.into();
@@ -170,6 +173,8 @@ impl Screen {
 		let label = scale_label(id);
 		let mut row = div()
 			.id(ElementId::Name(sid.clone()))
+			.relative()
+			.child(self.mark(&sid))
 			.h(px(theme::ROW))
 			.px(px(theme::M))
 			.flex()
