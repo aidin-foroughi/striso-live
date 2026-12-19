@@ -101,7 +101,7 @@ impl Drop for Shot {
 impl Shot {
 	/// `ms` of real time: the controller and the board run, then a frame is drawn
 	pub fn pump(&mut self, ms: u64) {
-		let end = Instant::now() + Duration::from_millis(ms);
+		let end = Instant::now() + Duration::from_millis(ms * slow());
 		let mut last = Instant::now();
 		loop {
 			// (GPUI's own timers, on its test clock, keep pace with real time)
@@ -310,6 +310,12 @@ impl Shot {
 			c.dot() == striso_live::controller::Dot::Virtual && !c.st().lists_loading && !c.params(3).is_empty()
 		});
 	}
+}
+
+/// How much longer real time is given on GitHub's hosted runners (3x: their Macs are slow enough
+/// for a board's reply to miss a wait made for this PC's); 1 elsewhere.
+pub fn slow() -> u64 {
+	if std::env::var_os("GITHUB_ACTIONS").is_some() { 3 } else { 1 }
 }
 
 pub fn os() -> &'static str {
