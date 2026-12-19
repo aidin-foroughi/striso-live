@@ -1,0 +1,719 @@
+//! The session: drives the state machine, opens the mode's Board, keeps it (lost, reboot,
+//! reconnect) and ends everything on Disconnect (docs/architecture.md). The domain logic above it
+//! (voices, parameters, tuning) gets the board through [`SessionHost`] and never touches USB, the
+//! virtual library or the timers here.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use futures::future::LocalBoxFuture;
+use striso_proto::rt::{Rt, Subscription, Task};
+use striso_proto::{Transport, UsbError, UsbErrorCode};
+
+use super::board::{Board, StrisoBoard};
+use super::machine::{FailEv, FailKind, IdleWhy, Mode, SessionEvent, SessionMachine, SessionState};
+use super::resources::{Res, Resources};
+use crate::store::Store;
+
+/// What a USB probe found: whether a Striso is on USB, and where.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+	pub present: bool,
+	pub at: String,
+}
+
+/// USB as the app sees it (nusb in the app, a fake in tests).
+pub trait UsbBackend {
+	fn probe(&self) -> LocalBoxFuture<'static, Result<Probe, String>>;
+	fn transport(&self) -> Rc<dyn Transport>;
+	fn dispose(&self) -> LocalBoxFuture<'static, ()>;
+}
+
+/// Where the virtual Striso comes from (the striso_virtual library). It keeps one instrument across
+/// a reboot (Save, a reset) and lets it go on [`VirtualRuntime::stop`].
+pub trait VirtualRuntime {
+	/// A Board for the instrument: the running one again (after a reboot), else a new one. A
+	/// [`VirtualError`] when the library is missing or refused.
+	fn open(&self) -> LocalBoxFuture<'static, Result<Rc<dyn Board>, VirtualError>>;
+
+	/// The instrument may restart by itself (a reset): true once it is back on its USB.
+	fn wait_back(&self) -> LocalBoxFuture<'static, bool>;
+
+	/// The instrument and everything it holds (its output source, MIDI) go.
+	fn stop(&self) -> LocalBoxFuture<'static, ()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VirtualError(pub String);
+
+impl fmt::Display for VirtualError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0)
+	}
+}
+
+/// What the session asks of the app.
+pub trait SessionHost {
+	fn note(&self, text: &str, error: bool);
+	fn say(&self, text: &str, info: bool);
+	fn clear_banner(&self);
+
+	/// The board answers: read what the UI needs (version, capabilities, voices). None when it may
+	/// go live, else why not.
+	fn board_up(&self, board: Rc<dyn Board>, current: Rc<dyn Fn() -> bool>) -> LocalBoxFuture<'static, Option<FailEv>>;
+
+	/// The board is live: start what keeps the UI in step (the host's pollers go through
+	/// [`Session::every`]).
+	fn board_live(&self, board: Rc<dyn Board>);
+
+	/// The board is gone (any reason): forget everything it said.
+	fn board_down(&self);
+
+	/// The state changed.
+	fn session_changed(&self);
+
+	/// What runs changed (the status shows it; nothing to route).
+	fn resources_changed(&self);
+}
+
+pub const RECONNECT_DELAY: Duration = Duration::from_millis(4000);
+const BUSY_RETRY: Duration = Duration::from_millis(3000);
+const BUSY_WINDOW: Duration = Duration::from_millis(30000);
+const INTENT_KEY: &str = "usbIntent";
+const VIRTUAL_KEY: &str = "virtualOn";
+
+#[derive(Default)]
+struct Inner {
+	board: Option<Rc<dyn Board>>,
+	last_present: Option<bool>,
+	presence: Option<Task<()>>,
+	due: Option<Task<()>>,
+	busy_until: Option<Duration>,
+	timers: BTreeMap<String, Task<()>>,
+	polling: bool,
+	disposed: bool,
+	/// a new one for every board
+	generation: u64,
+	closed: Option<Subscription>,
+}
+
+pub struct Session {
+	pub machine: SessionMachine,
+	pub resources: Rc<Resources>,
+	host: Weak<dyn SessionHost>,
+	pub store: Rc<Store>,
+	pub usb: Option<Rc<dyn UsbBackend>>,
+	pub virtual_rt: Option<Rc<dyn VirtualRuntime>>,
+	rt: Rt,
+	me: Weak<Session>,
+	inner: RefCell<Inner>,
+	_subs: Vec<Subscription>,
+}
+
+impl Session {
+	pub fn new(
+		rt: Rt,
+		host: Weak<dyn SessionHost>,
+		store: Rc<Store>,
+		usb: Option<Rc<dyn UsbBackend>>,
+		virtual_rt: Option<Rc<dyn VirtualRuntime>>,
+	) -> Rc<Self> {
+		Rc::new_cyclic(|me: &Weak<Session>| {
+			let machine = SessionMachine::default();
+			let resources = Rc::new(Resources::new());
+			let w = me.clone();
+			let s1 = machine.listen(move |t| {
+				let Some(s) = w.upgrade() else { return };
+				let Some(h) = s.host.upgrade() else { return };
+				if !t.accepted {
+					h.note(&format!("session: refused {}", t.refused.as_deref().unwrap_or("")), false);
+					return;
+				}
+				if t.from != t.to {
+					h.note(&format!("session: {} -> {}", t.from, t.to), false);
+				}
+				s.schedule_presence();
+				h.session_changed();
+			});
+			let hw = host.clone();
+			let s2 = resources.changed.listen(move |_| {
+				if let Some(h) = hw.upgrade() {
+					h.resources_changed();
+				}
+			});
+			Session { machine, resources, host, store, usb, virtual_rt, rt, me: me.clone(), inner: RefCell::new(Inner::default()), _subs: vec![s1, s2] }
+		})
+	}
+
+	fn host(&self) -> Option<Rc<dyn SessionHost>> {
+		self.host.upgrade()
+	}
+
+	fn me(&self) -> Rc<Session> {
+		self.me.upgrade().expect("the session")
+	}
+
+	fn note(&self, t: &str, error: bool) {
+		if let Some(h) = self.host() {
+			h.note(t, error);
+		}
+	}
+
+	pub fn state(&self) -> SessionState {
+		self.machine.state()
+	}
+
+	pub fn board(&self) -> Option<Rc<dyn Board>> {
+		self.inner.borrow().board.clone()
+	}
+
+	/// The console of the board being connected or live.
+	pub fn client(&self) -> Option<Rc<striso_proto::client::StrisoClient>> {
+		self.board().map(|b| b.client())
+	}
+
+	pub fn mode(&self) -> Option<Mode> {
+		self.state().mode()
+	}
+
+	/// A Striso is on USB, from the last probe (None: never probed).
+	pub fn last_present(&self) -> Option<bool> {
+		self.inner.borrow().last_present
+	}
+
+	/// What the user left the Striso as: "connected", "off" or None (never chosen).
+	pub fn intent(&self) -> Option<String> {
+		self.store.get_str(INTENT_KEY)
+	}
+
+	pub fn set_intent(&self, v: &str) {
+		self.store.set(INTENT_KEY, v);
+	}
+
+	pub fn virtual_wanted(&self) -> bool {
+		self.store.get_bool(VIRTUAL_KEY).unwrap_or(false)
+	}
+
+	pub fn waiting(&self) -> bool {
+		self.state().is_waiting()
+	}
+
+	fn disposed(&self) -> bool {
+		self.inner.borrow().disposed
+	}
+
+	// ------------------------------------------------------------------------------------- start
+
+	/// At start: Virtual again when it was left on, else the Striso when it is on USB, unless the
+	/// user let go of it (Disconnect) the last time.
+	pub async fn start(&self, virtual_first: bool) {
+		if virtual_first || (self.virtual_wanted() && self.virtual_rt.is_some()) {
+			self.connect(Mode::Virtual, false).await;
+			return;
+		}
+		if self.usb.is_none() {
+			return;
+		}
+		let p = self.probe().await;
+		self.inner.borrow_mut().last_present = Some(p);
+		if !self.state().is_idle() {
+			return; // something started meanwhile (a click)
+		}
+		let intent = self.intent();
+		if p && intent.as_deref() != Some("off") {
+			self.note("Striso found at start: connecting", false);
+			let me = self.me();
+			self.rt
+				.spawn(async move {
+					me.connect(Mode::Striso, true).await;
+				})
+				.detach();
+			return;
+		}
+		if intent.as_deref() == Some("off") {
+			self.machine.on(SessionEvent::Disconnect(IdleWhy::User)); // the status says how to come back
+		}
+		self.schedule_presence();
+		if let Some(h) = self.host() {
+			h.session_changed();
+		}
+	}
+
+	async fn probe(&self) -> bool {
+		let Some(u) = self.usb.clone() else { return false };
+		match u.probe().await {
+			Ok(p) => p.present,
+			Err(e) => {
+				self.note(&format!("USB: {e}"), true);
+				false
+			}
+		}
+	}
+
+	// ----------------------------------------------------------------------------- presence poll
+
+	/// The presence poll runs only while nothing plays and it serves something: a Striso that
+	/// appears connects by itself (docs/flows.md 4). Never after Disconnect (the user let go of the
+	/// board), never while a session runs.
+	fn wants_presence(&self) -> bool {
+		if self.disposed() || self.usb.is_none() {
+			return false;
+		}
+		match self.state() {
+			SessionState::Idle { why: IdleWhy::User | IdleWhy::ModeSwitch, .. } => return false,
+			SessionState::Idle { .. } | SessionState::Failed { mode: Mode::Striso, .. } => {}
+			_ => return false,
+		}
+		self.intent().as_deref() != Some("off")
+	}
+
+	fn schedule_presence(&self) {
+		let want = self.wants_presence();
+		let has = self.inner.borrow().presence.is_some();
+		if want && !has {
+			let w = self.me.clone();
+			let t = self.rt.periodic(Duration::from_secs(1), move || {
+				if let Some(s) = w.upgrade() {
+					let s2 = s.clone();
+					s.rt.spawn(async move { s2.poll().await }).detach();
+				}
+			});
+			self.inner.borrow_mut().presence = Some(t);
+			self.resources.up(Res::PRESENCE, "every 1 s");
+		} else if !want && has {
+			let t = self.inner.borrow_mut().presence.take();
+			drop(t);
+			self.resources.down(Res::PRESENCE);
+		}
+	}
+
+	async fn poll(&self) {
+		if self.inner.borrow().polling || !self.wants_presence() {
+			return;
+		}
+		self.inner.borrow_mut().polling = true;
+		let p = self.probe().await;
+		let was = {
+			let mut i = self.inner.borrow_mut();
+			i.polling = false;
+			std::mem::replace(&mut i.last_present, Some(p))
+		};
+		if was != Some(p)
+			&& let Some(h) = self.host()
+		{
+			h.session_changed();
+		}
+		if !self.wants_presence() {
+			return;
+		}
+		if p && was == Some(false) {
+			self.wait("Striso plugged in", RECONNECT_DELAY);
+		}
+	}
+
+	/// A connect of the Striso is due after `after` (Waiting).
+	fn wait(&self, why: &str, after: Duration) {
+		let now = self.rt.now();
+		{
+			let mut i = self.inner.borrow_mut();
+			i.due = None;
+			if i.busy_until.is_none() {
+				i.busy_until = Some(now + after + BUSY_WINDOW);
+			}
+		}
+		if !self.machine.on(SessionEvent::Wait { mode: Mode::Striso, why: why.into(), at: now + after }).accepted {
+			return;
+		}
+		self.note(&format!("{why}: connecting in {} s", after.as_millis() as f64 / 1000.0), false);
+		self.resources.up(Res::RECONNECT, why);
+		let w = self.me.clone();
+		let t = self.rt.timer(after, move || {
+			let Some(s) = w.upgrade() else { return };
+			s.inner.borrow_mut().due.take().map(Task::detach);
+			s.resources.down(Res::RECONNECT);
+			if s.state().is_waiting() {
+				let s2 = s.clone();
+				s.rt
+					.spawn(async move {
+						s2.connect(Mode::Striso, true).await;
+					})
+					.detach();
+			}
+		});
+		self.inner.borrow_mut().due = Some(t);
+	}
+
+	fn cancel_due(&self) {
+		let t = self.inner.borrow_mut().due.take();
+		drop(t);
+		self.resources.down(Res::RECONNECT);
+	}
+
+	// ----------------------------------------------------------------------------------- connect
+
+	/// The session's generation is still `g` (no other board, not disposed).
+	fn is_current(&self, g: u64) -> bool {
+		let i = self.inner.borrow();
+		i.generation == g && !i.disposed
+	}
+
+	/// Connects `m`; another mode running is ended first (a full teardown). Returns true when live.
+	pub async fn connect(&self, m: Mode, quiet: bool) -> bool {
+		let s = self.state();
+		if s.is_connecting() {
+			return false;
+		}
+		if s.live() && s.mode() == Some(m) {
+			return true;
+		}
+		if s.live() || matches!(&s, SessionState::Rebooting { mode, .. } if *mode != m) {
+			self.disconnect(IdleWhy::ModeSwitch).await;
+		}
+		if !quiet {
+			self.inner.borrow_mut().busy_until = None;
+		}
+		let reboot = match &s {
+			SessionState::Rebooting { why, .. } => Some(why.clone()),
+			_ => None,
+		};
+		if !self.machine.on(SessionEvent::Connect { mode: m, quiet }).accepted {
+			return false;
+		}
+		// a reboot's connect that does not get the board yet stays in the reboot (comeBack tries again)
+		let fail = |f: FailEv| -> bool {
+			if let Some(r) = &reboot {
+				self.machine.on(SessionEvent::Reboot(r.clone()));
+				return false;
+			}
+			self.fail(f)
+		};
+
+		self.cancel_due();
+		if let Some(h) = self.host() {
+			h.clear_banner();
+		}
+		let generation = {
+			let mut i = self.inner.borrow_mut();
+			i.generation += 1;
+			i.generation
+		};
+
+		// the board
+		let b: Rc<dyn Board> = if m == Mode::Striso {
+			let Some(usb) = self.usb.clone() else {
+				return fail(FailEv::new(FailKind::NoUsb, "USB is switched off in this run (--no-usb). Play the virtual Striso instead."));
+			};
+			self.machine.on(SessionEvent::Step("looking for the Striso".into()));
+			let p = self.probe().await;
+			if !self.is_current(generation) {
+				return false;
+			}
+			self.inner.borrow_mut().last_present = Some(p);
+			if !p {
+				if quiet && reboot.is_none() {
+					self.machine.on(SessionEvent::Lost { unplugged: true, note: None });
+					return false;
+				}
+				return fail(FailEv::new(FailKind::NotFound, "No Striso on USB."));
+			}
+			Rc::new(StrisoBoard::new(&self.rt, usb.transport()))
+		} else {
+			let Some(v) = self.virtual_rt.clone() else {
+				return fail(FailEv::new(FailKind::Library, "The virtual Striso is not available in this run."));
+			};
+			self.machine.on(SessionEvent::Step("starting the virtual Striso".into()));
+			let b = match v.open().await {
+				Ok(b) => b,
+				Err(e) => return fail(FailEv::new(FailKind::Library, e.0)),
+			};
+			if !self.is_current(generation) {
+				v.stop().await;
+				return false;
+			}
+			b
+		};
+
+		// the console
+		self.machine.on(SessionEvent::Step("opening".into()));
+		if let Err(e) = b.open().await {
+			if !self.is_current(generation) {
+				return false;
+			}
+			let busy = matches!(e.code, UsbErrorCode::Busy | UsbErrorCode::Denied);
+			if busy && reboot.is_some() {
+				return fail(FailEv::new(FailKind::Busy, e.message));
+			}
+			let busy_until = self.inner.borrow().busy_until;
+			if busy && quiet && busy_until.is_some_and(|u| self.rt.now() + BUSY_RETRY < u) {
+				self.note(&format!("board busy: {e}"), false);
+				self.wait("Board busy (being updated?)", BUSY_RETRY);
+				return false;
+			}
+			self.inner.borrow_mut().busy_until = None;
+			let kind = if busy {
+				FailKind::Busy
+			} else if e.code == UsbErrorCode::NoDriver {
+				FailKind::NoDriver
+			} else {
+				FailKind::Other
+			};
+			if reboot.is_some() {
+				return fail(FailEv::new(kind, e.message));
+			}
+			if m == Mode::Virtual
+				&& let Some(v) = &self.virtual_rt
+			{
+				v.stop().await;
+			}
+			return self.fail(FailEv::new(kind, e.message));
+		}
+		self.inner.borrow_mut().busy_until = None;
+		if !self.is_current(generation) {
+			b.close().await;
+			return false;
+		}
+		self.inner.borrow_mut().board = Some(b.clone());
+		self.resources.up(Res::CONSOLE, &b.label());
+		{
+			let w = self.me.clone();
+			let wb = Rc::downgrade(&b);
+			let sub = b.client().closed.listen(move |reason: &Option<UsbError>| {
+				if let (Some(s), Some(b)) = (w.upgrade(), wb.upgrade()) {
+					s.on_closed(&b, reason.clone());
+				}
+			});
+			self.inner.borrow_mut().closed = Some(sub);
+		}
+
+		self.machine.on(SessionEvent::Step("reading the board".into()));
+		let f = match self.host() {
+			None => None,
+			Some(h) => {
+				let w = self.me.clone();
+				let wb = Rc::downgrade(&b);
+				let current: Rc<dyn Fn() -> bool> = Rc::new(move || {
+					let (Some(s), Some(b)) = (w.upgrade(), wb.upgrade()) else { return false };
+					s.is_current(generation) && s.board().is_some_and(|x| Rc::ptr_eq(&x, &b))
+				});
+				h.board_up(b.clone(), current).await
+			}
+		};
+		if !self.is_current(generation) || !self.board().is_some_and(|x| Rc::ptr_eq(&x, &b)) {
+			return false;
+		}
+		if f.is_some() || !b.client().is_open() {
+			self.end().await;
+			return fail(f.unwrap_or_else(|| FailEv::new(FailKind::Other, "The board went away while connecting.")));
+		}
+		if !self.machine.on(SessionEvent::Ready).accepted {
+			return false;
+		}
+		if m == Mode::Striso {
+			self.set_intent("connected");
+			self.inner.borrow_mut().last_present = Some(true);
+		}
+		self.store.set(VIRTUAL_KEY, m == Mode::Virtual);
+		if let Some(h) = self.host() {
+			h.board_live(b);
+		}
+		true
+	}
+
+	/// The session failed: the state carries the kind and the message; the host shows the problem
+	/// and its fix from the state (docs/flows.md 7).
+	fn fail(&self, f: FailEv) -> bool {
+		self.machine.on(SessionEvent::Fail(f));
+		false
+	}
+
+	// -------------------------------------------------------------------------------- disconnect
+
+	/// Ends the whole session: the console, the stream, every poller, the virtual instrument and its
+	/// sound. `why` User (Disconnect): the Striso stays away until it is connected again by hand;
+	/// Stopped (Stop, Virtual): nothing plays, the Striso's standing is untouched.
+	pub async fn disconnect(&self, why: IdleWhy) {
+		if why == IdleWhy::User {
+			let s = self.state();
+			if s.mode() == Some(Mode::Striso) || s.is_waiting() {
+				self.set_intent("off");
+			}
+			self.store.set(VIRTUAL_KEY, false);
+		} else if why == IdleWhy::Stopped {
+			self.store.set(VIRTUAL_KEY, false);
+		}
+		self.cancel_due();
+		{
+			let mut i = self.inner.borrow_mut();
+			i.busy_until = None;
+			i.generation += 1;
+		}
+		self.machine.on(SessionEvent::Disconnect(why));
+		self.end().await;
+		if let Some(v) = self.virtual_rt.clone() {
+			v.stop().await;
+		}
+		self.resources.down(Res::VIRTUAL_BOARD);
+		if let Some(h) = self.host() {
+			h.session_changed();
+		}
+	}
+
+	/// Lets go of the board: pollers, the console. The state is the caller's.
+	async fn end(&self) {
+		let (timers, b, closed) = {
+			let mut i = self.inner.borrow_mut();
+			(std::mem::take(&mut i.timers), i.board.take(), i.closed.take())
+		};
+		for n in timers.keys() {
+			self.resources.down(n);
+		}
+		drop(timers);
+		drop(closed);
+		if let Some(h) = self.host() {
+			h.board_down();
+		}
+		if let Some(b) = b {
+			b.close().await;
+		}
+		self.resources.down(Res::CONSOLE);
+		self.resources.down(Res::STREAM);
+	}
+
+	fn on_closed(&self, b: &Rc<dyn Board>, reason: Option<UsbError>) {
+		let Some(reason) = reason else { return };
+		if !self.board().is_some_and(|x| Rc::ptr_eq(&x, b)) {
+			return;
+		}
+		let s = self.state();
+		let me = self.me();
+		self.rt.spawn(async move { me.end().await }).detach();
+		if s.is_rebooting() {
+			return; // expected
+		}
+		let unplugged = reason.code == UsbErrorCode::Unplugged;
+		let auto = b.caps().usb && self.intent().as_deref() == Some("connected");
+		if b.caps().usb {
+			if unplugged {
+				self.inner.borrow_mut().last_present = Some(false);
+			}
+			self.machine.on(SessionEvent::Lost { unplugged, note: Some(reason.message.clone()) });
+			let h = self.host();
+			if unplugged {
+				if let Some(h) = h {
+					h.say(
+						if auto {
+							"The Striso was unplugged. It reconnects by itself a few seconds after it is back."
+						} else {
+							"The Striso was unplugged."
+						},
+						true,
+					);
+				}
+			} else {
+				if let Some(h) = h {
+					h.say(&reason.message, false);
+				}
+				if auto {
+					self.wait("connection lost", RECONNECT_DELAY);
+				}
+			}
+		} else {
+			// a board on this computer restarted (a reset): it comes back by itself
+			self.machine.on(SessionEvent::Reboot("reset".into()));
+			let me = self.me();
+			self.rt.spawn(async move { me.come_back_virtual().await }).detach();
+		}
+	}
+
+	async fn come_back_virtual(&self) {
+		let Some(v) = self.virtual_rt.clone() else { return };
+		if v.wait_back().await && self.state().is_rebooting() {
+			self.connect(Mode::Virtual, true).await;
+		} else if self.state().is_rebooting() {
+			self.fail(FailEv::new(FailKind::Other, "The virtual Striso did not come back after its restart."));
+		}
+	}
+
+	// ------------------------------------------------------------------------------------ reboots
+
+	/// The board goes away on purpose (Save to Striso): the session waits in Rebooting and lets go
+	/// of the console; [`Session::come_back`] connects again.
+	pub async fn begin_reboot(&self, why: &str) {
+		self.machine.on(SessionEvent::Reboot(why.into()));
+		self.cancel_due();
+		self.inner.borrow_mut().generation += 1;
+		self.end().await;
+	}
+
+	/// After a reboot: the same mode again (the Striso: up to 40 s for it to be back on USB).
+	pub async fn come_back(&self) -> bool {
+		let s = self.state();
+		let SessionState::Rebooting { mode, .. } = s else { return false };
+		if mode == Mode::Virtual {
+			let back = match self.virtual_rt.clone() {
+				Some(v) => v.wait_back().await,
+				None => false,
+			};
+			if !back {
+				return self.fail(FailEv::new(FailKind::Other, "The virtual Striso did not come back after its restart."));
+			}
+			return self.connect(Mode::Virtual, true).await;
+		}
+		let t0 = self.rt.now();
+		while self.rt.now() - t0 < Duration::from_secs(40) && !self.disposed() && self.state().is_rebooting() {
+			if self.usb.is_some() && self.probe().await {
+				if self.connect(Mode::Striso, true).await {
+					return true;
+				}
+				if !self.state().is_rebooting() {
+					return false;
+				}
+			}
+			self.rt.sleep(Duration::from_millis(1500)).await;
+		}
+		if self.state().is_rebooting() {
+			self.fail(FailEv::new(FailKind::NotFound, "Saved, but the Striso did not come back."));
+		}
+		false
+	}
+
+	// ----------------------------------------------------------------------------------- pollers
+
+	/// A periodic job of this board's session, named for the resources: it ends with the session.
+	pub fn every(&self, name: &str, d: Duration, f: impl FnMut() + 'static, what: &str) {
+		let t = self.rt.periodic(d, f);
+		let old = self.inner.borrow_mut().timers.insert(name.to_string(), t);
+		drop(old);
+		self.resources.up(name, &if what.is_empty() { format!("every {} ms", d.as_millis()) } else { what.to_string() });
+	}
+
+	pub fn stop_every(&self, name: &str) {
+		let t = self.inner.borrow_mut().timers.remove(name);
+		drop(t);
+		self.resources.down(name);
+	}
+
+	pub fn runs(&self, name: &str) -> bool {
+		self.inner.borrow().timers.contains_key(name)
+	}
+
+	// ----------------------------------------------------------------------------------- the end
+
+	pub async fn dispose(&self) {
+		let p = {
+			let mut i = self.inner.borrow_mut();
+			i.disposed = true;
+			i.generation += 1;
+			i.presence.take()
+		};
+		self.cancel_due();
+		drop(p);
+		self.resources.down(Res::PRESENCE);
+		self.end().await;
+		if let Some(v) = self.virtual_rt.clone() {
+			v.stop().await;
+		}
+	}
+}

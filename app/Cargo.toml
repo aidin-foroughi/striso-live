@@ -16,6 +16,10 @@ gpui_platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true
+regex.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
 
 # macOS: the shaders compiled when the renderer starts (no Xcode needed to build, only its command
 # line tools)
@@ -23,6 +27,7 @@ image.workspace = true
 gpui_platform = { workspace = true, features = ["runtime_shaders"] }
 
 [dev-dependencies]
+tempfile = "3"
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 
