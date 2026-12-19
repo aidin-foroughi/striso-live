@@ -10,7 +10,10 @@
 # crates/striso-virtual's (the client, save, reset, audio) and the app's (its controller on Virtual
 # and as the USB Striso; the screens on Virtual against their goldens).
 # Needs gh signed in (GH_TOKEN on GitHub).
-# Usage: [FIRMWARE_TAG=<tag> | FIRMWARE_COMMIT=<sha>] ci/virtual.sh
+# Usage: [FIRMWARE_TAG=<tag> | FIRMWARE_COMMIT=<sha> | FIRMWARE_ZIP=<path>] ci/virtual.sh
+#   FIRMWARE_ZIP: a striso_virtual zip on this machine (a firmware commit's local CI, before it is
+#   pushed: the app checked against it first), its source fetched by its commit from
+#   FIRMWARE_SOURCE (a local firmware repository that has the commit)
 . "$(dirname "$0")/lib.sh"
 need gh jq git cargo rustup cmake
 case "$os" in
@@ -22,7 +25,10 @@ dir="$tmp/striso_virtual"
 rm -rf "$dir" && mkdir -p "$dir"
 (
   cd "$dir"
-  if [ -n "${FIRMWARE_TAG:-}" ]; then
+  if [ -n "${FIRMWARE_ZIP:-}" ]; then
+    [ -f "$FIRMWARE_ZIP" ] || { echo "ci: no $FIRMWARE_ZIP" >&2; exit 1; }
+    cp "$FIRMWARE_ZIP" .
+  elif [ -n "${FIRMWARE_TAG:-}" ]; then
     zip="striso_virtual-$FIRMWARE_TAG-$platform.zip"
     gh release download "$FIRMWARE_TAG" --repo "$FIRMWARE_REPO" --pattern "$zip" --pattern SHA256SUMS
     # Git Bash has sha256sum, macOS shasum (and lately sha256sum)

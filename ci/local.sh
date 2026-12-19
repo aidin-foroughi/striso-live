@@ -19,6 +19,9 @@
 #   jobs: app-windows app-macos app-linux virtual-windows virtual-macos (default: these five)
 #         release-windows release-macos (the release workflow's builds; by name, or when HEAD is
 #         tagged v*); the release job itself publishes, so it runs only on GitHub
+#   The virtual jobs take ci/virtual.sh's FIRMWARE_TAG, FIRMWARE_COMMIT, FIRMWARE_ZIP and
+#   FIRMWARE_SOURCE (a firmware commit not pushed yet: its local CI's zip and a repository that
+#   has it); the Mac's job gets FIRMWARE_ZIP_MAC and FIRMWARE_SOURCE_MAC as those (paths there).
 # Exit status: 0 when every job passed.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -124,7 +127,7 @@ $token
 export GH_TOKEN
 set -euo pipefail
 export PATH="\$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" JOBS=4
-export FIRMWARE_TAG="${FIRMWARE_TAG:-}" FIRMWARE_COMMIT="${FIRMWARE_COMMIT:-}"
+export FIRMWARE_TAG="${FIRMWARE_TAG:-}" FIRMWARE_COMMIT="${FIRMWARE_COMMIT:-}" FIRMWARE_ZIP="${FIRMWARE_ZIP_MAC:-}" FIRMWARE_SOURCE="${FIRMWARE_SOURCE_MAC:-}"
 c="ci-work/$name/$1"
 [ "$fresh" = 0 ] || rm -rf "\$c"
 mkdir -p "ci-work/$name"

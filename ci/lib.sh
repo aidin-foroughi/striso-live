@@ -25,10 +25,10 @@ jobs="${JOBS:-$( (nproc || sysctl -n hw.ncpu) 2> /dev/null || echo 4)}"
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 tmp="${RUNNER_TEMP:-$PWD/build/ci-tmp}"
 mkdir -p "$tmp"
-firmware_source() { # <branch | commit>
-  local d="$tmp/striso-control-firmware"
+firmware_source() { # <branch | commit>   FIRMWARE_SOURCE: the repository to fetch it from (default GitHub's)
+  local d="$tmp/striso-control-firmware" src="${FIRMWARE_SOURCE:-https://github.com/$FIRMWARE_REPO.git}"
   rm -rf "$d"
-  if git init --quiet "$d" && git -C "$d" fetch --quiet --depth 1 "https://github.com/$FIRMWARE_REPO.git" "$1" &&
+  if git init --quiet "$d" && git -C "$d" fetch --quiet --depth 1 "$src" "$1" &&
     git -C "$d" checkout --quiet FETCH_HEAD; then
     export STRISO_FW_DIR="$d"
     echo "firmware source: $1 ($(git -C "$d" rev-parse --short HEAD))"
