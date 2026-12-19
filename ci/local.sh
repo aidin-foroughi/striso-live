@@ -124,6 +124,7 @@ $token
 export GH_TOKEN
 set -euo pipefail
 export PATH="\$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" JOBS=4
+export FIRMWARE_TAG="${FIRMWARE_TAG:-}" FIRMWARE_COMMIT="${FIRMWARE_COMMIT:-}"
 c="ci-work/$name/$1"
 [ "$fresh" = 0 ] || rm -rf "\$c"
 mkdir -p "ci-work/$name"

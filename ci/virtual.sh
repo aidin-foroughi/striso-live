@@ -8,7 +8,7 @@
 # crates/striso-virtual's (the client, save, reset, audio) and the app's (its controller on Virtual
 # and as the USB Striso; the screens on Virtual against their goldens).
 # Needs gh signed in (GH_TOKEN on GitHub).
-# Usage: [FIRMWARE_TAG=<tag>] ci/virtual.sh
+# Usage: [FIRMWARE_TAG=<tag> | FIRMWARE_COMMIT=<sha>] ci/virtual.sh
 . "$(dirname "$0")/lib.sh"
 need gh jq git cargo rustup cmake
 case "$os" in
@@ -27,9 +27,11 @@ rm -rf "$dir" && mkdir -p "$dir"
     if command -v sha256sum > /dev/null; then sum=(sha256sum); else need shasum; sum=(shasum -a 256); fi
     grep "  $zip\$" SHA256SUMS | "${sum[@]}" -c -
   else
+    # FIRMWARE_COMMIT: that commit's green run on main instead of the latest
     run="$(gh run list --repo "$FIRMWARE_REPO" --workflow firmware.yml --branch main --event push \
-      --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main" >&2; exit 1; }
+      --status success --limit 100 --json databaseId,headSha \
+      --jq "[.[] | select(\"${FIRMWARE_COMMIT:-}\" == \"\" or (.headSha | startswith(\"${FIRMWARE_COMMIT:-}\")))][0].databaseId // empty")"
+    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main${FIRMWARE_COMMIT:+ for $FIRMWARE_COMMIT}" >&2; exit 1; }
     echo "firmware run $run"
     gh run download "$run" --repo "$FIRMWARE_REPO" --name "virtual-$platform"
   fi

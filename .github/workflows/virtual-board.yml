@@ -47,4 +47,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FIRMWARE_TAG: ${{ vars.FIRMWARE_TAG }}
+          FIRMWARE_COMMIT: ${{ vars.FIRMWARE_COMMIT }}
         run: ci/virtual.sh
