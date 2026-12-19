@@ -695,7 +695,7 @@ fn panels_switching_voice_reads_the_new_parameters_undo_and_redo() {
 	let now = ctl.find_param(0, &p.name).unwrap().value;
 	ctl.on_edit(0, &p.name, now, "end", None, None);
 	assert_ne!(now, before);
-	// (the board's read-back: a slow runner gets its time)
+	// (the board applies a write at its synth's next block: its read-back, waited for)
 	r.until("the board has it", 5000, || board_params(&r, 0)[p.index as usize].value == now);
 	ctl.undo();
 	r.until("undone", 5000, || ctl.find_param(0, &p.name).unwrap().value == before);
@@ -894,15 +894,44 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		// the board's word: a value changed on the board replaces the app's; the preset value stays
 		let back = c.get_params(0).await.unwrap();
-		m.read_back_one(0, &back.name, back.params, back.complete);
+		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
 		assert!(!m.is_pending(0, &p.name), "the board read it back");
 		assert_eq!(v(&m), to);
 		c.set_param(0, p.index, p.min); // a console write the model did not make
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		let back = c.get_params(0).await.unwrap();
-		m.read_back_one(0, &back.name, back.params, back.complete);
+		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
 		assert_eq!(v(&m), conform_value(&p, p.min));
 		assert_eq!(m.find_param(0, &p.name).unwrap().load_value, was);
+		// an edit the board gets after a read-back's request (its write waits for the next turn):
+		// the answer is older for it, so the app's value stays, pending, until the next read-back
+		m.on_edit(0, &p.name, to, "begin", Some("Edit"), None, 0.0);
+		m.on_edit(0, &p.name, to, "end", None, None, 0.0);
+		let back = c.get_params(0).await.unwrap();
+		assert_eq!(back.stale, vec![p.index], "written after the request");
+		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
+		assert_eq!(v(&m), to, "not the older answer");
+		assert!(m.is_pending(0, &p.name));
+		rt.sleep(std::time::Duration::from_millis(60)).await;
+		let back = c.get_params(0).await.unwrap();
+		assert!(back.stale.is_empty());
+		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
+		assert_eq!(v(&m), to);
+		assert!(!m.is_pending(0, &p.name), "the next read-back confirms it");
+		// an answer older than a write made before its request (the board applies a write at its
+		// synth's next block): the app's value stays, pending, until an answer has it; the third
+		// that disagrees is the board's word
+		let old = c.get_params(0).await.unwrap();
+		m.on_edit(0, &p.name, was, "begin", Some("Edit"), None, 0.0);
+		m.on_edit(0, &p.name, was, "end", None, None, 0.0);
+		for _ in 0..2 {
+			m.read_back_one(0, &old.name, old.params.clone(), true, &[]);
+			assert_eq!(v(&m), was, "not the older answer");
+			assert!(m.is_pending(0, &p.name));
+		}
+		m.read_back_one(0, &old.name, old.params.clone(), true, &[]);
+		assert_eq!(v(&m), to, "the board's word");
+		assert!(!m.is_pending(0, &p.name));
 		c.disconnect().await;
 	});
 	board.dispose();

@@ -634,7 +634,7 @@ impl AppController {
 				continue;
 			}
 			let Some(r) = r else { continue };
-			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), r.complete));
+			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), r.complete, &r.stale));
 			if fresh && t == 0 {
 				let w = c.get_words().await;
 				if self.is_client(&c)
@@ -648,6 +648,10 @@ impl AppController {
 					});
 				}
 			}
+		}
+		// a value that went after the request is confirmed by the next read-back
+		if self.sound().any_pending() {
+			self.confirm_soon();
 		}
 		self.values.ping();
 	}

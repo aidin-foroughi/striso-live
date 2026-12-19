@@ -71,6 +71,9 @@ pub type Collector = Box<dyn FnMut(&str) -> Take>;
 pub struct Reply {
 	pub lines: Vec<String>,
 	pub timed_out: bool,
+	/// the number of the request's write among the connection's writes (0: never written): what
+	/// the board had been sent before it
+	pub written: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +83,9 @@ pub struct ParamList {
 	pub count: i32,
 	pub params: Vec<Param>,
 	pub complete: bool,
+	/// The parameters (indices) whose latest value the app asked for had not been written to the
+	/// board before this request: their values here are older than the app's.
+	pub stale: Vec<i32>,
 }
 
 /// The current voice's parameters' words (Stcw): its name as in Stcp and a list in Stcp's order.
@@ -120,6 +126,8 @@ struct Request {
 	done: Option<oneshot::Sender<Reply>>,
 	timer: Option<Task<()>>,
 	idle_timer: Option<Task<()>>,
+	/// its write's number ([`State::writes`]), once written
+	written: u64,
 }
 
 /// A request's payload, sent after its command a piece at a time: before each piece the request
@@ -170,6 +178,10 @@ struct State {
 	/// the latest value per parameter (target * 256 + index), in the order first written
 	dirty: Vec<(i32, ParamWrite)>,
 	last_sent: HashMap<i32, i64>,
+	/// the writes handed to the writer, counted
+	writes: u64,
+	/// per parameter: the number of the write that carried its latest value
+	param_written: HashMap<i32, u64>,
 	flush_timer: Option<Task<()>>,
 	watchdog: Option<Task<()>>,
 	rx_bytes: u64,
@@ -252,6 +264,13 @@ impl StrisoClient {
 	/// Connected (the Dart's `open`).
 	pub fn is_open(&self) -> bool {
 		self.st.borrow().open
+	}
+
+	/// A command is under way (sent or queued) or a write is not done: what was asked of the board
+	/// has not all happened yet.
+	pub fn busy(&self) -> bool {
+		let st = self.st.borrow();
+		st.current.is_some() || !st.queue.is_empty() || !st.dirty.is_empty() || st.in_flight > 0
 	}
 
 	/// The stream was asked for (the Dart's `streaming`).
@@ -467,6 +486,7 @@ impl StrisoClient {
 					let sent = tx.unbounded_send(WriteJob { bytes: Some(bytes), done }).is_ok();
 					if sent {
 						st.in_flight += 1;
+						st.writes += 1;
 						Some(rx)
 					} else {
 						None
@@ -526,10 +546,11 @@ impl StrisoClient {
 				done: Some(tx),
 				timer: None,
 				idle_timer: None,
+				written: 0,
 			});
 		}
 		self.pump();
-		rx.await.unwrap_or(Reply { lines: Vec::new(), timed_out: true })
+		rx.await.unwrap_or(Reply { lines: Vec::new(), timed_out: true, written: 0 })
 	}
 
 	fn pump(&self) {
@@ -552,6 +573,13 @@ impl StrisoClient {
 			(id, bytes, body)
 		};
 		let w = self.write(bytes);
+		{
+			let mut st = self.st.borrow_mut();
+			let n = st.writes;
+			if let Some(r) = st.current.as_mut().filter(|r| r.id == id) {
+				r.written = n;
+			}
+		}
 		let me = self.me.clone();
 		let rt = self.rt.clone();
 		self.rt
@@ -605,7 +633,7 @@ impl StrisoClient {
 			r.timer = None;
 			r.idle_timer = None;
 			if let Some(d) = r.done.take() {
-				let _ = d.send(Reply { lines: std::mem::take(&mut r.lines), timed_out });
+				let _ = d.send(Reply { lines: std::mem::take(&mut r.lines), timed_out, written: r.written });
 			}
 		}
 		self.pump();
@@ -622,7 +650,7 @@ impl StrisoClient {
 			r.timer = None;
 			r.idle_timer = None;
 			if let Some(d) = r.done.take() {
-				let _ = d.send(Reply { lines: std::mem::take(&mut r.lines), timed_out: true });
+				let _ = d.send(Reply { lines: std::mem::take(&mut r.lines), timed_out: true, written: r.written });
 			}
 		}
 	}
@@ -725,7 +753,8 @@ impl StrisoClient {
 			.await;
 		let s = s.replace(S { header: None, params: Vec::new() });
 		let h = s.header?;
-		Some(ParamList { target, name: h.name, count: h.count, params: s.params, complete: !r.timed_out })
+		let stale = self.stale_params(target, r.written);
+		Some(ParamList { target, name: h.name, count: h.count, params: s.params, complete: !r.timed_out, stale })
 	}
 
 	/// Whether the board answers Stcw (None: not asked yet). A firmware without it says nothing, so
@@ -1350,6 +1379,23 @@ impl StrisoClient {
 		self.schedule_flush(0);
 	}
 
+	/// The parameters of `target` (indices) whose latest value was not written before write number
+	/// `written`: still waiting to go (throttled), or written after it.
+	fn stale_params(&self, target: i32, written: u64) -> Vec<i32> {
+		let st = self.st.borrow();
+		let mut v: Vec<i32> = st
+			.dirty
+			.iter()
+			.map(|(k, _)| *k)
+			.chain(st.param_written.iter().filter(|(_, n)| **n > written).map(|(k, _)| *k))
+			.filter(|k| k / 256 == target)
+			.map(|k| k % 256)
+			.collect();
+		v.sort_unstable();
+		v.dedup();
+		v
+	}
+
 	/// Drops the parameter writes not sent yet for `target`.
 	pub fn drop_pending(&self, target: i32) {
 		self.st.borrow_mut().dirty.retain(|(_, p)| p.target != target);
@@ -1404,6 +1450,12 @@ impl StrisoClient {
 		for bytes in pack_set_params(&batch) {
 			self.write_detached(bytes);
 		}
+		let mut st = self.st.borrow_mut();
+		let n = st.writes;
+		for w in &batch {
+			st.param_written.insert(w.target * 256 + w.index, n);
+		}
+		drop(st);
 		if let Some(w) = wait {
 			self.schedule_flush(w);
 		}

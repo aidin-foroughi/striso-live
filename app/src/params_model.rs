@@ -11,6 +11,19 @@ use striso_proto::client::StrisoClient;
 use striso_proto::params::{History, Random, SOUND_TARGETS, mutate_values};
 use striso_proto::protocol::{Param, conform_value};
 
+/// A value sent to the board, not read back yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pending {
+	pub value: f64,
+	/// the read-backs since that disagreed with it
+	pub misses: u8,
+}
+
+impl Pending {
+	/// Disagreeing read-backs (each requested after the write) before the board's value is taken.
+	pub const MISSES: u8 = 3;
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParamSet {
 	pub name: String,
@@ -61,8 +74,8 @@ pub struct ParamsModel {
 	pub mutate_amount: f64,
 	random: Random,
 	/// Values the app sent that the board has not confirmed yet (target, name): shown as pending
-	/// until a read-back of their target.
-	pending: HashSet<(i32, String)>,
+	/// until a read-back of their target has them ([`ParamsModel::read_back_one`]).
+	pending: BTreeMap<(i32, String), Pending>,
 	/// When the app last edited (ms on the host's clock): the board's read-back waits for the
 	/// gesture.
 	pub edit_t: f64,
@@ -84,7 +97,7 @@ impl ParamsModel {
 			mutate_scope: "0".into(),
 			mutate_amount: 0.12,
 			random,
-			pending: HashSet::new(),
+			pending: BTreeMap::new(),
 			edit_t: -1e9,
 			fx: Effects::default(),
 		}
@@ -107,7 +120,7 @@ impl ParamsModel {
 	}
 
 	pub fn is_pending(&self, t: i32, name: &str) -> bool {
-		self.pending.contains(&(t, name.to_string()))
+		self.pending.contains_key(&(t, name.to_string()))
 	}
 
 	pub fn any_pending(&self) -> bool {
@@ -115,7 +128,7 @@ impl ParamsModel {
 	}
 
 	pub fn pending_targets(&self) -> Vec<i32> {
-		let s: BTreeSet<i32> = self.pending.iter().map(|(t, _)| *t).collect();
+		let s: BTreeSet<i32> = self.pending.keys().map(|(t, _)| *t).collect();
 		s.into_iter().collect()
 	}
 
@@ -139,7 +152,7 @@ impl ParamsModel {
 	/// A fresh list from the board: the preset's values are these (A/B ends).
 	pub fn load(&mut self, t: i32, set: ParamSet) {
 		self.params.insert(t, set);
-		self.pending.retain(|x| x.0 != t);
+		self.pending.retain(|k, _| k.0 != t);
 		self.end_ab();
 	}
 
@@ -176,7 +189,7 @@ impl ParamsModel {
 		}
 		if send && let Some(c) = &self.client {
 			c.set_param(t, index, v);
-			self.pending.insert((t, name.to_string()));
+			self.pending.insert((t, name.to_string()), Pending { value: v, misses: 0 });
 		}
 		self.dirty = true;
 		true
@@ -335,26 +348,46 @@ impl ParamsModel {
 	/// The board's answer for target `t` (its read-back): the values into the parameters the UI
 	/// holds (their preset values stay); a list that changed shape is taken as new: returns true
 	/// then (the host reads its words again for the voice).
-	pub fn read_back_one(&mut self, t: i32, name: &str, params: Vec<Param>, complete: bool) -> bool {
-		// the board has answered for this target: nothing of it is pending any more
-		self.pending.retain(|x| x.0 != t);
-		let have = self.set(t);
-		if have.params.len() != params.len() || (t <= 1 && name != have.name) {
-			let ps = params
-				.into_iter()
-				.map(|mut p| {
-					p.load_value = p.value;
-					p
-				})
-				.collect();
-			self.params.insert(t, ParamSet { name: name.to_string(), params: ps, missing: false, complete });
-			return true;
-		}
-		if let Some(set) = self.params.get_mut(&t) {
-			for (have, got) in set.params.iter_mut().zip(params) {
-				have.value = got.value;
+	///
+	/// A value the app sent stays pending, and the app's, until an answer has it: the board applies
+	/// a write at its synth's next block, so an answer can be older than a write that went before
+	/// its request, and `stale` (the client's
+	/// [`ParamList::stale`](striso_proto::client::ParamList)) names the writes that went after it.
+	/// An answer that disagrees with a write made before its request is the board's word only the
+	/// [`Pending::MISSES`]th time (the board refused or changed the value).
+	pub fn read_back_one(&mut self, t: i32, name: &str, params: Vec<Param>, complete: bool, stale: &[i32]) -> bool {
+		let shape_changed = {
+			let have = self.set(t);
+			have.params.len() != params.len() || (t <= 1 && name != have.name)
+		};
+		if !shape_changed {
+			let set = self.params.get_mut(&t).expect("the four targets");
+			for (have, got) in set.params.iter_mut().zip(&params) {
+				let key = (t, have.name.clone());
+				let Some(p) = self.pending.get_mut(&key) else {
+					have.value = got.value;
+					continue;
+				};
+				if stale.contains(&have.index) {
+					continue;
+				}
+				p.misses += 1;
+				if (got.value as f32) == (p.value as f32) || p.misses >= Pending::MISSES {
+					have.value = got.value;
+					self.pending.remove(&key);
+				}
 			}
+			return false;
 		}
-		false
+		self.pending.retain(|k, _| k.0 != t);
+		let ps = params
+			.into_iter()
+			.map(|mut p| {
+				p.load_value = p.value;
+				p
+			})
+			.collect();
+		self.params.insert(t, ParamSet { name: name.to_string(), params: ps, missing: false, complete });
+		true
 	}
 }

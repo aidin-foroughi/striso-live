@@ -323,6 +323,42 @@ fn board_byte_pattern_the_app_connect_sequence_gets_the_stream_through_to_the_li
 	});
 }
 
+/// A parameter list says which values in it are older than the app's: the parameters whose latest
+/// write went to the board after the request, or waits (throttled) still.
+#[test]
+fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let layout = fixture_key_layout();
+	let board = ScriptedBoard::new(rt.clone(), d_key(&layout), false);
+	m.run(async move {
+		let c = StrisoClient::new(board, rt.clone());
+		c.connect().await.expect("connected");
+		// written before the request: the list has it
+		c.set_param(0, 0, 1.0);
+		rt.sleep(Duration::from_millis(1)).await;
+		assert_eq!(c.get_params(0).await.expect("a list").stale, Vec::<i32>::new());
+		// written while the request waits for its reply: the list is older for it
+		let c2 = c.clone();
+		let list = rt.spawn(async move { c2.get_params(0).await });
+		rt.sleep(Duration::from_millis(1)).await;
+		c.set_param(0, 0, 2.0);
+		rt.sleep(Duration::from_millis(17)).await;
+		assert_eq!(list.await.expect("a list").stale, vec![0]);
+		// a write the throttle holds back (twice within 16 ms) when the request goes
+		c.set_param(0, 0, 3.0);
+		c.set_param(0, 0, 4.0);
+		rt.sleep(Duration::from_millis(1)).await;
+		c.set_param(0, 0, 5.0);
+		let l = c.get_params(0).await.expect("a list");
+		assert_eq!(l.stale, vec![0], "the throttled write went after the request");
+		rt.sleep(Duration::from_millis(20)).await;
+		assert_eq!(c.get_params(0).await.expect("a list").stale, Vec::<i32>::new(), "all written: none");
+		assert_eq!(c.get_params(1).await.expect("a list").stale, Vec::<i32>::new(), "another target's: none");
+		c.disconnect().await;
+	});
+}
+
 #[test]
 fn board_byte_pattern_the_watchdog_sends_s_again_when_only_text_arrives_for_3_s() {
 	let m = ManualRuntime::new();
