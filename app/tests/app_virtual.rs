@@ -694,13 +694,12 @@ fn panels_switching_voice_reads_the_new_parameters_undo_and_redo() {
 	ctl.on_edit(0, &p.name, p.min + (p.max - p.min) * 0.8, "begin", Some(&format!("Change {}", p.name)), None);
 	let now = ctl.find_param(0, &p.name).unwrap().value;
 	ctl.on_edit(0, &p.name, now, "end", None, None);
-	r.pass(100);
 	assert_ne!(now, before);
-	assert_eq!(board_params(&r, 0)[p.index as usize].value, now, "the board has it");
+	// (the board's read-back: a slow runner gets its time)
+	r.until("the board has it", 5000, || board_params(&r, 0)[p.index as usize].value == now);
 	ctl.undo();
-	r.pass(100);
-	assert_eq!(ctl.find_param(0, &p.name).unwrap().value, before);
-	assert_eq!(board_params(&r, 0)[p.index as usize].value, before);
+	r.until("undone", 5000, || ctl.find_param(0, &p.name).unwrap().value == before);
+	r.until("the board has it back", 5000, || board_params(&r, 0)[p.index as usize].value == before);
 	ctl.redo();
 	assert_ne!(ctl.find_param(0, &p.name).unwrap().value, before);
 	r.finish();
