@@ -60,7 +60,7 @@ signed() { # <job> <command...>: the app and release jobs with SIGNING and the c
   local j="$1"
   shift
   case "$signing:$j" in
-  true:app-* | true:release-*) fnox -P "$fnox_profile" exec -- env SIGNING=true "$@" ;;
+  true:app-* | true:release-*) fnox -P "$fnox_profile" --no-defaults exec -- env SIGNING=true "$@" ;;
   *) "$@" ;;
   esac
 }
@@ -68,7 +68,7 @@ signed() { # <job> <command...>: the app and release jobs with SIGNING and the c
 sign_lines() { # <job>: the Mac's credentials as NAME=value lines, for ssh's stdin
   case "$signing:$1" in
   true:app-* | true:release-*)
-    fnox -P "$fnox_profile" exec -- bash -c 'for v in "$@"; do printf "%s=%s\n" "$v" "${!v:-}"; done' _ "${sign_vars_macos[@]}"
+    fnox -P "$fnox_profile" --no-defaults exec -- bash -c 'for v in "$@"; do printf "%s=%s\n" "$v" "${!v:-}"; done' _ "${sign_vars_macos[@]}"
     echo SIGNING=true
     ;;
   esac
