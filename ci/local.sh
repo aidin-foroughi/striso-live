@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # Runs the jobs of .github/workflows/*.yml on the commit checked out here, before a push: the same
 # ci/<job>.sh scripts GitHub runs, each in its own clean clone of the commit.
-#   Windows jobs   on this machine, when it is Windows (JOBS=4; the smoke runs without the audio
-#                  library, STRISO_SMOKE_NO_AUDIO=1, so this PC's audio devices are never opened)
+#   Windows jobs   on this machine, when it is Windows (JOBS=4; the smoke run never opens an audio
+#                  device: --no-audio)
 #   macOS jobs     on this machine when it is a Mac, else on the Mac named by `git config ci.mac`
 #                  (an ssh host): the commit goes there with git push (to a bare repository in
-#                  ~/ci-work), never as a copy of files; Flutter there is ~/ci-work/tools/flutter-<the
-#                  workflows' FLUTTER_VERSION>; gh gets this machine's token for the run (stdin)
+#                  ~/ci-work), never as a copy of files; Rust there is rustup's (~/.cargo/bin); gh
+#                  gets this machine's token for the run (stdin)
+#   Linux jobs     in Docker on this machine (ci/linux.Dockerfile: the ubuntu-24.04 runner's OS with
+#                  what the app job installs), on 4 CPUs of their own (--cpuset-cpus)
 # Every job runs at once, each in a clone in `git config ci.work` (default ~/.cache/ci-work)/
-# <repo>/<job> (kept between runs, build/ too; --fresh removes it); submodules come from their
-# URLs, as on GitHub. Logs: <ci.work>/logs/<repo>-<commit>/. Uncommitted changes are not in the run.
-# A job that this machine cannot run (flutter build macos without Xcode) ends SKIPPED (exit 77),
-# which is not a pass: the summary says so.
+# <repo>/<job> (kept between runs, build/ and target/ too; --fresh removes it); submodules come
+# from their URLs, as on GitHub. Logs: <ci.work>/logs/<repo>-<commit>/. Uncommitted changes are not
+# in the run. A job that this machine cannot run ends SKIPPED (exit 77), which is not a pass: the
+# summary says so.
 #
 # Usage: ci/local.sh [--fresh] [<job>...]
-#   jobs: flutter-windows flutter-macos virtual-windows virtual-macos (default: these four)
+#   jobs: app-windows app-macos app-linux virtual-windows virtual-macos (default: these five)
 #         release-windows release-macos (the release workflow's builds; by name, or when HEAD is
 #         tagged v*); the release job itself publishes, so it runs only on GitHub
 # Exit status: 0 when every job passed.
@@ -25,10 +27,10 @@ name="$(basename "$root")"
 commit="$(git rev-parse HEAD)"
 fresh=0
 if [ "${1:-}" = --fresh ]; then fresh=1; shift; fi
-all=(flutter-windows flutter-macos virtual-windows virtual-macos release-windows release-macos)
+all=(app-windows app-macos app-linux virtual-windows virtual-macos release-windows release-macos)
 want=("$@")
 if [ ${#want[@]} -eq 0 ]; then
-  want=(flutter-windows flutter-macos virtual-windows virtual-macos)
+  want=(app-windows app-macos app-linux virtual-windows virtual-macos)
   if git describe --exact-match --tags --match 'v*' HEAD > /dev/null 2>&1; then want+=(release-windows release-macos); fi
 fi
 for j in "${want[@]}"; do
@@ -36,7 +38,6 @@ for j in "${want[@]}"; do
 done
 wants() { case " ${want[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
-flutter_version="$(sed -n 's/^  FLUTTER_VERSION: *"\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' .github/workflows/striso-live-flutter.yml)"
 work="$(git config --get ci.work || echo "$HOME/.cache/ci-work")"
 logs="$work/logs/$name-${commit:0:12}"
 mkdir -p "$logs"
@@ -55,11 +56,12 @@ sync_clone() { # <clone>
   local c="$1"
   [ "$fresh" = 0 ] || rm -rf "$c"
   [ -d "$c/.git" ] || git clone --quiet --no-checkout "$root" "$c"
+  git -C "$c" config core.autocrlf false
   git -C "$c" fetch --quiet --force --tags "$root" "$commit"
   git -C "$c" checkout --quiet --force --detach "$commit"
   git -C "$c" submodule --quiet sync --recursive
   git -C "$c" submodule --quiet update --init --recursive --force
-  git -C "$c" clean -ffdxq -e /build
+  git -C "$c" clean -ffdxq -e /build -e /target
   git -C "$c" submodule --quiet foreach --recursive git clean -ffdxq
 }
 
@@ -81,9 +83,23 @@ job() {
 windows_job() { # <job> <script>
   local c="$work/$name/$1"
   sync_clone "$c"
-  flutter --version 2> /dev/null | grep -q "^Flutter $flutter_version " ||
-    { echo "ci: Flutter $flutter_version is needed (the workflows' FLUTTER_VERSION); found: $(flutter --version 2>&1 | head -1)" >&2; return 127; }
-  (cd "$c" && JOBS=4 STRISO_SMOKE_NO_AUDIO=1 "$2")
+  (cd "$c" && JOBS=4 "$2")
+}
+
+# the Linux image: the runner's OS with what the app job installs (built once per Dockerfile)
+image="$name-ci-linux:$(git rev-parse "$commit:ci/linux.Dockerfile" 2> /dev/null | cut -c1-12)"
+# shellcheck disable=SC2329 # run by job
+linux_job() { # <job> <script> <cpus>: the script in the job's clone, in the image
+  local c="$work/$name/$1" path
+  sync_clone "$c"
+  if ! docker image inspect "$image" > /dev/null 2>&1; then
+    git show "$commit:ci/linux.Dockerfile" | docker build -t "$image" - > "$logs/image-linux.log" 2>&1 ||
+      { echo "the image $image did not build: see $logs/image-linux.log" >&2; return 1; }
+  fi
+  path="$(cd "$c" && { pwd -W 2> /dev/null || pwd; })"
+  # (cargo's registry and git checkouts kept between runs in volumes)
+  MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus="$3" -e JOBS=4 -e CI=true \
+    -v "$name-ci-cargo:/opt/cargo/registry" -v "$name-ci-cargo-git:/opt/cargo/git" -v "$path:/src" -w /src "$image" "$2"
 }
 
 # shellcheck disable=SC2329 # run by job
@@ -106,7 +122,7 @@ IFS= read -r GH_TOKEN
 $token
 export GH_TOKEN
 set -euo pipefail
-export PATH="\$HOME/ci-work/tools/flutter-$flutter_version/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" JOBS=4
+export PATH="\$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" JOBS=4
 c="ci-work/$name/$1"
 [ "$fresh" = 0 ] || rm -rf "\$c"
 mkdir -p "ci-work/$name"
@@ -116,24 +132,25 @@ git fetch --quiet --force --tags origin "ci/$1"
 git checkout --quiet --force --detach "$commit"
 git submodule --quiet sync --recursive
 git submodule --quiet update --init --recursive --force
-git clean -ffdxq -e /build
+git clean -ffdxq -e /build -e /target
 git submodule --quiet foreach --recursive git clean -ffdxq
 "$2"
 EOF
 }
 
-echo "ci/local.sh: ${commit:0:12} (Flutter $flutter_version), clones in $work/$name"
+echo "ci/local.sh: ${commit:0:12}, clones in $work/$name"
 t_start=$(date +%s)
 if [ "$os" = windows ]; then
-  job flutter-windows windows_job flutter-windows ci/flutter.sh &
+  job app-windows windows_job app-windows ci/app.sh &
   job virtual-windows windows_job virtual-windows ci/virtual.sh &
   job release-windows windows_job release-windows ci/release_build.sh &
 else
-  for j in flutter-windows virtual-windows release-windows; do
+  for j in app-windows virtual-windows release-windows; do
     if wants "$j"; then echo "no Windows here: $j not run" > "$logs/$j.log"; echo "2 0" > "$logs/$j.status"; fi
   done
 fi
-job flutter-macos mac_job flutter-macos ci/flutter.sh &
+job app-macos mac_job app-macos ci/app.sh &
+job app-linux linux_job app-linux ci/app.sh 0-3 &
 job virtual-macos mac_job virtual-macos ci/virtual.sh &
 job release-macos mac_job release-macos ci/release_build.sh &
 wait

@@ -1,0 +1,31 @@
+# The Linux job "app" of .github/workflows/striso-live.yml on a PC (ci/local.sh): the ubuntu-24.04
+# runner's OS with what that job installs (its apt packages: GPUI needs Fontconfig, Wayland,
+# xkbcommon, XCB and Vulkan, and Mesa's software Vulkan draws its screenshots; ioquay ALSA; clang
+# and Ninja for the native library; CMake as on the runner image; the Rust of rust-toolchain.toml),
+# so ci/app.sh runs here as it does there.
+FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+ARG CMAKE_VERSION=3.31.6
+ARG CMAKE_SHA256=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf
+ARG RUSTUP_VERSION=1.28.2
+ARG RUSTUP_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+ARG RUST_VERSION=1.100.1
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential ca-certificates clang curl file git ninja-build pkg-config python3 unzip xz-utils \
+      libasound2-dev \
+      libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/cmake.tar.gz \
+      "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" \
+ && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1 \
+ && rm /tmp/cmake.tar.gz
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}" \
+      --component rustfmt --component clippy \
+ && rm /tmp/rustup-init \
+ && chmod -R a+rwX /opt/rustup /opt/cargo
+RUN git config --system --add safe.directory '*'

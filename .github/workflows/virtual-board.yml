@@ -3,13 +3,12 @@
 # virtual-windows-x64 and virtual-macos-universal: striso_virtual-<version>-<platform>.zip with the
 # library, its header, manifest.json with the firmware and C API versions and the commit), and a
 # firmware tag v* publishes those zips in a release. This takes the zip for the runner from the
-# firmware main's latest green CI run (the firmware the app is developed against, as the Flutter
+# firmware main's latest green CI run (the firmware the app is developed against, as the app
 # workflow's cross-checks), or, when the repository variable FIRMWARE_TAG is set, from that release
-# (checked against its SHA256SUMS); checks its C API against the one packages/striso_virtual wants;
-# and runs the app's tests on it: packages/striso_virtual (the client, save, reset, audio through
-# Dart) and test/virtual_board_test.dart (the app's controller on it: as the USB Striso, as
-# Virtual; Virtual's sound and MIDI when an audio engine is there), with the firmware source at
-# the zip's commit. The steps are ci/virtual.sh (this file sets up the toolchain and calls it);
+# (checked against its SHA256SUMS); checks its C API against the one crates/striso-virtual wants;
+# and runs the tests on it: crates/striso-virtual's (the client, save, reset, audio) and the app's
+# (its controller on it: as the USB Striso, as Virtual; Virtual's sound and MIDI with the native
+# audio library on its null backend), with the firmware source at the zip's commit. The steps are ci/virtual.sh (this file sets up the toolchain and calls it);
 # ci/local.sh runs it on a PC and a Mac before a push.
 name: Striso Live (virtual board)
 
@@ -23,7 +22,6 @@ permissions:
   contents: read
 
 env:
-  FLUTTER_VERSION: "3.50.3"
   FIRMWARE_REPO: aidin-foroughi/striso-control-firmware
 
 jobs:
@@ -43,16 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive # (packages/striso_audio/native/third_party/ioquay, as in every job)
-
-      - name: unzip for the Flutter setup (the Windows image's bash has none; a Flutter not in the cache is unpacked with it)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
-
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          submodules: recursive # (native/striso_audio/third_party/ioquay, as in every job)
 
       - name: striso_virtual from the firmware's CI (or the release FIRMWARE_TAG), the tests on it (ci/virtual.sh)
         env:

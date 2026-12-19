@@ -11,4 +11,5 @@ futures.workspace = true
 libloading.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 futures.workspace = true

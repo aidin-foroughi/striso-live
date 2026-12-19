@@ -1,9 +1,9 @@
 """Draw the Striso Live mark (four keys on the ink plate, as in the web app's favicon) and write
-the Windows .ico and the macOS app icon set. Needs Pillow. Run from the repository root:
+the app's icons: assets/icon/StrisoLive.ico (Windows: the executable's resource, app/build.rs) and
+assets/icon/StrisoLive.png (1024 px; macOS: tool/package.sh makes the .icns from it). Needs Pillow. Run from the repository root:
 
     python tool/make_icons.py
 """
-import json
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -34,14 +34,10 @@ def mark(size: int) -> Image.Image:
 
 
 def main():
+    out = HERE / "assets" / "icon"
     big = mark(256)
-    big.save(HERE / "windows" / "runner" / "resources" / "app_icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    iconset = HERE / "macos" / "Runner" / "Assets.xcassets" / "AppIcon.appiconset"
-    contents = json.loads((iconset / "Contents.json").read_text())
-    for img in contents["images"]:
-        px = int(float(img["size"].split("x")[0]) * int(img["scale"].rstrip("x")))
-        name = img.get("filename") or f"app_icon_{px}.png"
-        mark(px).save(iconset / name)
+    big.save(out / "StrisoLive.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    mark(1024).save(out / "StrisoLive.png")
     print("icons written")
 
 
