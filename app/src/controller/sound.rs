@@ -14,6 +14,7 @@ use striso_proto::tuning::{QtLabel, quarter_tone_label};
 
 use super::*;
 use crate::morph_model::{MorphHost, MorphMode, MorphMotion};
+use crate::session::resources::Res;
 
 impl AppController {
 	// the parameters ---------------------------------------------------------------------------

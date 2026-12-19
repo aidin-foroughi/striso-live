@@ -309,7 +309,7 @@ impl VirtualStrisoRuntime {
 				}
 			};
 			let t = Rc::new(VirtualBoardTransport::new(inst.board.clone(), me.rt.clone()));
-			let client = StrisoClient::new(me.rt.clone(), t);
+			let client = StrisoClient::new(t, me.rt.clone());
 			let b: Rc<dyn Board> = Rc::new(VirtualBoardHandle { inst, label: me.label(), rt: me.rt.clone(), client });
 			Ok(b)
 		}

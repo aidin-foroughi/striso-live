@@ -112,7 +112,7 @@ pub struct StrisoBoard {
 
 impl StrisoBoard {
 	pub fn new(rt: &Rt, t: Rc<dyn Transport>) -> Self {
-		Self { rt: rt.clone(), client: StrisoClient::new(rt.clone(), t) }
+		Self { rt: rt.clone(), client: StrisoClient::new(t, rt.clone()) }
 	}
 }
 

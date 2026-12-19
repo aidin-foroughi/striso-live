@@ -948,12 +948,7 @@ impl AppController {
 		}
 		// V and s stop the stream; voice changes need a refresh
 		if self.is_client(&cl) && (c == 'V' || c == 's') {
-			let s = cl.start_stream();
-			self.rt
-				.spawn(async move {
-					let _ = s.await;
-				})
-				.detach();
+			cl.start_stream();
 		}
 		if self.is_client(&cl) && ch >= 0x80 {
 			self.sync_voice().await;

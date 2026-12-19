@@ -256,7 +256,8 @@ impl ParamsModel {
 		let mut n = 0;
 		for t in targets {
 			let locked: HashSet<String> = self.locks.get(&t).map(|s| s.iter().cloned().collect()).unwrap_or_default();
-			let moves = mutate_values(self.list(t), self.mutate_amount, &mut self.random, &locked);
+			let list = self.list(t).to_vec();
+			let moves = mutate_values(&list, self.mutate_amount, &mut self.random, &locked);
 			for (p, v) in moves {
 				if self.set_value(t, &p.name, v, true, true) {
 					n += 1;

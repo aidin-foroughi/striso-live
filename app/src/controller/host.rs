@@ -156,12 +156,7 @@ impl AppController {
 		if usb_board {
 			self.trace(&format!("voice list ({})", self.st().voices.len()), false);
 		}
-		let stream = c.start_stream();
-		self.rt
-			.spawn(async move {
-				let _ = stream.await;
-			})
-			.detach();
+		c.start_stream();
 		self.session.resources.up(Res::STREAM, "StcS");
 		None
 	}

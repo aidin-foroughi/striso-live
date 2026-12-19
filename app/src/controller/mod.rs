@@ -400,10 +400,10 @@ impl AppController {
 			let midi = midi_backend.clone().map(|mb| {
 				let st2 = store.clone();
 				let o = MidiInputsOptions {
-					on_prefs: Some(Rc::new(move |j: &Value| {
+					on_prefs: Some(Box::new(move |j: &Value| {
 						st2.set("midi", j.clone());
 					})),
-					log: Some(Rc::new(|s: &str| app_log().info(s))),
+					log: Some(Box::new(|s: &str| app_log().info(s))),
 					rt: Some(rt.clone()),
 					..MidiInputsOptions::default()
 				};
