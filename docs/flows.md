@@ -346,8 +346,8 @@ per computer Virtual runs on, and each takes its own. There is no other way in (
   <reason>`, then `slot end`. A firmware without slots does not answer.
 - `Stcz<digit>`: `m erased <k>`, or `m err <reason>`.
 
-**In the app**: striso_core's `modules.dart` (the commands, the lines, zlib crc32) and the client's
+**In the app**: striso-proto's `modules.rs` (the commands, the lines, zlib crc32) and the client's
 `listModuleSlots` / `installModule` / `eraseModuleSlot`; the mock's slots (`MockModuleStore`,
 `mockModulePackage`); `sv_options.module_store` in the striso_virtual bindings;
-`lib/src/engine_library.dart` (the library); the controller's slots, put and erase; Setup's
+`app/src/engine_library.rs` (the library); the controller's slots, put and erase; Setup's
 `EngineSlots`.
