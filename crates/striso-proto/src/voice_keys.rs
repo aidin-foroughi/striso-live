@@ -101,7 +101,7 @@ impl VoiceKeys {
 		Self::default()
 	}
 
-	/// The slot of settings key `key` (the Dart's `operator []`).
+	/// The slot of settings key `key`.
 	pub fn get(&self, key: i32) -> Option<&VoiceKeySlot> {
 		self.slots.iter().find(|s| s.key == key)
 	}

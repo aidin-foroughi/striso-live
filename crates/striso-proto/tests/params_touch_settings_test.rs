@@ -176,8 +176,10 @@ fn touch_suggest_even_out_measured_keys_toward_their_median_clamp_leave_the_rest
 	assert!(suggest_factors(&[Measured::new(0, 0.4, 1.0), Measured::new(1, 0.401, 1.0), Measured::new(2, 0.399, 1.0)]).changes.is_empty());
 }
 
+/// A pressure at full scale or more reaches the app as the firmware clamps it (src/app/wire.hpp:
+/// at most 8191): 1.0.
 #[test]
-fn touch_peaks_of_each_press_and_pressure_of_1_0_and_more_unwrapped() {
+fn touch_peaks_of_each_press_and_full_scale_pressure() {
 	let kl = fixture_key_layout();
 	let (a, b) = (kl.key_ids[25], kl.key_ids[30]);
 	let mut live = LiveState::new(Some(kl));
@@ -193,11 +195,11 @@ fn touch_peaks_of_each_press_and_pressure_of_1_0_and_more_unwrapped() {
 	assert!(close(live.last_peak[a as usize] as f64, 4000.0 / 8191.0, 1e-6));
 	assert_eq!(live.last_peak_t[a as usize], 4.0);
 	f(&mut live, b, 6000, 10.0);
-	f(&mut live, b, 9000 - 16384, 11.0);
+	f(&mut live, b, 8191, 11.0);
 	assert_eq!(live.down[b as usize], 1);
-	assert!(close(live.pres[b as usize] as f64, 9000.0 / 8191.0, 1e-6));
+	assert_eq!(live.pres[b as usize], 1.0);
 	f(&mut live, b, 0, 12.0);
-	assert!(live.last_peak[b as usize] > 1.09);
+	assert_eq!(live.last_peak[b as usize], 1.0);
 }
 
 #[test]

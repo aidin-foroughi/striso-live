@@ -12,7 +12,7 @@
  *   playback callback           pulls from the passthrough (resampler + drift servo + gain), or
  *                               plays the source (sa_set_source)
  * The callbacks never lock, allocate, log or touch the disk: they use atomics and lock-free
- * single-producer queues only. The caller's threads (Dart) only take the request lock for a few
+ * single-producer queues only. The caller's threads only take the request lock for a few
  * copies, which the callbacks never take.
  */
 #include "striso_audio.h"

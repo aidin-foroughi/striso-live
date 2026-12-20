@@ -156,7 +156,7 @@ impl SessionState {
 		matches!(self, SessionState::Idle { why: IdleWhy::Unplugged | IdleWhy::Lost, .. })
 	}
 
-	/// The kind of state, as the Dart class was named (the log's words).
+	/// The kind of state (the log's words).
 	pub fn kind_name(&self) -> &'static str {
 		match self {
 			SessionState::Idle { .. } => "Idle",
@@ -218,7 +218,7 @@ impl SessionEvent {
 		SessionEvent::Connect { mode, quiet: false }
 	}
 
-	/// The event's name as the Dart class was named (the refusals' words).
+	/// The event's name (the refusals' words).
 	pub fn type_name(&self) -> &'static str {
 		match self {
 			SessionEvent::Connect { .. } => "ConnectEv",

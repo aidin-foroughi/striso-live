@@ -3,7 +3,7 @@
 //! USB transport open, no audio device, no MIDI input, no virtual board, no timer or poller. Through
 //! PC plays only while a Striso session is live. The Striso on USB and Virtual are the virtual board
 //! (the real firmware); fake audio, fake MIDI, fake time for the app, real time for the board
-//! between the app's steps (Rig::pass). (disconnect_test.dart)
+//! between the app's steps (Rig::pass).
 mod support;
 
 use striso_audio::MidiBackend;

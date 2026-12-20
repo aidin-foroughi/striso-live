@@ -1,4 +1,4 @@
-//! The virtual board's audio (virtual_board_test.dart's group "audio"): a key sounds and a parameter
+//! The virtual board's audio: a key sounds and a parameter
 //! changes the render (the engines' renders against their goldens are the firmware's own virtual
 //! tests); MIDI 1.0 and MIDI 2.0 notes through the board's USB MIDI in sound and stop.
 mod support;

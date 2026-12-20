@@ -21,7 +21,7 @@ pub fn virtual_lib_name() -> &'static str {
 	}
 }
 
-/// A path made absolute (without resolving links), as Dart's `File.absolute`.
+/// A path made absolute (without resolving links).
 pub fn absolute(p: &Path) -> PathBuf {
 	std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }

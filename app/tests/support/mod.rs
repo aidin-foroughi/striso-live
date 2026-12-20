@@ -1,7 +1,7 @@
 //! The app's tests on the virtual Striso: the firmware's own code (striso_virtual), as Virtual or as
 //! the USB Striso. The library is $STRISO_VIRTUAL_LIB; a test without it says so and passes
 //! (skipped). Fake time for the app (rt::ManualRuntime) that never runs ahead of real time, real
-//! time for the board (its own threads): [`Rig::pass`]. (test/support/virtual.dart and app2.dart)
+//! time for the board (its own threads): [`Rig::pass`].
 #![allow(dead_code)]
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

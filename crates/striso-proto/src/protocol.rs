@@ -18,7 +18,7 @@ pub(crate) fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
 	s.parse().ok()
 }
 
-/// A board's text as the Dart read it: every byte one character (Latin-1).
+/// A board's text: every byte one character (Latin-1).
 pub(crate) fn latin1(bytes: &[u8]) -> String {
 	bytes.iter().map(|&b| b as char).collect()
 }
@@ -89,7 +89,7 @@ pub const FULL_SCALE: i32 = 0x1fff;
 pub const ACC_PER_G: i32 = 1024;
 pub const GYRO_FULL: i32 = 8192;
 
-/// A command's argument outside what the board takes (the Dart's RangeError).
+/// A command's argument outside what the board takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RangeError(pub String);
 
@@ -260,7 +260,7 @@ pub fn pack_set_params(list: &[ParamWrite]) -> Vec<Vec<u8>> {
 // ---------------------------------------------------------------------------------------------
 // float32 <-> 8 hex digits of its bits (the firmware prints %08lx of the bits)
 
-/// Not 8 hex digits (the Dart's FormatException).
+/// Not 8 hex digits, or another text that does not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatError(pub String);
 
@@ -562,7 +562,6 @@ impl Param {
 		}
 	}
 
-	/// (Dart's `copy()`: a clone.)
 	pub fn copy(&self) -> Self {
 		self.clone()
 	}

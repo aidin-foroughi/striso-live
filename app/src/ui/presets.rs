@@ -29,8 +29,8 @@ impl Screen {
 	/// ON THE STRISO: the user's presets on the board for `engine`, Save as…, Install….
 	pub fn board_presets_section(&mut self, engine: &str, dot: u32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		let ctl = self.ctl.clone();
-		// a firmware without presets, or without a store for the user's own, lists nothing here (its
-		// factory presets are the rows above)
+		// a board without a store for the user's own presets lists nothing here (its factory presets
+		// are the rows above)
 		if !ctl.st().board_presets.as_ref().is_some_and(|l| l.store_on) {
 			return None;
 		}

@@ -78,7 +78,7 @@ pub fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Time {
 	Local.with_ymd_and_hms(y, mo, d, h, mi, s).single().expect("a local time")
 }
 
-/// Through PC on the fake backend and a fake clock (through_pc_test.dart's Rig).
+/// Through PC on the fake backend and a fake clock.
 pub struct Rig {
 	pub fake: Rc<FakeAudioBackend>,
 	pub pc: ThroughPc,

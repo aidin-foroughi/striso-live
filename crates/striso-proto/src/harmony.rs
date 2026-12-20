@@ -10,7 +10,7 @@ use regex::Regex;
 
 use crate::protocol::FormatError;
 
-/// The Dart's `%`: never negative.
+/// `a` mod `n`, never negative.
 pub fn modulo(a: i32, n: i32) -> i32 {
 	a.rem_euclid(n)
 }
@@ -126,7 +126,7 @@ pub struct ScaleDef {
 	pub label: String,
 	pub key: String,
 	pub fifths: Option<Vec<i32>>,
-	/// 'major' | 'minor' | None (the Dart's `ref`)
+	/// 'major' | 'minor' | None
 	pub reference: Option<&'static str>,
 	pub sig: i32,
 	pub raise: bool,
@@ -442,13 +442,13 @@ static SCALES: LazyLock<Vec<(&'static str, ScaleDef)>> = LazyLock::new(|| {
 	]
 });
 
-/// Every scale by id, in order (the Dart's `scales` map). The first sixteen are the app's original
+/// Every scale by id, in order. The first sixteen are the app's original
 /// ones (unchanged spellings).
 pub fn scales() -> &'static [(&'static str, ScaleDef)] {
 	&SCALES
 }
 
-/// The scale `id` (the Dart's `scales[id]`).
+/// The scale `id`.
 pub fn scale_def(id: &str) -> Option<&'static ScaleDef> {
 	SCALES.iter().find(|(k, _)| *k == id).map(|(_, s)| s)
 }
@@ -536,10 +536,10 @@ pub fn spell_tonic(pc: i32, scale_type: &str) -> i32 {
 pub struct MusicKey {
 	pub pc: i32,
 	pub tonic: i32,
-	/// the scale's id (the Dart's `type`)
+	/// the scale's id
 	pub scale_type: String,
 	pub name: String,
-	/// 'major' | 'minor' | None (the Dart's `ref`)
+	/// 'major' | 'minor' | None
 	pub reference: Option<&'static str>,
 	pub raise: bool,
 	pub tpcs: BTreeSet<i32>,
@@ -992,7 +992,7 @@ pub struct Harmony {
 	// chord
 	pub root: Option<i32>,
 	pub bass: Option<i32>,
-	/// The chord type's id (the Dart's `type`).
+	/// The chord type's id.
 	pub chord_type: Option<String>,
 	pub inversion: i32,
 	pub pcs: Vec<i32>,

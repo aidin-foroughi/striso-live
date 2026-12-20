@@ -47,7 +47,7 @@ pub fn at<'a>(report: &'a Value, path: &str) -> Option<&'a Value> {
 	Some(v)
 }
 
-/// The time format the report's times are in (local, as Dart's toIso8601String).
+/// The time format the report's times are in (local, ISO 8601).
 pub const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.6f";
 
 /// The checks the hardware suite asserts (only for what the report has).

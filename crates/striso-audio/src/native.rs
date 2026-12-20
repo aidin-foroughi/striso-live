@@ -239,7 +239,6 @@ pub struct StrisoAudioLib {
 	pub get_events: unsafe extern "C" fn(u32, *mut SaEvent, i32) -> i32,
 	pub test_jitter: unsafe extern "C" fn(i32, i32, i32),
 	pub test_output_volume: unsafe extern "C" fn(f32),
-	pub test_input: Option<unsafe extern "C" fn(f32, f32)>,
 	pub init: unsafe extern "C" fn(i32) -> i32,
 	pub shutdown: unsafe extern "C" fn(),
 	pub enumerate: unsafe extern "C" fn(),
@@ -252,8 +251,8 @@ pub struct StrisoAudioLib {
 	pub get_status: unsafe extern "C" fn(*mut SaStatus),
 	pub documents_dir: unsafe extern "C" fn(*mut c_char, i32) -> i32,
 	pub request_mic: unsafe extern "C" fn(),
-	/// sa_set_source (API 3 with the in-flight guard: returns 0, or SA_ERR_BUSY); None when absent.
-	pub set_source: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>,
+	/// sa_set_source: 0, or SA_ERR_BUSY (the output callback still in the previous source).
+	pub set_source: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
 	pub selftest: unsafe extern "C" fn(*const c_char, *mut c_char, i32) -> i32,
 }
 
@@ -262,10 +261,6 @@ impl StrisoAudioLib {
 		// SAFETY: loading a library runs its initialisers; striso_audio's are plain C (no side
 		// effects but its statics)
 		let lib = unsafe { libloading::Library::new(path) }.map_err(|e| e.to_string())?;
-		// SAFETY: as in sym!; an absent optional function is None
-		let set_source = unsafe { lib.get::<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>(b"sa_set_source\0") }.ok().map(|s| *s);
-		// SAFETY: as above
-		let test_input = unsafe { lib.get::<unsafe extern "C" fn(f32, f32)>(b"sa_test_input\0") }.ok().map(|s| *s);
 		Ok(Self {
 			path: path.to_string(),
 			api_version: sym!(lib, "sa_api_version"),
@@ -283,7 +278,6 @@ impl StrisoAudioLib {
 			get_events: sym!(lib, "sa_get_events"),
 			test_jitter: sym!(lib, "sa_test_jitter"),
 			test_output_volume: sym!(lib, "sa_test_output_volume"),
-			test_input,
 			init: sym!(lib, "sa_init"),
 			shutdown: sym!(lib, "sa_shutdown"),
 			enumerate: sym!(lib, "sa_enumerate"),
@@ -296,7 +290,7 @@ impl StrisoAudioLib {
 			get_status: sym!(lib, "sa_get_status"),
 			documents_dir: sym!(lib, "sa_documents_dir"),
 			request_mic: sym!(lib, "sa_request_mic"),
-			set_source,
+			set_source: sym!(lib, "sa_set_source"),
 			selftest: sym!(lib, "sa_selftest"),
 			lib,
 		})
@@ -505,15 +499,6 @@ impl NativeAudioBackend {
 	pub fn test_output_volume(&self, volume: f64) {
 		// SAFETY: a plain C call
 		unsafe { (self.l.test_output_volume)(volume as f32) }
-	}
-
-	/// Tests on the null backend: the input is a sine of `hz` at `amplitude` (0 Hz: silence).
-	/// False when this build has no sa_test_input.
-	pub fn test_input(&self, hz: f64, amplitude: f64) -> bool {
-		let Some(f) = self.l.test_input else { return false };
-		// SAFETY: a plain C call
-		unsafe { f(hz as f32, amplitude as f32) };
-		true
 	}
 }
 
@@ -736,8 +721,7 @@ impl AudioBackend for NativeAudioBackend {
 	}
 
 	fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
-		let Some(f) = self.l.set_source else { return -1 };
 		// SAFETY: fn_addr is an sa_source_fn (or 0) and user its pointer, as the caller gives them
-		unsafe { f(fn_addr as *mut c_void, user as *mut c_void) }
+		unsafe { (self.l.set_source)(fn_addr as *mut c_void, user as *mut c_void) }
 	}
 }

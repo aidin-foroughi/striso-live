@@ -1,7 +1,6 @@
 //! The shell: the header (the window's bar), the problem strip, the build chooser, toasts, the
 //! console, the shortcut overlay, dialogs, the keys; at the design's size (1600 x 1000) and the
-//! 1000 x 700 minimum. (The Flutter flows_test, title_bar_test and the shell's part of sizes_test:
-//! a control is found by the place it was last drawn, as Flutter's keys.)
+//! 1000 x 700 minimum. A control is found by the place it was last drawn.
 mod ui;
 
 use std::cell::RefCell;

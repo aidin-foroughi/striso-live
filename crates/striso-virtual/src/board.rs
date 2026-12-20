@@ -54,7 +54,7 @@ pub struct VirtualState {
 	pub globals: [f32; 8],
 }
 
-/// How a board boots (the Dart constructor's named arguments).
+/// How a board boots.
 #[derive(Clone, Debug)]
 pub struct BoardOptions {
 	/// The config area to start with (from [`VirtualBoard::flash`] of an earlier board), else erased

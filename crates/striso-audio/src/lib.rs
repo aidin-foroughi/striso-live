@@ -2,7 +2,7 @@
 //! device with low latency (drift-compensated duplex passthrough) and record it to WAV, and
 //! Virtual's output and MIDI inputs, on a small native library (native/striso_audio, C on ioquay)
 //! loaded at run time. Rust only sets the wanted state and reads the status; the audio stays on
-//! the native threads (a port of the Dart package striso_audio).
+//! the native threads.
 //!   backend.rs      what the engine needs of the library: devices, the wanted state, the status
 //!   native.rs       the library itself (libloading over striso_audio.h)
 //!   fake.rs         a scriptable backend for tests (no audio, no files)

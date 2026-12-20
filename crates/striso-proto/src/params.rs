@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use serde_json::{Map, Value, json};
 
 use crate::civil::Civil;
-use crate::num_fmt::{double_to_string, to_fixed, to_precision};
-use crate::protocol::{Kind, Param, Target, conform_value, re, to_float32};
+use crate::num_fmt::to_fixed;
+use crate::protocol::{Kind, Param, Target, conform_value, re};
 
 /// Sound targets: 0 voice, 1 master effects.
 pub const SOUND_TARGETS: [i32; 2] = [Target::VOICE, Target::FX];
@@ -116,7 +116,7 @@ pub fn morph_values(params: &[Param], corners: &[Option<Snapshot>], weights: &[f
 // ---------------------------------------------------------------------------------------------
 // mutate: small random moves within the ranges
 
-/// A random source for [`mutate_values`] (the Dart's `math.Random`): xorshift64*, seeded.
+/// A random source for [`mutate_values`] : xorshift64*, seeded.
 #[derive(Clone, Debug)]
 pub struct Random(u64);
 
@@ -129,7 +129,7 @@ impl Random {
 		Self((z ^ (z >> 31)) | 1)
 	}
 
-	/// Seeded from the clock (the Dart's `math.Random()`).
+	/// Seeded from the clock.
 	pub fn from_time() -> Self {
 		Self::new(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64))
 	}
@@ -477,30 +477,11 @@ pub fn collection_json(presets: &[Preset]) -> String {
 // ---------------------------------------------------------------------------------------------
 // C export: arrays in EngineParams index order, one value per line with its name
 
-/// The shortest decimal that rounds to the same float32, with a C float suffix.
+/// The shortest decimal that reads back as the same float32 (Rust's float formatting), with a C
+/// float suffix: `0.1f`, `46.0f`, `1e-7f`.
 pub fn c_float(x: f64) -> String {
-	let v = to_float32(x);
-	if !v.is_finite() {
-		return "0.0f".into();
-	}
-	let mut s = double_to_string(v);
-	for d in 1..=9 {
-		let Ok(t) = to_precision(v, d).parse::<f64>() else { continue };
-		if to_float32(t) == v {
-			s = shortest(t);
-			break;
-		}
-	}
-	if !s.contains(['.', 'e', 'E']) {
-		s += ".0";
-	}
-	format!("{s}f")
-}
-
-/// like JS String(number): 0.1, 46, 1e-7 (Dart's double.toString follows the same algorithm,
-/// except that it writes integral values as 46.0)
-fn shortest(t: f64) -> String {
-	if t == t.trunc() && t.abs() < 1e21 { format!("{}", t as i64) } else { double_to_string(t) }
+	let v = x as f32;
+	if v.is_finite() { format!("{v:?}f") } else { "0.0f".into() }
 }
 
 re!(NON_IDENT, r"[^a-z0-9]+");

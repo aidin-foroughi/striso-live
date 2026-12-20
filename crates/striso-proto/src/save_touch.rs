@@ -149,7 +149,7 @@ fn stamp(t: SystemTime) -> String {
 /// A step of the save, for the user.
 pub type SaveProgress = Box<dyn Fn(&str)>;
 
-/// [`save_touch`]'s options (the Dart's named arguments, with their defaults).
+/// [`save_touch`]'s options, with their defaults.
 pub struct SaveTouchOptions {
 	pub backup_dir: String,
 	pub progress: Option<SaveProgress>,

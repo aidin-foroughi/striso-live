@@ -385,7 +385,7 @@ impl AppController {
 		self.use_build(&lib).await
 	}
 
-	/// A little while for the board to settle (the Dart's Future.delayed).
+	/// A little while for the board to settle.
 	pub(super) async fn pause(&self, ms: u64) {
 		self.rt.sleep(Duration::from_millis(ms)).await;
 	}

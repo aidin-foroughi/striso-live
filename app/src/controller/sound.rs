@@ -782,9 +782,7 @@ impl AppController {
 		// the values as the board lists them right now
 		self.refresh_params(&[2, 3], false).await;
 		// and the voice keys' edits as the board lists them now (Stca)
-		if !self.st().voice_keys.slots.is_empty()
-			&& let Some(vk) = c.get_voice_keys().await
-		{
+		if let Some(vk) = c.get_voice_keys().await {
 			self.st_mut().voice_keys = vk;
 		}
 		let expect: Vec<(i32, Vec<(String, f64)>)> =

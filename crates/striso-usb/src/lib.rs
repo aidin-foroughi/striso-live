@@ -1,6 +1,5 @@
 //! The Striso's USB console (interface 2, bulk 0x02 / 0x82) on nusb: the presence probe and a
-//! [`Transport`] per connection (a port of the Dart package striso_usb, without libusb: nusb is
-//! pure Rust on WinUSB, IOKit and usbfs).
+//! [`Transport`] per connection (nusb: pure Rust on WinUSB, IOKit and usbfs).
 //!
 //! A connection runs on two threads of its own, so nothing here blocks the app's thread:
 //! - the reader keeps 16 bulk IN transfers of one packet in flight (as the web app's WebUSB reads
@@ -29,14 +28,13 @@ const READS_IN_FLIGHT: usize = 16;
 
 /// The process's monotonic clock in microseconds (from its first use), for latency measurements:
 /// when bytes arrived ([`UsbTransport::take_timed_data`]), when a write was submitted and when it
-/// completed ([`UsbTransport::write_timed`]). (The Dart's `Timeline.now`.)
+/// completed ([`UsbTransport::write_timed`]).
 pub fn now_micros() -> u64 {
 	static T0: OnceLock<Instant> = OnceLock::new();
 	T0.get_or_init(Instant::now).elapsed().as_micros() as u64
 }
 
-/// Why opening or using the board failed, before it becomes a [`UsbError`] (the Dart worker's
-/// `WireError` codes).
+/// Why opening or using the board failed, before it becomes a [`UsbError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WireError {
 	Busy,
@@ -48,7 +46,7 @@ pub enum WireError {
 	Other,
 }
 
-/// A [`WireError`] and its detail as the client sees it: the Dart's messages.
+/// A [`WireError`] and its detail as the client sees it.
 pub fn usb_error(code: WireError, message: &str) -> UsbError {
 	match code {
 		WireError::Busy => UsbError::new(UsbErrorCode::Busy, format!("{} ({message})", UsbError::busy().message)),
@@ -292,7 +290,7 @@ fn open_board() -> Result<(nusb::Interface, String), (WireError, String)> {
 		if cfg!(target_os = "linux") { dev.detach_and_claim_interface(Usb::IFACE).wait() } else { dev.claim_interface(Usb::IFACE).wait() };
 	let iface = claimed.map_err(|e| {
 		let code = match open_error(e.kind(), e.os_error(), windows) {
-			// as the Dart: a claim refused for access is another program holding it
+			// a claim refused for access is another program holding it
 			WireError::Denied => WireError::Busy,
 			c => c,
 		};
@@ -451,7 +449,9 @@ impl Transport for UsbTransport {
 				}
 			};
 			let _ = opened_tx.send(Ok((where_, t0.elapsed())));
-			read_loop(ep_in, conn, data, timed);
+			read_loop(ep_in, conn.clone(), data, timed);
+			// open while the reader runs (a close while the board was opening set it false before)
+			conn.open.store(false, Ordering::SeqCst);
 			// the writer ends when the transport drops its end of the queue (close)
 			let _ = writer.join();
 			drop(iface);

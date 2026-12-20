@@ -1,7 +1,7 @@
 //! The reconnect rules and the session logic of the controller against the real firmware: a fake
 //! USB backend whose Striso is the virtual board (striso_virtual; no window). Unplugged: USB says
 //! nothing is there and the board restarts. What it cannot be (busy, an old firmware, a reply its
-//! firmware never gives) is a canned reply (support). (controller_test.dart)
+//! firmware never gives) is a canned reply (support).
 mod support;
 
 use std::rc::Rc;

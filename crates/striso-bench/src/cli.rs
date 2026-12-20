@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use serde_json::{Map, Value, json};
 use striso_audio::{AudioBackend, AudioPrefs, BACKEND_NULL, BACKEND_SYSTEM, NativeAudioBackend, pick_input};
+use striso_proto::app_home::{SETTINGS_FILE, app_support_dir};
 use striso_proto::rt::Rt;
 
 use crate::bench::{BenchEnv, run_out, run_through, run_usb_in};
@@ -147,21 +148,12 @@ pub fn default_audio_lib() -> Option<String> {
 	c.into_iter().find(|p| p.exists()).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// The user's audio settings from Striso Live's settings.json, read only.
+/// The user's audio settings from Striso Live's settings file, read only.
 pub fn user_prefs() -> AudioPrefs {
-	let env = |k: &str| std::env::var(k).unwrap_or_default();
-	let home = std::env::var("STRISO_LIVE_HOME").ok().unwrap_or_else(|| {
-		if cfg!(windows) {
-			format!("{}\\Striso Live", env("APPDATA"))
-		} else if cfg!(target_os = "macos") {
-			format!("{}/Library/Application Support/Striso Live", env("HOME"))
-		} else {
-			format!("{}/.config/striso-live", env("HOME"))
-		}
-	});
-	let j = std::fs::read_to_string(Path::new(&home).join("settings.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+	let path = app_support_dir().join(SETTINGS_FILE);
+	let j = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
 	match j {
-		Some(Value::Object(m)) => AudioPrefs::from_json(m.get("audio").unwrap_or(&Value::Null)),
+		Some(Value::Object(m)) => AudioPrefs::from_json(m.get(AudioPrefs::STORE_KEY).unwrap_or(&Value::Null)),
 		_ => AudioPrefs::default(),
 	}
 }

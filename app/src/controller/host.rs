@@ -210,11 +210,11 @@ impl AppController {
 				if same(&me) {
 					me.refresh_tuning().await;
 				}
-				// the board's presets after the lists (a firmware without them answers nothing)
+				// the board's presets after the lists
 				if same(&me) {
 					me.refresh_board_presets().await;
 				}
-				// the dials the board lets the console set (a firmware without StcT answers nothing)
+				// the dials the board lets the console set
 				if same(&me) {
 					me.refresh_dials().await;
 				}
@@ -378,9 +378,6 @@ impl AppController {
 
 	/// The voice keys again; when they changed, the layout too (its voice keys are theirs).
 	async fn read_voice_keys(&self, c: &Rc<StrisoClient>) {
-		if self.st().voice_keys.slots.is_empty() {
-			return; // (a firmware without them)
-		}
 		let Some(vk) = c.get_voice_keys().await else { return };
 		if !self.is_client(c) {
 			return;
@@ -569,7 +566,7 @@ impl AppController {
 							"warn",
 						);
 					}
-					// the voice's words (Stcw: icon, label, hover), by index; a firmware without them gives none
+					// the voice's words (Stcw: icon, label, hover), by index
 					if t == 0 {
 						let w = c.get_words().await;
 						if !self.is_client(&c) {

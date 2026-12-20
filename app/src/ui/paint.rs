@@ -1,6 +1,6 @@
-//! Painting in a canvas (the Flutter CustomPainters' Canvas): fills and strokes of rectangles,
+//! Painting in a canvas: fills and strokes of rectangles,
 //! circles, arcs, lines and paths, dashes, text at a point (anchored left, centre or right; top,
-//! middle or bottom), and a ring's soft glow (Flutter's radial gradient, as concentric rings).
+//! middle or bottom), and a ring's soft glow (a radial gradient, as concentric rings).
 use std::f32::consts::PI;
 
 use gpui::{
@@ -148,7 +148,7 @@ impl Painter<'_> {
 		}
 	}
 
-	/// A soft ring: from `r0` out to `r1`, `colors` spread evenly between (Flutter's radial gradient
+	/// A soft ring: from `r0` out to `r1`, `colors` spread evenly between (a radial gradient
 	/// from an inner radius), drawn as thin concentric rings.
 	pub fn glow(&mut self, cx: f32, cy: f32, r0: f32, r1: f32, colors: &[Hsla]) {
 		if r1 <= r0 || colors.is_empty() {
@@ -253,7 +253,7 @@ pub fn cubic(p0: P, c1: P, c2: P, p3: P) -> Vec<P> {
 		.collect()
 }
 
-/// The first fraction `k` (0..1) of a polyline, by its length (Flutter's extractPath).
+/// The first fraction `k` (0..1) of a polyline, by its length.
 pub fn partial(pts: &[P], k: f32) -> Vec<P> {
 	if pts.len() < 2 || k >= 1.0 {
 		return pts.to_vec();

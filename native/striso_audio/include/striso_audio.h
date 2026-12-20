@@ -6,7 +6,7 @@
  *   - play it to an output device (duplex passthrough with drift compensation),
  *   - record it to a WAV file.
  * All audio work runs on ioquay's device threads and one control thread of this library. The
- * caller (Dart through dart:ffi) only sets the wanted state and reads the status; no call blocks
+ * caller (Striso Live's Rust) only sets the wanted state and reads the status; no call blocks
  * on a device except sa_init and sa_shutdown.
  *
  * Every string is UTF-8. Every function is safe to call from any thread.

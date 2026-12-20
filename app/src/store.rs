@@ -8,22 +8,6 @@ use serde_json::{Map, Value};
 
 use crate::app_log::app_log;
 
-/// The app's folder for settings, logs and backups.
-pub fn app_support_dir() -> PathBuf {
-	let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-	if let Some(o) = env("STRISO_LIVE_HOME") {
-		return PathBuf::from(o);
-	}
-	if cfg!(windows) {
-		return PathBuf::from(env("APPDATA").or_else(|| env("USERPROFILE")).unwrap_or_else(|| ".".into())).join("Striso Live");
-	}
-	let home = env("HOME").unwrap_or_else(|| ".".into());
-	if cfg!(target_os = "macos") {
-		return PathBuf::from(home).join("Library/Application Support/Striso Live");
-	}
-	PathBuf::from(env("XDG_CONFIG_HOME").unwrap_or_else(|| format!("{home}/.config"))).join("striso-live")
-}
-
 pub struct Store {
 	/// None: in memory only (tests)
 	pub path: Option<PathBuf>,

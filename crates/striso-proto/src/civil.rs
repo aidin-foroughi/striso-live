@@ -1,5 +1,5 @@
-//! Calendar time in UTC without a date crate: the preset files' timestamps (the Dart's
-//! `DateTime.now().toUtc().toIso8601String()`) and the backups' names.
+//! Calendar time in UTC without a date crate: the preset files' timestamps (ISO 8601) and the
+//! backups' names.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A UTC calendar time.
@@ -43,7 +43,7 @@ impl Civil {
 		Self::from_system_time(SystemTime::now())
 	}
 
-	/// As Dart's `toIso8601String()` of a UTC time: `2026-12-18T17:56:00.123Z`, with the
+	/// ISO 8601 in UTC: `2026-12-18T17:56:00.123Z`, with the
 	/// microseconds when there are any (`.123456Z`).
 	pub fn iso8601(&self) -> String {
 		let ms = self.micros / 1000;

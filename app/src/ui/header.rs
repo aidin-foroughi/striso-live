@@ -2,7 +2,7 @@
 //! the tabs centred, the CPU sparkline, Through PC while the Striso plays (a toggle and a level
 //! pip; the recording time while recording) or the MIDI input while Virtual plays, the status line
 //! (a click opens the console) and the one button that ends what plays (Disconnect, Stop, Cancel).
-//! It is the window's title bar too (title_bar.dart): wherever no control is, a drag moves the
+//! It is the window's title bar too: wherever no control is, a drag moves the
 //! window, a double click maximizes it, a right click opens the window's menu; Windows and Linux:
 //! the window's own buttons (46 px each) at the right end; macOS: the traffic lights at the left.
 use std::rc::Rc;
@@ -21,7 +21,7 @@ use crate::controller::AppTab;
 use crate::session::Mode;
 use crate::theme::{self, alpha, c, text};
 
-/// one of the window's own buttons, as Flutter's (and the system's)
+/// one of the window's own buttons, as the system's
 pub const CAPTION_BUTTON: f32 = 46.0;
 /// the traffic lights' room at the bar's left (macOS): the first light 16 px in, each 14 wide and 23
 /// apart (AppKit's 9 px gap since macOS 26, 6 before: the room is the wider one's), 12 px after

@@ -2,7 +2,6 @@
 //! release checks, uploads and sums, what the one-line installers download (the fixed names and
 //! their .sha256) and what the README names. A rename in one place fails here, not in a user's
 //! install. Also: the version has its section in CHANGELOG.md (the release's notes).
-//! (release_names_test.dart)
 use std::path::PathBuf;
 
 fn root() -> PathBuf {

@@ -7,9 +7,6 @@
 //!   StcT 255                          ->  T dial <n> <name> <min> <max> <step>
 //!                                         T dial <n> <name> values <v> <v> ...
 //!                                         T end
-use std::fmt;
-
-use crate::num_fmt::double_to_string;
 use crate::protocol::{RangeError, num, re};
 
 /// The list request's dial number.
@@ -53,16 +50,6 @@ impl DialInfo {
 		}
 		let n = ((self.max - self.min) / self.step).round();
 		if n > 0.0 && n <= 2000.0 { Some(n as i32) } else { None }
-	}
-}
-
-impl fmt::Display for DialInfo {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let d = double_to_string;
-		match &self.values {
-			Some(v) => write!(f, "T dial {} {} values {}", self.id, self.name, v.iter().map(|x| d(*x)).collect::<Vec<_>>().join(" ")),
-			None => write!(f, "T dial {} {} {} {} {}", self.id, self.name, d(self.min), d(self.max), d(self.step)),
-		}
 	}
 }
 

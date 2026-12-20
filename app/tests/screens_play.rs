@@ -1,8 +1,7 @@
 //! Play and the board on Virtual (the firmware's own code: $STRISO_VIRTUAL_LIB; each test skips
-//! without it): the screenshots of the Flutter app's shot_test (Play, stage), qt_shot_test (pitch
-//! labels in the board's tunings, the colour modes) and presets_shot_test (the list, the report)
-//! against their goldens, and the widget tests' assertions on Play (widget_test, presets_ui_test,
-//! tuning_widget_test, voice_keys_ui_test) as clicks and keys on the screen.
+//! without it): the screenshots (Play, stage; the pitch labels in the board's tunings, the colour
+//! modes; the presets' list and report) against their goldens, and Play as clicks and keys on the
+//! screen: presets, tunings, voice keys.
 mod ui;
 
 use std::sync::Mutex;

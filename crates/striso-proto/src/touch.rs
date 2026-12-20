@@ -43,7 +43,7 @@ pub struct Suggestion {
 	pub skipped: Vec<Measured>,
 }
 
-/// The limits of [`suggest_factors_with`] (the Dart's named arguments and their defaults).
+/// The limits of [`suggest_factors_with`], with their defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuggestLimits {
 	pub lo: f64,

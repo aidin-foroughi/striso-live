@@ -632,10 +632,14 @@ pub trait AudioBackend {
 
 	/// The output's own source for the output alone (sa_set_source): an sa_source_fn and its user
 	/// pointer as addresses, 0 and 0 to detach. Returns 0 once the output callback is no longer in
-	/// the previous source, < 0 when it could not be set (no such function in this build, or the
-	/// callback did not leave it in time).
+	/// the previous source; [`SA_ERR_BUSY`] when the callback was still inside it after 500 ms (the
+	/// previous source detached, the new one not set).
 	fn set_source(&self, fn_addr: usize, user: usize) -> i32;
 }
+
+/// striso_audio.h's SA_ERR_BUSY: [`AudioBackend::set_source`] found the output callback still in
+/// the previous source.
+pub const SA_ERR_BUSY: i32 = -12;
 
 /// A callback with a value (the log's line, the prefs to store, a sink's packets).
 pub type Callback<T> = Box<dyn Fn(&T)>;

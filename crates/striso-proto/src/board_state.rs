@@ -45,7 +45,7 @@ impl SettingsLayout {
 		self.keys.is_empty()
 	}
 
-	/// The key `id` (the Dart's `operator []`).
+	/// The key `id`.
 	pub fn get(&self, id: i32) -> Option<&SettingsKey> {
 		self.keys.get(&id)
 	}

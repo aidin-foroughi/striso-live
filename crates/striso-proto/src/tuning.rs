@@ -158,7 +158,7 @@ pub fn parse_number(s: &str) -> Option<f64> {
 		let v = hex_to_float(s).ok()?;
 		return if v.is_finite() { Some(v) } else { None };
 	}
-	// Dart's double.tryParse: plain decimals and exponents, also "Infinity"/"NaN" (dropped below)
+	// plain decimals and exponents, also "Infinity"/"NaN" (dropped below)
 	let v: f64 = s.parse().ok()?;
 	if v.is_finite() { Some(v) } else { None }
 }

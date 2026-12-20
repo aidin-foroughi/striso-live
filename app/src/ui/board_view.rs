@@ -448,7 +448,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 		}
 	}
 
-	// the smoothing (the Dart's BoardAnim.step)
+	// the smoothing
 	let keys: &[KeyInfo] = f.layout.as_ref().map(|l| l.board_keys.as_slice()).unwrap_or(&[]);
 	let n = f.layout.as_ref().map_or(0, |l| l.buttons.max(0) as usize);
 	if an.dp.len() != n {

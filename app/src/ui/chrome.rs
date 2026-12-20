@@ -1,6 +1,6 @@
-//! The window's furniture (DESIGN.md 4.5, 4.6; the Flutter chrome.dart's): the brand mark, the
+//! The window's furniture (DESIGN.md 4.5, 4.6): the brand mark, the
 //! status dot, the problem strip under the header, toasts, the invite on the board while nothing
-//! plays, dialogs, the shortcut overlay; and the app's keys (home.dart's).
+//! plays, dialogs, the shortcut overlay; and the app's keys.
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -41,7 +41,7 @@ pub struct Dialog {
 	/// label, whether it is the primary one, what it does (None: disabled); a button closes the
 	/// dialog after its action unless the action opened another one
 	pub actions: Vec<(String, bool, Option<Act>)>,
-	/// its widest (640 as Flutter's StrisoDialog; 420 for a name)
+	/// its widest (640; 420 for a name)
 	pub width: f32,
 	pub on_close: Option<Act>,
 }
@@ -101,7 +101,7 @@ pub fn dot_color(dot: Dot, lost: bool) -> u32 {
 
 impl Screen {
 	/// Where an element was last drawn, recorded under `id` in [`Screen::layout`] (the tests find
-	/// controls by it, as Flutter's keys): a canvas filling its parent, which must be relative.
+	/// controls by it): a canvas filling its parent, which must be relative.
 	pub fn mark(&self, id: &str) -> AnyElement {
 		let layout = self.layout.clone();
 		let key = gpui::SharedString::from(id.to_string());
@@ -227,7 +227,7 @@ impl Screen {
 		window.focus(&h, cx);
 	}
 
-	/// The app's keys on the root (home.dart's): Ctrl/Cmd+Z, Y, Shift+Z, S, 1-3; Esc; F11 or F;
+	/// The app's keys on the root: Ctrl/Cmd+Z, Y, Shift+Z, S, 1-3; Esc; F11 or F;
 	/// `; ?; the digits (engines); B held (A/B); S; [ ]; M. A text field with the focus keeps its
 	/// keys.
 	pub(super) fn bind_keys(&mut self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -25,7 +25,7 @@ use striso_proto::rt::{Rt, Signal, Subscription, Task};
 
 use crate::auto_buffer::{AutoBuffer, AutoMemory, AutoTiming, BoardBuffer, Time};
 use crate::backend::{
-	AudioBackend, AudioConfig, AudioDevice, AudioErr, AudioEvent, AudioStatus, AudioTransport, DevState, Ev, Mic, RecState,
+	AudioBackend, AudioConfig, AudioDevice, AudioErr, AudioEvent, AudioStatus, AudioTransport, DevState, Ev, Mic, RecState, SA_ERR_BUSY,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +118,8 @@ impl Default for AudioPrefs {
 }
 
 impl AudioPrefs {
+	/// Their key in the app's settings file (striso_proto::app_home).
+	pub const STORE_KEY: &str = "audio";
 	pub const BOARD_BUFFERS: [i64; 4] = [72, 96, 120, 144];
 	pub const AUTO: i64 = 0;
 	pub const PERIODS: [i64; 4] = [64, 128, 256, 512];
@@ -317,7 +319,7 @@ impl Breakdown {
 	}
 }
 
-/// What ThroughPc is made with (the Dart constructor's named arguments).
+/// What ThroughPc is made with.
 pub struct ThroughPcOptions {
 	pub backend: Option<Rc<dyn AudioBackend>>,
 	pub prefs: AudioPrefs,
@@ -566,13 +568,20 @@ impl ThroughCore {
 
 	/// The native source the output plays in the source route (sa_set_source: `fn_addr` and its
 	/// `user` pointer as addresses; 0, 0 detaches). Returns once the output callback has left the
-	/// previous source, so its owner may go right after. False when it cannot be set (no engine).
+	/// previous source, so its owner may go right after: a callback still inside it after the
+	/// library's wait is waited for again, never left running in a source its owner frees. False
+	/// when it cannot be set (no engine).
 	pub fn set_source(&mut self, fn_addr: usize, user: usize) -> bool {
 		let Some(b) = self.backend.clone() else { return false };
 		if !self.ensure_init() {
 			return false;
 		}
-		b.set_source(fn_addr, user) == 0
+		loop {
+			match b.set_source(fn_addr, user) {
+				SA_ERR_BUSY => self.log("audio: the output callback is still in the previous source after 500 ms: waiting for it"),
+				r => return r == 0,
+			}
+		}
 	}
 
 	fn dispose(&mut self) {

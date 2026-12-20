@@ -281,7 +281,7 @@ impl AutoBuffer {
 	}
 
 	fn up(p: i64) -> i64 {
-		// (a size off the ladder: Dart's indexOf -1 + 1, the first step)
+		// (a size off the ladder: the first step)
 		let i = Self::index(p).map_or(0, |i| i + 1);
 		Self::LADDER[i.min(Self::LADDER.len() - 1)]
 	}

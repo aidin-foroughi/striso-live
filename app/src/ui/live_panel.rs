@@ -243,7 +243,7 @@ impl Screen {
 				cx,
 			));
 		}
-		// at the right end of its room (the Flutter strip's reversed scroll): the newest in sight
+		// at the right end of its room: the newest in sight
 		div().flex_1().min_w_0().flex().justify_end().overflow_hidden().child(row).into_any_element()
 	}
 

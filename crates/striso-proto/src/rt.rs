@@ -1,18 +1,18 @@
-//! The single-threaded async world the protocol, the session and the app's controller run in, as
-//! the Dart ran on its event loop: one thread, futures that interleave at their awaits, timers.
+//! The single-threaded async world the protocol, the session and the app's controller run in: one
+//! thread, futures that interleave at their awaits, timers.
 //!
 //! A [`Runtime`] gives three things: the time, a sleep, and a place to run a future. [`Rt`] is the
-//! handle everyone holds, with what the Dart had on top of them:
-//! - [`Rt::spawn`]: a [`Task`], cancelled when dropped (a Dart `Timer` you keep), or detached;
-//! - [`Rt::timer`] and [`Rt::periodic`]: Dart's `Timer` and `Timer.periodic`;
-//! - [`Rt::timeout`]: Dart's `Future.timeout`.
+//! handle everyone holds, with on top of them:
+//! - [`Rt::spawn`]: a [`Task`], cancelled when dropped, or detached;
+//! - [`Rt::timer`] and [`Rt::periodic`]: a call after a time, or every so often;
+//! - [`Rt::timeout`]: a future given up after a time.
 //!
-//! And the Dart types the ports need: [`Signal`] (a broadcast `Stream` you `listen` to, or a
-//! `ChangeNotifier`), [`Completer`] (one value, awaited by any number of futures).
+//! And two kinds of value: [`Signal`] (a broadcast you `listen` to), [`Completer`] (one value,
+//! awaited by any number of futures).
 //!
 //! The runtimes:
 //! - the app's: GPUI's foreground executor and its timers (app/src/rt.rs);
-//! - [`ManualRuntime`]: fake time for tests (Dart's fake_async): nothing really waits, [`ManualRuntime::advance`]
+//! - [`ManualRuntime`]: fake time for tests: nothing really waits, [`ManualRuntime::advance`]
 //!   moves the clock and fires what is due, [`ManualRuntime::run`] drives a future to its end,
 //!   jumping the clock from timer to timer;
 //! - [`RealRuntime`]: real time on the thread that calls [`RealRuntime::block_on`] (the CLI tools, the
@@ -63,12 +63,12 @@ impl Rt {
 		self.0.now()
 	}
 
-	/// [`Rt::now`] in whole milliseconds (the Dart's `Stopwatch.elapsedMilliseconds`).
+	/// [`Rt::now`] in whole milliseconds.
 	pub fn now_ms(&self) -> i64 {
 		self.0.now().as_millis() as i64
 	}
 
-	/// Completes after `d` (Dart's `Future.delayed`).
+	/// Completes after `d`.
 	pub fn sleep(&self, d: Duration) -> LocalBoxFuture<'static, ()> {
 		self.0.sleep(d)
 	}
@@ -90,7 +90,7 @@ impl Rt {
 		Task { abort: Some(abort), rx, done }
 	}
 
-	/// Calls `f` once after `d` (Dart's `Timer`); dropping the task cancels it.
+	/// Calls `f` once after `d`; dropping the task cancels it.
 	pub fn timer(&self, d: Duration, f: impl FnOnce() + 'static) -> Task<()> {
 		let s = self.sleep(d);
 		self.spawn(async move {
@@ -99,7 +99,7 @@ impl Rt {
 		})
 	}
 
-	/// Calls `f` every `d`, the first time after `d` (Dart's `Timer.periodic`); dropping the task
+	/// Calls `f` every `d`, the first time after `d` ; dropping the task
 	/// stops it.
 	pub fn periodic(&self, d: Duration, mut f: impl FnMut() + 'static) -> Task<()> {
 		let rt = self.clone();
@@ -107,7 +107,7 @@ impl Rt {
 			let start = rt.now();
 			let mut n: u32 = 1;
 			loop {
-				// on the schedule, not after each call: as Dart's periodic timer
+				// on the schedule, not after each call
 				let due = start + d * n;
 				let now = rt.now();
 				rt.sleep(due.saturating_sub(now)).await;
@@ -146,7 +146,7 @@ impl<T> Task<T> {
 	/// Stops it now (as dropping it does).
 	pub fn cancel(self) {}
 
-	/// Still running (Dart's `Timer.isActive`).
+	/// Still running.
 	pub fn is_active(&self) -> bool {
 		!self.done.get() && self.abort.as_ref().is_none_or(|a| !a.is_aborted())
 	}
@@ -172,7 +172,7 @@ impl<T> Future for Task<T> {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Signal and Completer: the Dart's broadcast streams, ChangeNotifiers and Completers
+// Signal and Completer
 
 type Listener<T> = Rc<dyn Fn(&T)>;
 
@@ -181,7 +181,7 @@ struct SignalInner<T> {
 	listeners: Vec<(u64, Listener<T>)>,
 }
 
-/// A broadcast of values to whoever listens (a Dart broadcast `StreamController`, or a
+/// A broadcast of values to whoever listens (or a
 /// `ChangeNotifier` as a `Signal<()>`). Listeners are called in the order they listened, at once,
 /// on this thread; one that listens or stops while a value goes out takes effect from the next.
 pub struct Signal<T: 'static>(Rc<RefCell<SignalInner<T>>>);
@@ -230,7 +230,7 @@ impl<T: 'static> Signal<T> {
 		!self.0.borrow().listeners.is_empty()
 	}
 
-	/// The next value sent (Dart's `stream.first`).
+	/// The next value sent.
 	pub fn next(&self) -> impl Future<Output = T> + 'static
 	where
 		T: Clone,
@@ -277,7 +277,7 @@ struct CompleterInner<T> {
 	wakers: Vec<Waker>,
 }
 
-/// One value, set once, that any number of futures await (a Dart `Completer` and its future).
+/// One value, set once, that any number of futures await.
 pub struct Completer<T: Clone>(Rc<RefCell<CompleterInner<T>>>);
 
 impl<T: Clone> Clone for Completer<T> {
@@ -355,7 +355,7 @@ struct ManualInner {
 	seq: Cell<u64>,
 }
 
-/// Fake time for tests (Dart's fake_async). Nothing waits for real: [`ManualRuntime::advance`]
+/// Fake time for tests. Nothing waits for real: [`ManualRuntime::advance`]
 /// moves the clock and runs what becomes due, in order; [`ManualRuntime::run`] drives one future
 /// to its end, jumping the clock to each next timer while nothing else can run.
 ///
@@ -388,13 +388,13 @@ impl ManualRuntime {
 		Rt::new(self.clone())
 	}
 
-	/// Runs every task that can run now, without moving the clock (Dart's `flushMicrotasks`).
+	/// Runs every task that can run now, without moving the clock.
 	pub fn run_until_stalled(&self) {
 		self.0.pool.borrow_mut().run_until_stalled();
 	}
 
 	/// Moves the clock `d` forward, running what becomes due in the order it becomes due, and
-	/// everything that can run after it (Dart's `FakeAsync.elapse`).
+	/// everything that can run after it.
 	pub fn advance(&self, d: Duration) {
 		let target = self.0.now.get() + d;
 		loop {
@@ -433,7 +433,7 @@ impl ManualRuntime {
 		}
 	}
 
-	/// Whether any timer is set (Dart's `pendingTimers.isNotEmpty`).
+	/// Whether any timer is set.
 	pub fn has_timers(&self) -> bool {
 		!self.0.timers.borrow().is_empty()
 	}
@@ -494,7 +494,7 @@ impl Runtime for ManualRuntime {
 	}
 }
 
-/// A sleep dropped before it fired takes its timer away (a cancelled Dart timer is not pending).
+/// A sleep dropped before it fired takes its timer away (a cancelled timer is not pending).
 struct TimerGuard {
 	inner: Weak<ManualInner>,
 	key: (Duration, u64),

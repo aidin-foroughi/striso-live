@@ -45,7 +45,7 @@ impl Fix {
 		}
 	}
 
-	/// The Dart enum's name (the UI's keys: `fix-playVirtual`).
+	/// The stored name (the UI's keys: `fix-playVirtual`).
 	pub fn name(self) -> &'static str {
 		match self {
 			Fix::ConnectStriso => "connectStriso",
@@ -202,7 +202,7 @@ pub enum SetupMode {
 	Settings,
 }
 
-/// The stored names of the choices (the settings file keeps the Dart enums' names).
+/// The stored names of the choices (the settings file's words).
 macro_rules! named {
 	($t:ty { $($v:ident = $n:literal),* $(,)? }) => {
 		impl $t {
@@ -294,7 +294,7 @@ pub enum ToastKind {
 }
 
 impl ToastKind {
-	/// The Dart's words: '' | 'warn' | 'error' ('err' was taken as an error too).
+	/// The words: '' | 'warn' | 'error' ('err' is taken as an error too).
 	pub fn of(kind: &str) -> Self {
 		match kind {
 			"warn" => ToastKind::Warn,

@@ -1,7 +1,6 @@
 //! Sound on Virtual (the firmware's own code): the screenshots (the morph pad open, at the design's
 //! size and the minimum), and the knobs as a user turns them: a drag, the wheel, the keys, a double
-//! click, Alt+click; undo and redo; Mutate; the morph pad's corners (test/widget_test.dart's Sound
-//! parts, shot_test.dart's "sound").
+//! click, Alt+click; undo and redo; Mutate; the morph pad's corners.
 mod ui;
 
 use gpui::Modifiers;

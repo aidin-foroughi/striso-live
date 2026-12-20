@@ -32,9 +32,10 @@ use striso_audio::{AudioBackend, BACKEND_SYSTEM, NativeAudioBackend, NativeMidiB
 use striso_live::app_log::app_log;
 use striso_live::controller::{AppController, AppDeps, AppOptions};
 use striso_live::gpui_rt::GpuiRuntime;
-use striso_live::store::{Store, app_support_dir};
+use striso_live::store::Store;
 use striso_live::ui::{Chrome, Screen};
 use striso_live::usb::NativeUsbBackend;
+use striso_proto::app_home::{SETTINGS_FILE, app_support_dir};
 
 /// the console of the shell that started the app (Windows: a GUI app has none of its own), so its
 /// lines reach a terminal as they reach a pipe
@@ -114,7 +115,7 @@ fn main() {
 		s.set("usbIntent", "connected");
 		s
 	} else {
-		Store::open(home.join("settings.json"))
+		Store::open(home.join(SETTINGS_FILE))
 	});
 
 	let mut app = gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed);

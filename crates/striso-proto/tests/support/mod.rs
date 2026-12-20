@@ -124,12 +124,14 @@ pub struct SilentTransport {
 	tx: RefCell<Option<mpsc::UnboundedSender<Vec<u8>>>>,
 	rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
 	lost: Completer<UsbError>,
+	/// how often it was closed
+	pub closes: std::cell::Cell<u32>,
 }
 
 impl Default for SilentTransport {
 	fn default() -> Self {
 		let (tx, rx) = mpsc::unbounded();
-		Self { tx: RefCell::new(Some(tx)), rx: RefCell::new(Some(rx)), lost: Completer::new() }
+		Self { tx: RefCell::new(Some(tx)), rx: RefCell::new(Some(rx)), lost: Completer::new(), closes: Default::default() }
 	}
 }
 
@@ -156,6 +158,7 @@ impl Transport for SilentTransport {
 		async { Ok(()) }.boxed_local()
 	}
 	fn close(&self) -> LocalBoxFuture<'static, ()> {
+		self.closes.set(self.closes.get() + 1);
 		let _ = self.tx.borrow_mut().take();
 		async {}.boxed_local()
 	}

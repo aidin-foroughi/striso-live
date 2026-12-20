@@ -229,7 +229,7 @@ impl Screen {
 	}
 
 	/// The audio devices are watched while Setup shows: a second after it stops showing, they are
-	/// not (the Flutter AudioSection's initState / dispose).
+	/// not.
 	fn watch_devices(&mut self, cx: &mut Context<Self>) {
 		if self.setup.watching.is_some() {
 			return;
@@ -622,7 +622,7 @@ impl Screen {
 		});
 	}
 
-	/// The meter's state for this frame (the Flutter KeyMeter's ticker): the selected key's value,
+	/// The meter's state for this frame: the selected key's value,
 	/// its hold, its last press, the middle; the trace; the scale grows to fit.
 	fn meter_frame(&mut self) {
 		let ctl = self.ctl.clone();

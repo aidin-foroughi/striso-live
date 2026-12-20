@@ -157,9 +157,7 @@ impl LiveState {
 		let fs = FULL_SCALE as f64;
 		if src == Src::DIS && n == 4 && id >= 0 && (id as usize) < self.pres.len() && v.len() >= 4 {
 			let i = id as usize;
-			// older firmware sent pressure / 2^11 unclamped, so 1.0 and more wrapped to negative
-			let pv = if v[0] < -2048 { v[0] + 16384 } else { v[0] };
-			let r = pv as f64 / fs;
+			let r = v[0] as f64 / fs;
 			let vp = v[1] as f64 / fs;
 			let was = self.down[i] == 1;
 			let on = if was { r > OFF_LEVEL } else { r >= ON_LEVEL };

@@ -5,7 +5,7 @@
 //!
 //! It runs on `striso_proto::rt` (the Rt it is given): the same under GPUI's executor, fake time
 //! (tests) and real time (the tests on the virtual board). The UI listens to its signals:
-//! - [`AppController::changed`]: anything the screens show (the Dart's notifyListeners);
+//! - [`AppController::changed`]: anything the screens show;
 //! - `audio_state` (Through PC's state and choices), `audio_levels` (levels, ~20 times a second),
 //!   `values` (parameter values), `stats` (120 ms readouts), `toasts_changed`, `morph_pulse`,
 //!   `live_changed` (a stream message from the board: the board view repaints), and the log's
@@ -56,8 +56,9 @@ use crate::session::board::BoardCapabilities;
 use crate::session::session::{RECONNECT_DELAY, Session, UsbBackend};
 use crate::session::sound_routing::SoundRouting;
 use crate::session::{FailKind, IdleWhy, Mode, SessionState};
-use crate::store::{Store, app_support_dir};
+use crate::store::Store;
 use crate::virtual_support::{VirtualRuntimeHandle, VirtualStrisoRuntime};
+use striso_proto::app_home::app_support_dir;
 
 /// The engine slots' last word: what the last install or erase came to, and whether it went wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub struct LastOpen {
 	pub report: OpenReport,
 }
 
-/// The controller's state, as the screens read it (everything the Dart controller held in fields).
+/// The controller's state, as the screens read it.
 pub struct St {
 	pub saving: bool,
 	pub lists_loading: bool,
@@ -84,7 +85,7 @@ pub struct St {
 	/// What every key does with Settings held, as the board lists it (StcX).
 	pub settings_layout: SettingsLayout,
 	/// The voice keys as the board reports them (Stca): which engine is on which key, and the
-	/// config edits a save needs to keep them. Empty on a firmware without them.
+	/// config edits a save needs to keep them. Empty until the board answered.
 	pub voice_keys: VoiceKeys,
 	/// The current voice's hero knobs as the board names them (StcH).
 	pub heroes: Option<HeroKnobs>,
@@ -168,7 +169,7 @@ pub struct St {
 
 	// dials, MIDI monitor, the led
 	/// The dials the board lets the console set, with their ranges, as it lists them (StcT 255);
-	/// None: not read, or a firmware without StcT.
+	/// None: not read yet, or no reply.
 	pub dials: Option<Vec<DialInfo>>,
 	/// The board's MIDI monitor is on: every MIDI message the firmware gets is logged.
 	pub midi_monitor: bool,
@@ -180,7 +181,7 @@ pub struct St {
 	pub morph_open: bool,
 
 	// board presets
-	/// The board's presets as it last listed them (StcJ); None: not read, or a firmware without them.
+	/// The board's presets as it last listed them (StcJ); None: not read yet, or no reply.
 	pub board_presets: Option<PresetList>,
 	/// The last preset opened and what the board said it did with it; it goes when the board plays
 	/// another voice.
@@ -354,7 +355,7 @@ pub struct AppController {
 	key_events: Rc<RefCell<Vec<KeyEvent>>>,
 	/// the morph pad's "include the effects", as it was at its last frame (read while the pad is busy)
 	morph_fx: Cell<bool>,
-	/// one voice change at a time (the Dart's _voiceBusy chain)
+	/// one voice change at a time
 	voice_lock: futures::lock::Mutex<()>,
 	confirm_timer: RefCell<Option<Task<()>>>,
 	edits_timer: RefCell<Option<Task<()>>>,
@@ -381,7 +382,7 @@ impl AppController {
 			let _ = std::fs::create_dir_all(v);
 		}
 		let ctl = Rc::new_cyclic(|me: &Weak<AppController>| {
-			let audio_json = store.raw("audio").unwrap_or(Value::Null);
+			let audio_json = store.raw(AudioPrefs::STORE_KEY).unwrap_or(Value::Null);
 			let w = me.clone();
 			let store_ = store.clone();
 			let w3 = me.clone();
@@ -392,7 +393,7 @@ impl AppController {
 					w.upgrade().is_some_and(|c| c.session.board().is_some_and(|b| b.caps().usb) || c.session.last_present() == Some(true))
 				})),
 				on_prefs: Some(Box::new(move |p: &AudioPrefs| {
-					store_.set("audio", p.to_json());
+					store_.set(AudioPrefs::STORE_KEY, p.to_json());
 				})),
 				log: Some(Box::new(|s: &str| app_log().info(s))),
 				warn: Some(Box::new(move |s: &str| {
@@ -485,9 +486,9 @@ impl AppController {
 	/// The listeners between the parts, once the controller exists.
 	fn wire(self: &Rc<Self>) {
 		self.load_prefs();
-		if let Some(note) = AudioPrefs::repair_note(&self.store.raw("audio").unwrap_or(Value::Null)) {
+		if let Some(note) = AudioPrefs::repair_note(&self.store.raw(AudioPrefs::STORE_KEY).unwrap_or(Value::Null)) {
 			self.log(&note);
-			self.store.set("audio", self.audio.prefs().to_json()); // once: saved as the current version
+			self.store.set(AudioPrefs::STORE_KEY, self.audio.prefs().to_json()); // once: saved as the current version
 		}
 		let mut subs = Vec::new();
 		let w = self.me.clone();

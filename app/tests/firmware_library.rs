@@ -1,7 +1,7 @@
 //! How a firmware build is named for the user (docs/flows.md 5 and 8), and installing one for
 //! Virtual: a release zip checked against its manifest.json (the platform, the C API, the
 //! library's sha256), kept in the firmware folder; a library copied in; macOS's quarantine cleared
-//! on what is installed. (firmware_builds_test.dart and firmware_install_test.dart)
+//! on what is installed.
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -221,7 +221,7 @@ fn macos_a_quarantined_download_is_installed_without_its_quarantine() {
 	assert!(!quarantined(q.parent().unwrap()));
 }
 
-// the engine library (engines_test.dart's library part) ---------------------------------------------
+// the engine library ---------------------------------------------------------------------------
 
 #[test]
 fn engines_are_copied_into_the_library_from_a_package_or_a_zip() {

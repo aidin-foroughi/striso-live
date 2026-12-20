@@ -287,7 +287,7 @@ pub fn param_icon(name: &str, color: u32, background: u32, sz: f32) -> impl Into
 mod tests {
 	use super::*;
 
-	/// (the Dart's param_icons_test) the concepts and modifiers are there; an icon is its concept,
+	/// the concepts and modifiers are there; an icon is its concept,
 	/// a modifier optional
 	#[test]
 	fn the_concepts_and_modifiers_are_there() {

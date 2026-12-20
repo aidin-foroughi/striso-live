@@ -328,7 +328,7 @@ pub struct FakeMidiState {
 	system: Vec<(String, String)>,
 	/// id -> link (the physical port) of what is plugged
 	links: HashMap<String, String>,
-	/// (in the order they were first seen, as Dart's map)
+	/// (in the order they were first seen)
 	devs: Vec<FakeDev>,
 	order: Vec<String>,
 	events: Vec<MidiEvent>,

@@ -1,6 +1,5 @@
 //! Striso client over a transport: serialized text commands with reply collection, the binary key
-//! stream, throttled and coalesced parameter writes, a stream watchdog. Port of js/client.js (by
-//! way of the Dart striso_core).
+//! stream, throttled and coalesced parameter writes, a stream watchdog.
 //!
 //! The client lives on the runtime's thread as an `Rc<StrisoClient>` ([`StrisoClient::new`]); its
 //! async methods are awaited there. Commands go out one at a time: each waits for its reply lines
@@ -62,7 +61,7 @@ pub enum Take {
 }
 
 /// A request's collector: called with every text line while the request is the current one. It
-/// keeps whatever it needs of the lines itself (the Dart's `state` map).
+/// keeps whatever it needs of the lines itself.
 pub type Collector = Box<dyn FnMut(&str) -> Take>;
 
 /// The lines a request took, and whether it ended by its timeout (or the connection's end) rather
@@ -197,7 +196,6 @@ struct State {
 	lost_watch: Option<Task<()>>,
 	writer: Option<Task<()>>,
 	write_tx: Option<mpsc::UnboundedSender<WriteJob>>,
-	has_words: Option<bool>,
 }
 
 pub struct StrisoClient {
@@ -254,17 +252,17 @@ impl StrisoClient {
 		&self.rt
 	}
 
-	/// Every stream message goes here (the Dart's `onStream`).
+	/// Every stream message goes here.
 	pub fn set_on_stream(&self, f: Option<StreamHandler>) {
 		*self.on_stream.borrow_mut() = f;
 	}
 
-	/// The connect's milestones, for its timing in the log (the Dart's `trace`).
+	/// The connect's milestones, for its timing in the log.
 	pub fn set_trace(&self, f: Option<TraceHandler>) {
 		*self.trace.borrow_mut() = f;
 	}
 
-	/// Connected (the Dart's `open`).
+	/// Connected.
 	pub fn is_open(&self) -> bool {
 		self.st.borrow().open
 	}
@@ -276,7 +274,7 @@ impl StrisoClient {
 		st.current.is_some() || !st.queue.is_empty() || !st.dirty.is_empty() || st.in_flight > 0
 	}
 
-	/// The stream was asked for (the Dart's `streaming`).
+	/// The stream was asked for.
 	pub fn is_streaming(&self) -> bool {
 		self.st.borrow().streaming
 	}
@@ -348,24 +346,29 @@ impl StrisoClient {
 		Ok(())
 	}
 
+	/// Lets go of the transport: also after the connection was lost ([`Self::closed`] with a
+	/// reason), when the transport still holds what it opened (a USB interface and its service's
+	/// claim on the board) until it is closed.
 	pub async fn disconnect(&self) {
-		if !self.st.borrow().open {
-			return;
-		}
-		self.st.borrow_mut().open = false;
+		// the writer's queue, taken: a second call finds nothing to let go of
+		let (tx, was_open) = {
+			let mut st = self.st.borrow_mut();
+			let Some(tx) = st.write_tx.take() else { return };
+			(tx, std::mem::replace(&mut st.open, false))
+		};
 		self.fail_pending();
 		let mark = {
 			let mut st = self.st.borrow_mut();
 			st.flush_timer = None;
 			st.watchdog = None;
-			let tx = st.write_tx.clone();
-			tx.and_then(|tx| {
-				let (done, rx) = oneshot::channel();
-				tx.unbounded_send(WriteJob { write: None, done }).ok()?;
+			let (done, rx) = oneshot::channel();
+			let sent = tx.unbounded_send(WriteJob { write: None, done }).is_ok();
+			if sent {
 				st.in_flight += 1;
-				Some(rx)
-			})
+			}
+			sent.then_some(rx)
 		};
+		drop(tx);
 		// every write asked for before is done (none goes out now: the client is not open)
 		if let Some(m) = mark {
 			let _ = m.await;
@@ -376,9 +379,10 @@ impl StrisoClient {
 			st.reader = None;
 			st.lost_watch = None;
 			st.writer = None;
-			st.write_tx = None;
 		}
-		self.closed.emit(&None);
+		if was_open {
+			self.closed.emit(&None);
+		}
 	}
 
 	fn closed_by(&self, reason: UsbError) {
@@ -764,18 +768,9 @@ impl StrisoClient {
 		Some(ParamList { target, name: h.name, count: h.count, params: s.params, complete: !r.timed_out, stale })
 	}
 
-	/// Whether the board answers Stcw (None: not asked yet). A firmware without it says nothing, so
-	/// after one unanswered ask the client asks no more on this connection.
-	pub fn has_words(&self) -> Option<bool> {
-		self.st.borrow().has_words
-	}
-
 	/// The current voice's parameters' words (Stcw): its name as in Stcp and a list in Stcp's order;
-	/// None without a whole reply (a firmware without Stcw does not answer).
+	/// None without a whole reply.
 	pub async fn get_words(&self) -> Option<Words> {
-		if self.st.borrow().has_words == Some(false) {
-			return None;
-		}
 		struct S {
 			header: Option<ParamsHeader>,
 			words: Vec<ParamWords>,
@@ -804,12 +799,6 @@ impl StrisoClient {
 			)
 			.await;
 		let s = s.replace(S { header: None, words: Vec::new() });
-		{
-			let mut st = self.st.borrow_mut();
-			if st.has_words.is_none() {
-				st.has_words = Some(s.header.is_some());
-			}
-		}
 		let h = s.header?;
 		if r.timed_out || s.words.len() as i32 != h.count {
 			return None;
@@ -1426,7 +1415,7 @@ impl StrisoClient {
 	fn flush(&self) {
 		let (batch, wait) = {
 			let mut st = self.st.borrow_mut();
-			// this timer has fired: it is no longer pending (Dart's isActive is false in its callback)
+			// this timer has fired: it is no longer pending
 			if let Some(t) = st.flush_timer.take() {
 				t.detach();
 			}

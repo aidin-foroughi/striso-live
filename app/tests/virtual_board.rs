@@ -4,7 +4,7 @@
 //! tunings and the quarter-tone labels, the settings overlay's clicks, Save to Striso through the
 //! virtual board's bootloader drive, a reset and the reconnect; builds switched and installed; the
 //! board's presets; the dials. With the native audio library ($STRISO_AUDIO_LIB, its null backend:
-//! no device opened): Virtual's sound and its MIDI inputs. (virtual_board_test.dart)
+//! no device opened): Virtual's sound and its MIDI inputs.
 mod support;
 
 use std::io::Write;

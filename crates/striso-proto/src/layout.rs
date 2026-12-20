@@ -69,12 +69,12 @@ pub struct KeyLayout {
 }
 
 impl KeyLayout {
-	/// The key on button `id`, or None when the board has no key there (the Dart's `operator []`).
+	/// The key on button `id`, or None when the board has no key there.
 	pub fn get(&self, id: i32) -> Option<&KeyInfo> {
 		self.by_id.get(&id).map(|&n| &self.keys[n])
 	}
 
-	/// The key on button `id` (the Dart threw when there is none; here: None).
+	/// The key on button `id`, or None.
 	pub fn key_info(&self, id: i32) -> Option<&KeyInfo> {
 		self.get(id)
 	}

@@ -247,7 +247,7 @@ fn set_load_error(m: &str) {
 	registry().load_error = Some(m.to_string());
 }
 
-/// A path made absolute (as Dart's `File(p).absolute.path`: the current directory joined, nothing
+/// A path made absolute (the current directory joined, nothing
 /// resolved).
 pub(crate) fn absolute(p: &str) -> String {
 	std::path::absolute(p).map(|a| a.display().to_string()).unwrap_or_else(|_| p.to_string())
@@ -293,7 +293,7 @@ impl StrisoVirtualLib {
 		self.f.ump_sink
 	}
 
-	/// The message of the last load that failed (Dart's `StrisoVirtualLib.loadError`).
+	/// The message of the last load that failed.
 	pub fn load_error() -> Option<String> {
 		registry().load_error.clone()
 	}

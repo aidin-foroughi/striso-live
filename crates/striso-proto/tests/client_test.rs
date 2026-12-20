@@ -262,6 +262,29 @@ fn without_a_board_unplug_is_reported_and_pending_commands_resolve() {
 	});
 }
 
+/// A lost connection's transport still holds what it opened (a USB interface, the service's claim
+/// on the board: the next connection would find the board busy) until it is closed: disconnect
+/// closes it, once.
+#[test]
+fn without_a_board_disconnect_after_an_unplug_closes_the_transport_once() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let t = Rc::new(SilentTransport::default());
+	let c = StrisoClient::new(t.clone(), rt.clone());
+	let t2 = t.clone();
+	m.run(async move {
+		c.connect().await.unwrap();
+		t2.unplug();
+		rt.sleep(Duration::from_millis(1)).await;
+		assert!(!c.is_open());
+		assert_eq!(t2.closes.get(), 0);
+		c.disconnect().await;
+		c.disconnect().await;
+		assert_eq!(t2.closes.get(), 1);
+	});
+	assert_eq!(t.closes.get(), 1);
+}
+
 // board byte pattern ------------------------------------------------------------------------------
 
 #[test]

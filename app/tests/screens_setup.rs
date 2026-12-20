@@ -2,9 +2,7 @@
 //! equalizer with a key selected, the settings keys with key 24 clicked; at the design's size and
 //! the minimum; the output menu open), and as a user works it: the touch sliders, the key
 //! equalizer (keys pressed unevenly, Suggest, Apply), Save to Virtual (confirmed, restarted, read
-//! back), MIDI out switched with its keys, the dials, the audio section's buffer, the engine slots
-//! (test/widget_test.dart's Setup parts, audio_test.dart, midi_out_test.dart, engines_test.dart,
-//! shot_test.dart's setup, equalizer and settings).
+//! back), MIDI out switched with its keys, the dials, the audio section's buffer, the engine slots.
 mod ui;
 
 use striso_live::controller::{AppTab, SetupMode};
@@ -158,7 +156,7 @@ fn audio_buffer_and_the_engine_slots_in_virtual() {
 	assert!(s.ctl.st().module_slots.as_ref().is_some_and(|v| !v.is_empty()), "the firmware's slots");
 }
 
-/// USB whose Striso is a virtual board (test/support/virtual.dart's VirtualUsb).
+/// USB whose Striso is a virtual board.
 struct VirtualUsb {
 	board: striso_virtual::VirtualBoard,
 	rt: striso_proto::rt::Rt,

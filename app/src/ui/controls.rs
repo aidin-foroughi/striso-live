@@ -1,4 +1,4 @@
-//! The small components (DESIGN.md 4, the Flutter theme.dart's): buttons (primary, secondary,
+//! The small components (DESIGN.md 4): buttons (primary, secondary,
 //! ghost, danger), the icon button, segments, the select and its popover menu, the toggle, the
 //! slider, labels (micro, an empty note), the pip, tooltips, the focus ring. Every control is in
 //! the Tab order (the order they are drawn in): Enter or Space presses it, the arrows move a
@@ -54,7 +54,7 @@ pub struct MenuItem {
 	/// a line between groups
 	pub divider: bool,
 	pub on: Option<Act>,
-	/// the test's handle on it (Flutter's Key)
+	/// the test's handle on it
 	pub key: Option<String>,
 }
 

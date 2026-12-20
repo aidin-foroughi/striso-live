@@ -94,6 +94,28 @@ fn source_the_output_alone_exclusive_on_windows_the_granted_mode_the_source_atta
 	pc.dispose();
 }
 
+/// The source's owner frees it once set_source returns: a callback still inside it after the
+/// library's wait (SA_ERR_BUSY) is waited for again, never taken as detached.
+#[test]
+fn source_a_detach_the_callback_has_not_left_yet_is_waited_for() {
+	let m = ManualRuntime::new();
+	let fake = Rc::new(FakeAudioBackend::default());
+	let pc = make(&m, &fake, AudioRoute::Source, false);
+	pc.start();
+	secs(&m, 3.0);
+	assert!(pc.set_source(123, 456));
+	let sets = fake.s().source_sets;
+	fake.s().source_busy = 2;
+	assert!(pc.set_source(0, 0));
+	assert_eq!(fake.s().source_fn, 0);
+	assert_eq!(fake.s().source_sets - sets, 3);
+	fake.s().source_busy = 1;
+	assert!(pc.set_source(321, 654), "a swap: the new source set once the old one is left");
+	assert_eq!(fake.s().source_fn, 321);
+	assert_eq!(fake.s().source_user, 654);
+	pc.dispose();
+}
+
 #[test]
 fn source_an_output_that_will_not_open_is_retried_and_said_so() {
 	let m = ManualRuntime::new();
