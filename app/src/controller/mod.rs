@@ -440,7 +440,7 @@ impl AppController {
 				if options.no_usb { None } else { usb.clone() },
 				Some(Rc::new(VirtualRuntimeHandle(virtual_rt.clone()))),
 			);
-			let routing = SoundRouting::new(rt.clone(), audio.clone(), session.resources.clone(), midi.clone(), |s| app_log().info(s));
+			let routing = SoundRouting::new(audio.clone(), session.resources.clone(), midi.clone());
 			let random = random.unwrap_or_else(Random::from_time);
 			AppController {
 				rt: rt.clone(),

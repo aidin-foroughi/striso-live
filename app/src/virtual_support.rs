@@ -21,12 +21,9 @@ use crate::session::board::{Board, BoardCapabilities, close_client};
 use crate::session::machine::Mode;
 use crate::session::session::{VirtualError, VirtualRuntime};
 
-/// What SoundRouting needs of the instrument: its clock and its render callback.
+/// What SoundRouting needs of the instrument: its sound for the output (the board runs on its own
+/// thread from its start: striso_virtual's real time, which the output paces while it plays it).
 pub trait VirtualSound {
-	fn realtime(&self) -> bool;
-	fn start_realtime(&self);
-	fn stop_realtime(&self);
-	fn time_frames(&self) -> u64;
 	/// sv_audio_source and its board, as addresses for sa_set_source.
 	fn source_fn(&self) -> usize;
 	fn source_user(&self) -> usize;
@@ -35,7 +32,6 @@ pub trait VirtualSound {
 	fn midi_user(&self) -> usize;
 	/// sv_ump_write and its board, as addresses for the UMP sink (MIDI 2.0 inputs).
 	fn ump_fn(&self) -> usize;
-	fn alive(&self) -> bool;
 }
 
 pub struct VirtualInstrument {
@@ -47,25 +43,13 @@ impl VirtualInstrument {
 	pub fn new(board: VirtualBoard, rt: Rt) -> Self {
 		Self { player: Rc::new(VirtualPlayer::new(board.clone(), rt)), board }
 	}
+
+	fn alive(&self) -> bool {
+		!self.board.disposed()
+	}
 }
 
 impl VirtualSound for VirtualInstrument {
-	fn realtime(&self) -> bool {
-		self.board.realtime()
-	}
-	fn start_realtime(&self) {
-		if !self.board.disposed() && !self.board.realtime() {
-			self.board.start_realtime(0);
-		}
-	}
-	fn stop_realtime(&self) {
-		if !self.board.disposed() && self.board.realtime() {
-			self.board.stop_realtime();
-		}
-	}
-	fn time_frames(&self) -> u64 {
-		if self.board.disposed() { 0 } else { self.board.time_frames() }
-	}
 	fn source_fn(&self) -> usize {
 		self.board.lib().audio_source() as usize
 	}
@@ -80,9 +64,6 @@ impl VirtualSound for VirtualInstrument {
 	}
 	fn ump_fn(&self) -> usize {
 		self.board.lib().ump_sink() as usize
-	}
-	fn alive(&self) -> bool {
-		!self.board.disposed()
 	}
 }
 
@@ -316,7 +297,7 @@ impl VirtualStrisoRuntime {
 					let store = me.store_of(Path::new(l.path()));
 					let o = BoardOptions { flash, module_store: Some(store.to_string_lossy().into_owned()), ..BoardOptions::default() };
 					let b = VirtualBoard::on(l.clone(), o).map_err(|e| VirtualError(e.to_string()))?;
-					b.start_realtime(0); // its own clock until the output takes it over
+					b.start_realtime(0); // its own thread: the output paces it while it plays it
 					let inst = Rc::new(VirtualInstrument::new(b, me.rt.clone()));
 					me.inner.borrow_mut().instrument = Some(inst.clone());
 					(me.log)(&format!(

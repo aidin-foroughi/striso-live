@@ -498,8 +498,8 @@ fn virtual_with_through_pc_off_the_output_plays_the_virtual_board() {
 	r.play_virtual();
 	r.until("heard", 4000, || ctl.routing.heard());
 	let b = ctl.virtual_rt.instrument().unwrap().board.clone();
-	assert!(!b.realtime(), "clocked by the output");
-	assert!(frames_in(r, 500) > 4800, "the output renders the virtual board");
+	assert!(b.realtime(), "on its own thread");
+	assert!(frames_in(r, 500) > 4800, "the output plays the virtual board");
 	assert!(ctl.sound_line().contains("Virtual ·") && ctl.sound_line().contains('→'), "{}", ctl.sound_line());
 	assert_eq!(ctl.audio.route(), AudioRoute::Source);
 	// voice, then a preset of it, from the app: the board's synth follows, every time

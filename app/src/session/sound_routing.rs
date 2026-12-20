@@ -3,17 +3,16 @@
 //!   Virtual (connecting to live) the output alone, the virtual board rendering in its callback;
 //!                                the chosen MIDI inputs into the board's own USB-MIDI input
 //!   anything else                nothing open
-//! The virtual board's clock never depends on the output: it renders in the output's callback
-//! while the output runs, and on its own real-time thread whenever it does not (the status then
-//! says "No sound: ...").
+//! The virtual board's clock never depends on the output: it runs on its own thread (striso_virtual's
+//! real time), which renders a buffer ahead of the output while the output plays it (its callback,
+//! sv_audio_source, takes no lock and allocates nothing, and its calls pace the board), and keeps
+//! the wall clock while it does not (the status then says "No sound: ...").
 //! MIDI 1.0 inputs give their bytes to sv_midi_write, MIDI 2.0 inputs their Universal MIDI Packets
 //! to sv_ump_write, both untouched, from the driver's thread.
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::rc::Rc;
 
 use striso_audio::{AudioRoute, DevState, MidiInputs, ThroughPc, ThroughState};
-use striso_proto::rt::{Rt, Task};
 
 use super::machine::{Mode, SessionState};
 use super::resources::{Res, Resources};
@@ -22,11 +21,7 @@ use crate::virtual_support::VirtualSound;
 #[derive(Default)]
 struct Inner {
 	v: Option<Rc<dyn VirtualSound>>,
-	clock: Option<Task<()>>,
-	last_frames: u64,
-	last_move: Duration,
-	retry_at: Duration,
-	/// why there is no sound (the virtual board on its own clock)
+	/// why there is no sound (the output can't play the virtual board)
 	silent: Option<String>,
 	midi_on: bool,
 }
@@ -35,41 +30,12 @@ pub struct SoundRouting {
 	pub audio: ThroughPc,
 	resources: Rc<Resources>,
 	midi: Option<MidiInputs>,
-	log: Box<dyn Fn(&str)>,
-	/// How often the clock is checked, and how long the board may stand still in the output's
-	/// callback before it gets its own clock back.
-	every: Duration,
-	stall: Duration,
-	rt: Rt,
-	me: Weak<SoundRouting>,
 	inner: RefCell<Inner>,
 }
 
 impl SoundRouting {
-	pub fn new(rt: Rt, audio: ThroughPc, resources: Rc<Resources>, midi: Option<MidiInputs>, log: impl Fn(&str) + 'static) -> Rc<Self> {
-		Self::with_timing(rt, audio, resources, midi, log, Duration::from_millis(100), Duration::from_millis(300))
-	}
-
-	pub fn with_timing(
-		rt: Rt,
-		audio: ThroughPc,
-		resources: Rc<Resources>,
-		midi: Option<MidiInputs>,
-		log: impl Fn(&str) + 'static,
-		every: Duration,
-		stall: Duration,
-	) -> Rc<Self> {
-		Rc::new_cyclic(|me| Self {
-			audio,
-			resources,
-			midi,
-			log: Box::new(log),
-			every,
-			stall,
-			rt,
-			me: me.clone(),
-			inner: RefCell::new(Inner::default()),
-		})
+	pub fn new(audio: ThroughPc, resources: Rc<Resources>, midi: Option<MidiInputs>) -> Rc<Self> {
+		Rc::new(Self { audio, resources, midi, inner: RefCell::new(Inner::default()) })
 	}
 
 	/// Why the virtual board makes no sound now (None: it plays, or there is none).
@@ -142,15 +108,11 @@ impl SoundRouting {
 	fn swap(&self, v: Option<Rc<dyn VirtualSound>>) {
 		let (old, midi_on) = {
 			let mut i = self.inner.borrow_mut();
-			i.clock = None;
 			(i.v.take(), i.midi_on)
 		};
-		if let Some(old) = old {
-			// the callback leaves the old board before this returns; it keeps its own clock meanwhile
+		if old.is_some() {
+			// the callback leaves the old board before this returns (it keeps its own clock)
 			self.audio.set_source(0, 0);
-			if old.alive() {
-				old.start_realtime();
-			}
 			if midi_on && let Some(m) = &self.midi {
 				m.set_sinks(0, 0, 0);
 			}
@@ -158,7 +120,6 @@ impl SoundRouting {
 		self.inner.borrow_mut().silent = None;
 		let Some(v) = v else { return };
 		self.inner.borrow_mut().v = Some(v.clone());
-		v.start_realtime(); // until the output runs
 		if !self.audio.set_source(v.source_fn(), v.source_user()) {
 			let why = if self.audio.core().backend.is_none() {
 				"audio is off in this run"
@@ -170,55 +131,12 @@ impl SoundRouting {
 		if midi_on && let Some(m) = &self.midi {
 			m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user());
 		}
-		let w = self.me.clone();
-		let clock = self.rt.periodic(self.every, move || {
-			if let Some(s) = w.upgrade() {
-				s.check_clock();
-			}
-		});
-		let mut i = self.inner.borrow_mut();
-		i.last_frames = v.time_frames();
-		i.last_move = self.rt.now();
-		i.clock = Some(clock);
 	}
 
-	/// The board's clock: the output's callback while the output plays, else its own thread.
-	pub fn check_clock(&self) {
-		let Some(v) = self.inner.borrow().v.clone() else { return };
-		if !v.alive() {
-			return;
-		}
-		let t = self.rt.now();
-		let f = v.time_frames();
-		{
-			let mut i = self.inner.borrow_mut();
-			if f != i.last_frames {
-				i.last_frames = f;
-				i.last_move = t;
-			}
-		}
-		if v.realtime() {
-			let (retry_at, silent) = {
-				let i = self.inner.borrow();
-				(i.retry_at, i.silent.is_some())
-			};
-			if self.audio.playing() && t >= retry_at && !silent {
-				v.stop_realtime(); // the output renders it from now on
-				self.inner.borrow_mut().last_move = t;
-				(self.log)("virtual sound: the output plays the virtual board");
-				self.resources_now();
-			}
-		} else if t.saturating_sub(self.inner.borrow().last_move) > self.stall {
-			v.start_realtime(); // never a stopped board
-			self.inner.borrow_mut().retry_at = t + Duration::from_secs(3);
-			(self.log)("virtual sound: the output stopped rendering the board; it runs on its own clock (no sound)");
-			self.resources_now();
-		}
-	}
-
-	/// The board renders in the output's callback (it is heard).
+	/// The board is heard: the output plays it.
 	pub fn heard(&self) -> bool {
-		self.inner.borrow().v.as_ref().is_some_and(|v| !v.realtime())
+		let i = self.inner.borrow();
+		i.v.is_some() && i.silent.is_none() && self.audio.playing()
 	}
 
 	fn resources_now(&self) {
@@ -245,7 +163,7 @@ impl SoundRouting {
 			if !has_v {
 				""
 			} else if heard {
-				"in the output’s callback"
+				"paced by the output"
 			} else {
 				"on its own clock"
 			},
@@ -261,7 +179,6 @@ impl SoundRouting {
 	pub fn dispose(&self) {
 		let (had_v, midi_on) = {
 			let mut i = self.inner.borrow_mut();
-			i.clock = None;
 			let had = i.v.take().is_some();
 			let m = std::mem::replace(&mut i.midi_on, false);
 			(had, m)

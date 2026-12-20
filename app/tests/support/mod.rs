@@ -252,9 +252,7 @@ impl Rig {
 	}
 
 	/// `ms` of the app's fake time, never ahead of real time (at most `step` a step): the client's
-	/// reply timeouts are on the fake clock and the boards answer on the wall clock. Virtual's
-	/// board, while the output holds its clock, is rendered as the output's callback would: as much
-	/// of it as fake time moves.
+	/// reply timeouts are on the fake clock and the boards answer on the wall clock.
 	pub fn pass_step(&self, ms: u64, step: u64) {
 		let real = Instant::now();
 		let mut t = 0u64;
@@ -263,12 +261,6 @@ impl Rig {
 			let d = step.min(ms - t).min((real.elapsed().as_millis() as u64).saturating_sub(t));
 			if d == 0 {
 				continue;
-			}
-			if let Some(i) = self.ctl.virtual_rt.instrument()
-				&& !i.board.disposed()
-				&& !i.board.realtime()
-			{
-				let _ = i.board.render((48 * d) as usize);
 			}
 			self.m.advance_ms(d);
 			t += d;

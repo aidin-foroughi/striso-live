@@ -102,9 +102,11 @@ sense (e.g. `ready` while Idle) and says so in the log.
   and gain as Through PC, and the same granted-mode and latency rows). For Striso it is the
   instrument's jack, plus the computer when Through PC is on.
 - **Through PC exists only in Striso mode**: "hear the Striso's USB audio on this computer".
-- **The virtual board's clock never depends on the output.** It renders inside the output's
-  callback (`sa_set_source` with `sv_audio_source`) while the output runs. When the output does
-  not open or stalls, it runs on its own real-time thread and the status says "No sound: …".
+- **The virtual board's clock never depends on the output.** It runs on its own real-time thread
+  (striso_virtual's), which renders a buffer and 2 ms ahead of the output while the output plays
+  it (`sa_set_source` with `sv_audio_source`: the callback only copies what was rendered, takes no
+  lock and allocates nothing, and its calls pace the board); when the output does not open or
+  stalls, the wall clock paces it and the status says "No sound: …".
   Detaching the source waits until the callback has left it (`sa_set_source` returns then), so
   the board can be destroyed right after.
 - **MIDI**: the chosen inputs are opened while Virtual is live (WinMM, Windows MIDI Services /
