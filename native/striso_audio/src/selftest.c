@@ -73,6 +73,35 @@ static void test_ring(void) {
 
 /* ---------------------------------------------------------------- simulation */
 
+/* The passthrough's digest: every simulated pull's output, bit for bit, and the passthrough's state
+ * after it (its statistics and its servo), and the events, of every simulated run (FNV-1a, 64 bit).
+ * The runs are deterministic, so a change to sa_core.c meant to keep the sound keeps this number on
+ * the same machine and compiler (tool/bit_exact.sh compares a commit's with the working tree's). The
+ * number itself differs between platforms (their libm), so it is compared, never stored. */
+static uint64_t g_digest = 14695981039346656037ull;
+
+static void digest(const void* data, size_t len) {
+    const unsigned char* b = (const unsigned char*)data;
+    for (size_t i = 0; i < len; i++) g_digest = (g_digest ^ b[i]) * 1099511628211ull;
+}
+
+static void digest_pull(const sa_pass* p, const float* out, uint32_t frames) {
+    digest(out, (size_t)frames * 2 * sizeof(float));
+    const uint32_t st[] = {p->st_fill, p->st_ring, p->st_target, p->st_margin, p->st_ppm, p->st_peak, p->streaming, p->underruns,
+                           p->resyncs, p->retargets, p->clamps, p->out_late, p->out_glitches, p->in_late, p->overruns};
+    const double servo[] = {p->pos, p->integ, p->fill_s, p->target, p->target_used, p->margin, p->ring_s};
+    digest(st, sizeof(st));
+    digest(servo, sizeof(servo));
+    digest(&p->have, sizeof(p->have));
+    digest(&p->fade, sizeof(p->fade));
+    digest(&p->gain_s, sizeof(p->gain_s));
+}
+
+static void digest_event(const ioq_evq_item* it) {
+    const int32_t e[] = {it->type, (int32_t)it->t_us, it->a, it->b, it->c};
+    digest(e, sizeof(e));
+}
+
 typedef struct {
     const char* name;
     double ppm;       /* input clock vs nominal */
@@ -152,6 +181,7 @@ static void simulate(const sim_cfg* c, sim_res* r) {
             if (!stalled) {
                 uint32_t before = ioq_ld(&p.underruns);
                 sa_pass_pull(&p, out, c->pp, (uint32_t)(t_play * 1e6), 1.0f);
+                digest_pull(&p, out, c->pp);
                 uint32_t now_u = ioq_ld(&p.underruns);
                 if (t_play_nom > warm && now_u != before) r->underruns_late += now_u - before;
                 if (now_u != before && now_u <= 4) r->under_t[now_u - 1] = t_play_nom;
@@ -187,6 +217,9 @@ static void simulate(const sim_cfg* c, sim_res* r) {
     r->streaming = (int)ioq_ld(&p.streaming);
     r->ring_ms_late = late_n ? ring_sum / late_n : 0;
     r->target_ms_late = late_n ? target_sum / late_n : 0;
+    ioq_evq_item it;
+    while (ioq_evq_pop(&p.ev_out, &it)) digest_event(&it);
+    while (ioq_evq_pop(&p.ev_in, &it)) digest_event(&it);
     free(in);
     free(out);
     sa_pass_free(&p);
@@ -300,8 +333,11 @@ static void simulate_rt(const rt_cfg* c, rt_res* r) {
     if (c->preroll) {
         /* the device's own buffer filled at once, in callbacks of a period, before it plays */
         float* pre = (float*)malloc(sizeof(float) * 2 * c->pp);
-        for (uint32_t done = 0; done < c->preroll; done += c->pp)
-            sa_pass_pull(&p, pre, c->preroll - done < c->pp ? c->preroll - done : c->pp, (uint32_t)(t_out_nom * 1e6), 1.0f);
+        for (uint32_t done = 0; done < c->preroll; done += c->pp) {
+            uint32_t part = c->preroll - done < c->pp ? c->preroll - done : c->pp;
+            sa_pass_pull(&p, pre, part, (uint32_t)(t_out_nom * 1e6), 1.0f);
+            digest_pull(&p, pre, part);
+        }
         free(pre);
         t_out_nom += c->pp / fs;
     }
@@ -359,6 +395,7 @@ static void simulate_rt(const rt_cfg* c, rt_res* r) {
             uint32_t part = c->pp / c->out_split;
             if (s == c->out_split - 1) part = c->pp - part * (c->out_split - 1);
             sa_pass_pull(&p, out, part, (uint32_t)((t_out + s * 5e-6) * 1e6), 1.0f);
+            digest_pull(&p, out, part);
             for (uint32_t i = 0; i < part; i++) {
                 double y = out[2 * i];
                 if (nout >= 2) {
@@ -387,13 +424,14 @@ static void simulate_rt(const rt_cfg* c, rt_res* r) {
     }
     /* the causes the events give */
     ioq_evq_item it;
-    while (ioq_evq_pop(&p.ev_out, &it))
+    while (ioq_evq_pop(&p.ev_out, &it)) {
+        digest_event(&it);
         if (it.type == SA_EV_RING_EMPTY) {
             if (it.c) r->cause_input++;
             else r->cause_output++;
         }
-    while (ioq_evq_pop(&p.ev_in, &it)) {
     }
+    while (ioq_evq_pop(&p.ev_in, &it)) digest_event(&it);
     r->ring_empty = ioq_ld(&p.underruns);
     r->glitches = ioq_ld(&p.out_glitches);
     r->in_late = ioq_ld(&p.in_late);
@@ -949,6 +987,7 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     g_rep_size = report_size;
     g_rep_len = 0;
     g_fail = 0;
+    g_digest = 14695981039346656037ull;
     if (report && report_size > 0) report[0] = 0;
     const char* d = dir && dir[0] ? dir : ".";
     say("striso_audio %d self-test (miniaudio %s)\n", sa_api_version(), sa_miniaudio_version());
@@ -963,6 +1002,7 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     test_late();
     test_sweep();
     test_device_min();
+    say("passthrough digest %016llx (the simulated runs above, bit for bit)\n", (unsigned long long)g_digest);
     test_session(d);
     test_session_jitter();
     test_source_guard();
