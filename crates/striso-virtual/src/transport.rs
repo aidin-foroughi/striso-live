@@ -9,16 +9,16 @@
 //! flash erases hold its console as the real one's do, so a write the real board would fail fails
 //! here too.
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::channel::{mpsc, oneshot};
-use futures::future::{LocalBoxFuture, Shared};
+use futures::channel::mpsc;
+use futures::future::LocalBoxFuture;
 use striso_proto::protocol::Cmd;
 use striso_proto::rt::Rt;
-use striso_proto::{Transport, UsbError, UsbErrorCode};
+use striso_proto::{Lost, LostWait, Transport, UsbError, UsbErrorCode};
 
 use crate::board::VirtualBoard;
 
@@ -127,16 +127,14 @@ async fn transfer(rt: &Rt, board: &VirtualBoard, bytes: &[u8], timeout: Duration
 /// What the reader thread and the app's side share.
 struct Shared_ {
 	open: AtomicBool,
-	lost: Mutex<Option<oneshot::Sender<UsbError>>>,
+	lost: Lost,
 }
 
 impl Shared_ {
 	/// The board went away: the lost future completes (once), the transport closes.
 	fn gone(&self) {
 		self.open.store(false, Ordering::SeqCst);
-		if let Some(tx) = self.lost.lock().unwrap_or_else(|e| e.into_inner()).take() {
-			let _ = tx.send(UsbError::unplugged());
-		}
+		self.lost.lose(UsbError::unplugged());
 	}
 }
 
@@ -146,7 +144,7 @@ pub struct VirtualBoardTransport {
 	rt: Rt,
 	poll: Duration,
 	shared: Arc<Shared_>,
-	lost: Shared<oneshot::Receiver<UsbError>>,
+	lost: LostWait,
 	data_tx: mpsc::UnboundedSender<Vec<u8>>,
 	data_rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
 	generation: std::cell::Cell<u32>,
@@ -159,14 +157,14 @@ impl VirtualBoardTransport {
 	}
 
 	pub fn with_poll(board: VirtualBoard, rt: Rt, poll: Duration) -> Self {
-		let (tx, rx) = oneshot::channel();
+		let (lost, lost_wait) = Lost::new();
 		let (data_tx, data_rx) = mpsc::unbounded();
 		Self {
 			board,
 			rt,
 			poll,
-			shared: Arc::new(Shared_ { open: AtomicBool::new(false), lost: Mutex::new(Some(tx)) }),
-			lost: rx.shared(),
+			shared: Arc::new(Shared_ { open: AtomicBool::new(false), lost }),
+			lost: lost_wait,
 			data_tx,
 			data_rx: RefCell::new(Some(data_rx)),
 			generation: std::cell::Cell::new(0),
@@ -192,15 +190,7 @@ impl Transport for VirtualBoardTransport {
 	}
 
 	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
-		let l = self.lost.clone();
-		async move {
-			match l.await {
-				Ok(e) => e,
-				// closed: it never completes
-				Err(_) => futures::future::pending().await,
-			}
-		}
-		.boxed_local()
+		self.lost.wait()
 	}
 
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
@@ -275,7 +265,7 @@ impl Transport for VirtualBoardTransport {
 		}
 		// the reader stops at its next look; the lost future never completes now
 		self.shared.open.store(false, Ordering::SeqCst);
-		self.shared.lost.lock().unwrap_or_else(|e| e.into_inner()).take();
+		self.shared.lost.disarm();
 		futures::future::ready(()).boxed_local()
 	}
 }

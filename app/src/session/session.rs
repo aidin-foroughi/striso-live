@@ -15,7 +15,7 @@ use striso_proto::{Transport, UsbError, UsbErrorCode};
 use super::board::{Board, StrisoBoard};
 use super::machine::{FailEv, FailKind, IdleWhy, Mode, SessionEvent, SessionMachine, SessionState};
 use super::resources::{Res, Resources};
-use crate::store::Store;
+use crate::store::{Store, named};
 
 /// What a USB probe found: whether a Striso is on USB, and where.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,8 +81,30 @@ pub trait SessionHost {
 pub const RECONNECT_DELAY: Duration = Duration::from_millis(4000);
 const BUSY_RETRY: Duration = Duration::from_millis(3000);
 const BUSY_WINDOW: Duration = Duration::from_millis(30000);
-const INTENT_KEY: &str = "usbIntent";
 const VIRTUAL_KEY: &str = "virtualOn";
+
+/// What the user left the Striso as: connected (it connects by itself when it appears) or off
+/// (Disconnect: it stays away until connected by hand). Kept in the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbIntent {
+	Connected,
+	Off,
+}
+
+named!(UsbIntent { Connected = "connected", Off = "off" });
+
+impl UsbIntent {
+	const KEY: &str = "usbIntent";
+
+	/// As the settings keep it; None: never chosen.
+	pub fn load(store: &Store) -> Option<Self> {
+		Self::from_name(&store.get_str(Self::KEY)?)
+	}
+
+	pub fn store(self, store: &Store) {
+		store.set(Self::KEY, self.name());
+	}
+}
 
 #[derive(Default)]
 struct Inner {
@@ -194,13 +216,13 @@ impl Session {
 		self.inner.borrow().last_present
 	}
 
-	/// What the user left the Striso as: "connected", "off" or None (never chosen).
-	pub fn intent(&self) -> Option<String> {
-		self.store.get_str(INTENT_KEY)
+	/// What the user left the Striso as; None: never chosen.
+	pub fn intent(&self) -> Option<UsbIntent> {
+		UsbIntent::load(&self.store)
 	}
 
-	pub fn set_intent(&self, v: &str) {
-		self.store.set(INTENT_KEY, v);
+	fn set_intent(&self, v: UsbIntent) {
+		v.store(&self.store);
 	}
 
 	pub fn virtual_wanted(&self) -> bool {
@@ -233,7 +255,7 @@ impl Session {
 			return; // something started meanwhile (a click)
 		}
 		let intent = self.intent();
-		if p && intent.as_deref() != Some("off") {
+		if p && intent != Some(UsbIntent::Off) {
 			self.note("Striso found at start: connecting", false);
 			let me = self.me();
 			self.rt
@@ -243,7 +265,7 @@ impl Session {
 				.detach();
 			return;
 		}
-		if intent.as_deref() == Some("off") {
+		if intent == Some(UsbIntent::Off) {
 			self.machine.on(SessionEvent::Disconnect(IdleWhy::User)); // the status says how to come back
 		}
 		self.schedule_presence();
@@ -277,7 +299,7 @@ impl Session {
 			SessionState::Idle { .. } | SessionState::Failed { mode: Mode::Striso, .. } => {}
 			_ => return false,
 		}
-		self.intent().as_deref() != Some("off")
+		self.intent() != Some(UsbIntent::Off)
 	}
 
 	fn schedule_presence(&self) {
@@ -523,7 +545,7 @@ impl Session {
 			return false;
 		}
 		if m == Mode::Striso {
-			self.set_intent("connected");
+			self.set_intent(UsbIntent::Connected);
 			self.inner.borrow_mut().last_present = Some(true);
 		}
 		self.store.set(VIRTUAL_KEY, m == Mode::Virtual);
@@ -549,7 +571,7 @@ impl Session {
 		if why == IdleWhy::User {
 			let s = self.state();
 			if s.mode() == Some(Mode::Striso) || s.is_waiting() {
-				self.set_intent("off");
+				self.set_intent(UsbIntent::Off);
 			}
 			self.store.set(VIRTUAL_KEY, false);
 		} else if why == IdleWhy::Stopped {
@@ -605,7 +627,7 @@ impl Session {
 			return; // expected
 		}
 		let unplugged = reason.code == UsbErrorCode::Unplugged;
-		let auto = b.caps().usb && self.intent().as_deref() == Some("connected");
+		let auto = b.caps().usb && self.intent() == Some(UsbIntent::Connected);
 		if b.caps().usb {
 			if unplugged {
 				self.inner.borrow_mut().last_present = Some(false);

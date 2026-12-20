@@ -32,6 +32,7 @@ use striso_audio::{AudioBackend, BACKEND_SYSTEM, NativeAudioBackend, NativeMidiB
 use striso_live::app_log::app_log;
 use striso_live::controller::{AppController, AppDeps, AppOptions};
 use striso_live::gpui_rt::GpuiRuntime;
+use striso_live::session::session::UsbIntent;
 use striso_live::store::Store;
 use striso_live::ui::{Chrome, Screen};
 use striso_live::usb::NativeUsbBackend;
@@ -110,9 +111,9 @@ fn main() {
 	};
 	let midi = audio.as_ref().and_then(|a| NativeMidiBackend::of(a.library())).map(|m| Rc::new(m) as Rc<dyn striso_audio::MidiBackend>);
 	let store = Rc::new(if board_smoke.is_some() {
-		// the user's settings untouched (the check connects and lets go: "usbIntent" would change)
+		// the user's settings untouched (the check connects and lets go: the intent would change)
 		let s = Store::memory();
-		s.set("usbIntent", "connected");
+		UsbIntent::Connected.store(&s);
 		s
 	} else {
 		Store::open(home.join(SETTINGS_FILE))

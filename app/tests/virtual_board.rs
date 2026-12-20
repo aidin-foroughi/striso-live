@@ -19,6 +19,7 @@ use striso_live::app_log::app_log;
 use striso_live::controller::{AppController, AppDeps, AppOptions, Dot, Fix};
 use striso_live::firmware_library::{absolute, virtual_platform};
 use striso_live::session::Mode;
+use striso_live::session::session::UsbIntent;
 use striso_live::store::Store;
 use striso_proto::playable::PlayableBoard;
 use striso_proto::presets::describe_preset_file;
@@ -56,7 +57,7 @@ fn virtual_live(r: &Rig) {
 fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 	let _one = one();
 	let Some(lib) = need_virtual("usb striso") else { return };
-	let r = Rig::new(lib, RigOptions { usb: true, intent: Some("connected"), ..RigOptions::default() });
+	let r = Rig::new(lib, RigOptions { usb: true, intent: Some(UsbIntent::Connected), ..RigOptions::default() });
 	let b = r.board.clone().unwrap();
 	let ctl = r.ctl.clone();
 	r.start();

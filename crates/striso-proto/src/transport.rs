@@ -1,10 +1,12 @@
 //! A byte transport to the board: the USB console (striso-usb, nusb), the virtual board
 //! (striso-virtual), or a test double. The client (client.rs) holds one as `Rc<dyn Transport>`.
 use std::fmt;
+use std::sync::Mutex;
 use std::time::Duration;
 
-use futures::channel::mpsc;
-use futures::future::LocalBoxFuture;
+use futures::FutureExt;
+use futures::channel::{mpsc, oneshot};
+use futures::future::{LocalBoxFuture, Shared};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UsbErrorCode {
@@ -54,6 +56,48 @@ impl fmt::Display for UsbError {
 }
 
 impl std::error::Error for UsbError {}
+
+/// The end of a connection as a transport's own threads see it ([`Transport::lost`]): the
+/// threads hold the [`Lost`] (it is Send) and say [`Lost::lose`]; the transport hands out
+/// [`LostWait::wait`]. It completes once; after [`Lost::disarm`] (a close) it never completes.
+pub struct Lost(Mutex<Option<oneshot::Sender<UsbError>>>);
+
+/// The waiting side of a [`Lost`].
+#[derive(Clone)]
+pub struct LostWait(Shared<oneshot::Receiver<UsbError>>);
+
+impl Lost {
+	pub fn new() -> (Lost, LostWait) {
+		let (tx, rx) = oneshot::channel();
+		(Lost(Mutex::new(Some(tx))), LostWait(rx.shared()))
+	}
+
+	/// The connection ended: the wait completes with `e` (only the first time).
+	pub fn lose(&self, e: UsbError) {
+		if let Some(tx) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+			let _ = tx.send(e);
+		}
+	}
+
+	/// Closed on purpose: the wait never completes.
+	pub fn disarm(&self) {
+		self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+	}
+}
+
+impl LostWait {
+	pub fn wait(&self) -> LocalBoxFuture<'static, UsbError> {
+		let l = self.0.clone();
+		async move {
+			match l.await {
+				Ok(e) => e,
+				// disarmed: it never completes
+				Err(_) => futures::future::pending().await,
+			}
+		}
+		.boxed_local()
+	}
+}
 
 /// A write's longest time, but for a payload the board may hold up: it takes a command's bytes
 /// within milliseconds.

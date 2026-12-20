@@ -16,6 +16,7 @@ use striso_live::engine_library::{find_engines, install_engine, is_engine_source
 use striso_live::firmware_library::{absolute, virtual_lib_name, virtual_platform};
 use striso_live::params_model::{ParamSet, ParamsModel};
 use striso_live::session::board::BoardCapabilities;
+use striso_live::session::session::UsbIntent;
 use striso_live::session::{IdleWhy, Mode, SessionState};
 use striso_live::store::Store;
 use striso_proto::client::StrisoClient;
@@ -383,7 +384,7 @@ fn presets_on_the_striso_save_as_load_share_install_with_the_report_delete() {
 #[test]
 fn presets_a_firmware_without_a_preset_store_factory_presets_only() {
 	let Some(lib) = need_virtual("no store") else { return };
-	let r = Rig::new(lib, RigOptions { usb: true, intent: Some("connected"), ..RigOptions::default() });
+	let r = Rig::new(lib, RigOptions { usb: true, intent: Some(UsbIntent::Connected), ..RigOptions::default() });
 	r.usb.as_ref().unwrap().answer('J', &["J store off", "J end 0"]);
 	r.start();
 	r.until("on", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading);

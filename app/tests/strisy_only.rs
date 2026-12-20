@@ -6,6 +6,7 @@ mod support;
 use std::time::Duration;
 
 use striso_live::controller::Dot;
+use striso_live::session::session::UsbIntent;
 use striso_live::ui::voice_keys::voice_key_status;
 use support::*;
 
@@ -78,7 +79,7 @@ fn virtual_starts_on_the_factory_store_every_engine_installed() {
 /// console's round trips timed, let go of.
 fn board_smoke(empty_slots: bool) {
 	let Some(lib) = need_virtual("the board's check") else { return };
-	let r = Rig::new(lib, RigOptions { usb: true, intent: Some("connected"), empty_slots, ..RigOptions::default() });
+	let r = Rig::new(lib, RigOptions { usb: true, intent: Some(UsbIntent::Connected), empty_slots, ..RigOptions::default() });
 	r.start();
 	let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
 	let l = lines.clone();
@@ -110,7 +111,7 @@ fn the_board_check_strisy_alone() {
 #[test]
 fn the_board_check_without_a_board_fails_in_its_limit() {
 	let Some(lib) = need_virtual("the board's check, none there") else { return };
-	let r = Rig::new(lib, RigOptions { usb: true, intent: Some("connected"), absent: true, ..RigOptions::default() });
+	let r = Rig::new(lib, RigOptions { usb: true, intent: Some(UsbIntent::Connected), absent: true, ..RigOptions::default() });
 	r.start();
 	let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
 	let l = lines.clone();

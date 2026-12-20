@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 
 use futures::FutureExt;
 use futures::channel::{mpsc, oneshot};
-use futures::future::{LocalBoxFuture, Shared};
+use futures::future::LocalBoxFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
 use nusb::{ErrorKind, MaybeFuture};
 use striso_proto::protocol::{Cmd, Usb};
-use striso_proto::{Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
+use striso_proto::{Lost, LostWait, Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
 
 /// Bulk IN transfers kept in flight while connected.
 const READS_IN_FLIGHT: usize = 16;
@@ -187,16 +187,14 @@ type WriteJob = (Vec<u8>, Duration, oneshot::Sender<Result<(u64, u64), UsbError>
 struct Conn {
 	open: AtomicBool,
 	closing: AtomicBool,
-	lost: Mutex<Option<oneshot::Sender<UsbError>>>,
+	lost: Lost,
 }
 
 impl Conn {
 	/// The connection ended (unplug, I/O error): the lost future completes, once.
 	fn lose(&self, e: UsbError) {
 		self.open.store(false, Ordering::SeqCst);
-		if let Some(tx) = self.lost.lock().unwrap_or_else(|e| e.into_inner()).take() {
-			let _ = tx.send(e);
-		}
+		self.lost.lose(e);
 	}
 }
 
@@ -206,7 +204,7 @@ type TimedTx = Arc<Mutex<Option<mpsc::UnboundedSender<(Vec<u8>, u64)>>>>;
 pub struct UsbTransport {
 	service: UsbService,
 	conn: Arc<Conn>,
-	lost_rx: Shared<oneshot::Receiver<UsbError>>,
+	lost_wait: LostWait,
 	data_tx: mpsc::UnboundedSender<Vec<u8>>,
 	data_rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
 	timed: TimedTx,
@@ -220,12 +218,12 @@ pub struct UsbTransport {
 
 impl UsbTransport {
 	fn new(service: UsbService) -> Self {
-		let (tx, rx) = oneshot::channel();
+		let (lost, lost_wait) = Lost::new();
 		let (data_tx, data_rx) = mpsc::unbounded();
 		Self {
 			service,
-			conn: Arc::new(Conn { open: AtomicBool::new(false), closing: AtomicBool::new(false), lost: Mutex::new(Some(tx)) }),
-			lost_rx: rx.shared(),
+			conn: Arc::new(Conn { open: AtomicBool::new(false), closing: AtomicBool::new(false), lost }),
+			lost_wait,
 			data_tx,
 			data_rx: RefCell::new(Some(data_rx)),
 			timed: Arc::new(Mutex::new(None)),
@@ -392,15 +390,7 @@ impl Transport for UsbTransport {
 	}
 
 	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
-		let l = self.lost_rx.clone();
-		async move {
-			match l.await {
-				Ok(e) => e,
-				// closed: it never completes
-				Err(_) => futures::future::pending().await,
-			}
-		}
-		.boxed_local()
+		self.lost_wait.wait()
 	}
 
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
@@ -508,7 +498,7 @@ impl Transport for UsbTransport {
 			conn.closing.store(true, Ordering::SeqCst);
 			conn.open.store(false, Ordering::SeqCst);
 			// the lost future never completes now
-			conn.lost.lock().unwrap_or_else(|e| e.into_inner()).take();
+			conn.lost.disarm();
 			drop(writer);
 			if let Some(d) = done {
 				let _ = d.await;

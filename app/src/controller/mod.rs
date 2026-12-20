@@ -53,7 +53,7 @@ use crate::harmony_tracker::HarmonyTracker;
 use crate::morph_model::MorphModel;
 use crate::params_model::{Effects, ParamsModel};
 use crate::session::board::BoardCapabilities;
-use crate::session::session::{RECONNECT_DELAY, Session, UsbBackend};
+use crate::session::session::{RECONNECT_DELAY, Session, UsbBackend, UsbIntent};
 use crate::session::sound_routing::SoundRouting;
 use crate::session::{FailKind, IdleWhy, Mode, SessionState};
 use crate::store::Store;
@@ -630,8 +630,8 @@ impl AppController {
 		}
 	}
 
-	/// What the user left the Striso as: "connected", "off" or None (never chosen).
-	pub fn intent(&self) -> Option<String> {
+	/// What the user left the Striso as; None: never chosen.
+	pub fn intent(&self) -> Option<UsbIntent> {
 		self.session.intent()
 	}
 

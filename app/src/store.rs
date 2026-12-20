@@ -8,6 +8,22 @@ use serde_json::{Map, Value};
 
 use crate::app_log::app_log;
 
+/// The stored names of the choices (the settings file's words).
+macro_rules! named {
+	($t:ty { $($v:ident = $n:literal),* $(,)? }) => {
+		impl $t {
+			pub const ALL: &'static [$t] = &[$(<$t>::$v),*];
+			pub fn name(self) -> &'static str {
+				match self { $(<$t>::$v => $n),* }
+			}
+			pub fn from_name(n: &str) -> Option<Self> {
+				match n { $($n => Some(<$t>::$v),)* _ => None }
+			}
+		}
+	};
+}
+pub(crate) use named;
+
 pub struct Store {
 	/// None: in memory only (tests)
 	pub path: Option<PathBuf>,

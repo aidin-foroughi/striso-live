@@ -14,7 +14,7 @@ use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use striso_audio::{FakeAudioBackend, FakeMidiBackend};
 use striso_live::controller::{AppController, AppDeps, AppOptions};
-use striso_live::session::session::{Probe, UsbBackend};
+use striso_live::session::session::{Probe, UsbBackend, UsbIntent};
 use striso_live::store::Store;
 use striso_proto::rt::{ManualRuntime, Rt};
 use striso_proto::{Transport, UsbError};
@@ -181,7 +181,7 @@ pub struct RigOptions {
 	pub on_disk: bool,
 	pub options: AppOptions,
 	/// what the user left the Striso as (overrides `disconnected`)
-	pub intent: Option<&'static str>,
+	pub intent: Option<UsbIntent>,
 	/// a scripted console on USB instead of the virtual board
 	pub scripted: Option<Rc<ScriptedUsb>>,
 	/// these settings (the next start of an app)
@@ -220,9 +220,9 @@ impl Rig {
 			.clone()
 			.unwrap_or_else(|| Rc::new(if o.on_disk { Store::open(tmp.path().join("settings.json")) } else { Store::memory() }));
 		if let Some(i) = o.intent {
-			store.set("usbIntent", i);
+			i.store(&store);
 		} else if o.disconnected && o.store.is_none() {
-			store.set("usbIntent", "off");
+			UsbIntent::Off.store(&store);
 		}
 		let board = o.usb.then(|| start_board_with(&lib, o.empty_slots));
 		let usb = board.as_ref().map(|b| VirtualUsb::new(b.clone(), rt.clone()));
