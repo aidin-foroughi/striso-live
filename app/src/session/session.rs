@@ -650,12 +650,17 @@ impl Session {
 
 	// ------------------------------------------------------------------------------------ reboots
 
-	/// The board goes away on purpose (Save to Striso): the session waits in Rebooting and lets go
-	/// of the console; [`Session::come_back`] connects again.
-	pub async fn begin_reboot(&self, why: &str) {
+	/// The board goes away on purpose (Save to Striso): the session waits in Rebooting, then sends
+	/// `send`, the command that sends the board away (from Rebooting: the board may leave as soon as
+	/// it has the command, before its write is done; the write may fail as it goes, 1 s at most),
+	/// and lets go of the console; [`Session::come_back`] connects again.
+	pub async fn begin_reboot(&self, why: &str, send: Option<Vec<u8>>) {
 		self.machine.on(SessionEvent::Reboot(why.into()));
 		self.cancel_due();
 		self.inner.borrow_mut().generation += 1;
+		if let (Some(bytes), Some(c)) = (send, self.client()) {
+			let _ = self.rt.timeout(Duration::from_secs(1), c.send(bytes)).await;
+		}
 		self.end().await;
 	}
 

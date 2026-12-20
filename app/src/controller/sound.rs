@@ -806,11 +806,8 @@ impl AppController {
 		self.set_save_status("Putting the Striso into update mode…", "");
 		let fake = self.options.fake_save.clone();
 		self.log(&format!("saving touch settings{}", fake.as_ref().map(|f| format!(" (fake save: {f})")).unwrap_or_default()));
-		// the board reboots into its bootloader: the write may fail as it goes
-		if fake.is_none() && c.is_open() {
-			let _ = self.rt.timeout(Duration::from_secs(1), c.send(Cmd::bootloader())).await;
-		}
-		self.session.begin_reboot("save").await;
+		// the board reboots into its bootloader
+		self.session.begin_reboot("save", (fake.is_none() && c.is_open()).then(Cmd::bootloader)).await;
 		let mut o = SaveTouchOptions::new(self.backup_dir.to_string_lossy().into_owned());
 		let w = self.me.clone();
 		o.progress = Some(Box::new(move |t: &str| {
