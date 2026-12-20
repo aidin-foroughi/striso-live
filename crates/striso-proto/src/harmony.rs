@@ -716,6 +716,34 @@ impl TonalFunction {
 			TonalFunction::Dominant => "dominant",
 		}
 	}
+
+	/// Its name as a label starts ("Tonic").
+	pub fn title(self) -> &'static str {
+		match self {
+			TonalFunction::Tonic => "Tonic",
+			TonalFunction::Subdominant => "Subdominant",
+			TonalFunction::Dominant => "Dominant",
+		}
+	}
+
+	/// Its letter: T, S, D.
+	pub fn letter(self) -> &'static str {
+		match self {
+			TonalFunction::Tonic => "T",
+			TonalFunction::Subdominant => "S",
+			TonalFunction::Dominant => "D",
+		}
+	}
+}
+
+/// How a chord outside the key's scale relates to the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChordTag {
+	/// From the parallel minor (in major) or major (in minor).
+	Borrowed,
+	/// The dominant or leading-tone chord of a degree.
+	Secondary,
+	Chromatic,
 }
 
 /// The function of a scale degree: 1 3 6 tonic, 2 4 subdominant, 5 7 dominant. The seventh is the
@@ -993,11 +1021,9 @@ pub struct Harmony {
 	pub pcs: Vec<i32>,
 	pub alt: Option<String>,
 	pub roman: Option<Roman>,
-	/// 'T' | 'S' | 'D'
-	pub func: Option<String>,
+	pub func: Option<TonalFunction>,
 	pub func_label: Option<String>,
-	/// 'borrowed' | 'secondary' | 'chromatic'
-	pub tag: Option<String>,
+	pub tag: Option<ChordTag>,
 }
 
 impl Harmony {
@@ -1263,20 +1289,12 @@ fn triad_quality_on(key: &MusicKey, deg: i32) -> &'static str {
 	}
 }
 
-fn function_label(f: &str) -> Option<&'static str> {
-	match f {
-		"T" => Some("Tonic"),
-		"S" => Some("Subdominant"),
-		"D" => Some("Dominant"),
-		_ => None,
-	}
-}
-
-fn degree_function(deg: i32) -> &'static str {
+/// A chord's function by its root's degree (a chord's, not a key colour's: function_of_degree).
+fn degree_function(deg: i32) -> TonalFunction {
 	match deg {
-		1 | 3 | 6 => "T",
-		2 | 4 => "S",
-		_ => "D",
+		1 | 3 | 6 => TonalFunction::Tonic,
+		2 | 4 => TonalFunction::Subdominant,
+		_ => TonalFunction::Dominant,
 	}
 }
 
@@ -1298,11 +1316,11 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 		applied: None,
 		special: None,
 	};
-	let out = |chord: &mut Harmony, roman: Roman, f: Option<&str>, label: Option<String>, tag: Option<&str>| {
+	let out = |chord: &mut Harmony, roman: Roman, f: Option<TonalFunction>, label: Option<String>, tag: Option<ChordTag>| {
 		chord.roman = Some(roman);
-		chord.func = f.map(str::to_string);
-		chord.func_label = label.or_else(|| f.and_then(function_label).map(str::to_string));
-		chord.tag = tag.map(str::to_string);
+		chord.func = f;
+		chord.func_label = label.or_else(|| f.map(|f| f.title().to_string()));
+		chord.tag = tag;
 	};
 	let target_roman = |deg: i32| {
 		let q = triad_quality_on(key, deg);
@@ -1343,18 +1361,30 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 			return out(
 				chord,
 				Roman::special(&format!("{kind}+6")),
-				Some("S"),
+				Some(TonalFunction::Subdominant),
 				Some("Predominant (augmented sixth)".into()),
-				Some("chromatic"),
+				Some(ChordTag::Chromatic),
 			);
 		}
 	}
 	// Neapolitan: major triad on the lowered second (spelled flat)
 	if t.id == "maj" && rel(root_pc) == 1 && root - key.tonic == -5 {
 		if chord.inversion == 1 {
-			return out(chord, Roman::special("N6"), Some("S"), Some("Predominant (Neapolitan)".into()), Some("chromatic"));
+			return out(
+				chord,
+				Roman::special("N6"),
+				Some(TonalFunction::Subdominant),
+				Some("Predominant (Neapolitan)".into()),
+				Some(ChordTag::Chromatic),
+			);
 		}
-		return out(chord, plain(2, -1), Some("S"), Some("Predominant (Neapolitan)".into()), Some("chromatic"));
+		return out(
+			chord,
+			plain(2, -1),
+			Some(TonalFunction::Subdominant),
+			Some("Predominant (Neapolitan)".into()),
+			Some(ChordTag::Chromatic),
+		);
 	}
 	let dg = degree_of(key, root);
 	let diatonic = chord.pcs.iter().all(|pc| key.pool.contains(pc));
@@ -1372,10 +1402,10 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 			return false;
 		}
 		let md = degree_of_in(&MAJOR, key, root);
-		let f = if (md.deg == 6 || md.deg == 7) && reference == "major" { "S" } else { degree_function(md.deg) };
+		let f = if (md.deg == 6 || md.deg == 7) && reference == "major" { TonalFunction::Subdominant } else { degree_function(md.deg) };
 		let from = if reference == "major" { "minor" } else { "major" };
-		let label = format!("{} (borrowed from {from})", function_label(f).unwrap_or(""));
-		out(chord, plain(md.deg, if reference == "major" { md.acc } else { dg.acc }), Some(f), Some(label), Some("borrowed"));
+		let label = format!("{} (borrowed from {from})", f.title());
+		out(chord, plain(md.deg, if reference == "major" { md.acc } else { dg.acc }), Some(f), Some(label), Some(ChordTag::Borrowed));
 		true
 	};
 
@@ -1395,7 +1425,7 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 	if DOMINANT_TYPES.contains(&t.id) {
 		// the dominant itself with altered tones (V7b9, V7#9 ...)
 		if rel(root_pc) == 7 && key.reference.is_some() {
-			return out(chord, plain(5, 0), Some("D"), None, None);
+			return out(chord, plain(5, 0), Some(TonalFunction::Dominant), None, None);
 		}
 		if let Some(tg) = target((root_pc - 7).rem_euclid(12)) {
 			let roman = Roman {
@@ -1405,7 +1435,13 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 				applied: Some(target_roman(tg)),
 				..Default::default()
 			};
-			return out(chord, roman, Some("D"), Some(format!("Dominant of {}", target_roman(tg))), Some("secondary"));
+			return out(
+				chord,
+				roman,
+				Some(TonalFunction::Dominant),
+				Some(format!("Dominant of {}", target_roman(tg))),
+				Some(ChordTag::Secondary),
+			);
 		}
 	}
 	if LEADING_TYPES.contains(&t.id)
@@ -1418,12 +1454,18 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 			applied: Some(target_roman(tg)),
 			..Default::default()
 		};
-		return out(chord, roman, Some("D"), Some(format!("Leading-tone chord of {}", target_roman(tg))), Some("secondary"));
+		return out(
+			chord,
+			roman,
+			Some(TonalFunction::Dominant),
+			Some(format!("Leading-tone chord of {}", target_roman(tg))),
+			Some(ChordTag::Secondary),
+		);
 	}
 	if mixture(chord) {
 		return;
 	}
-	out(chord, plain(dg.deg, dg.acc), None, Some("Chromatic".into()), Some("chromatic"));
+	out(chord, plain(dg.deg, dg.acc), None, Some("Chromatic".into()), Some(ChordTag::Chromatic));
 }
 
 // ---------------------------------------------------------------------------------------------

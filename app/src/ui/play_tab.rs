@@ -699,9 +699,9 @@ impl Screen {
 		let chord = colour == KeyColour::Chord && super::board_view::held_chord(&self.ctl).is_some();
 		use striso_proto::harmony::{ChordRole, TonalFunction};
 		let items: Vec<(String, u32)> = match colour {
-			KeyColour::Function => [(TonalFunction::Tonic, "T"), (TonalFunction::Subdominant, "S"), (TonalFunction::Dominant, "D")]
+			KeyColour::Function => [TonalFunction::Tonic, TonalFunction::Subdominant, TonalFunction::Dominant]
 				.iter()
-				.map(|(f, l)| (l.to_string(), function_colour(*f)))
+				.map(|&f| (f.letter().to_string(), function_colour(f)))
 				.collect(),
 			KeyColour::Chord if chord => [
 				(ChordRole::Root, "R"),

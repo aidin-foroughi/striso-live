@@ -56,15 +56,6 @@ pub fn roman_text(r: &Roman, size: f32, color: Hsla) -> Div {
 	row
 }
 
-fn function_word(f: &str) -> &'static str {
-	match f {
-		"T" => "tonic",
-		"S" => "subdominant",
-		"D" => "dominant",
-		_ => "",
-	}
-}
-
 pub fn chord_sub(a: Option<&Harmony>, key: Option<&MusicKey>) -> String {
 	let Some(a) = a else { return "Hold two or more keys to name the chord.".into() };
 	match a.kind {
@@ -115,11 +106,8 @@ impl Screen {
 				let r = h.roman.as_ref().expect("a numeral");
 				roman = roman.child(roman_text(r, theme::ROMAN.size, c(theme::ACCENT)).opacity(dim));
 				if !narrow_middle {
-					let word = h
-						.func_label
-						.as_ref()
-						.map(|f| f.to_lowercase())
-						.unwrap_or_else(|| function_word(h.func.as_deref().unwrap_or("")).to_string());
+					let word =
+						h.func_label.as_ref().map(|f| f.to_lowercase()).unwrap_or_else(|| h.func.map_or("", |f| f.name()).to_string());
 					roman = roman.child(text(div(), theme::SMALL, theme::TEXT2).ml(px(theme::S)).flex_shrink(1.0).truncate().child(word));
 				}
 				roman = roman.child(div().w(px(theme::L)).flex_none());

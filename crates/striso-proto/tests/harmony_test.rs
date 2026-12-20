@@ -184,7 +184,7 @@ fn figured_bass_for_triads_and_sevenths_in_c_major() {
 fn diatonic_triads_and_functions_in_major_and_minor() {
 	let maj: Vec<Harmony> = ["C E G", "D F A", "E G B", "F A C", "G B D", "A C E", "B D F"].iter().map(|c| A(c, Some("C major"))).collect();
 	assert_eq!(maj.iter().map(|c| c.roman.as_ref().unwrap().text()).collect::<Vec<_>>(), vec!["I", "ii", "iii", "IV", "V", "vi", "vii°"]);
-	assert_eq!(maj.iter().map(|c| c.func.clone().unwrap()).collect::<Vec<_>>(), vec!["T", "S", "T", "S", "D", "T", "D"]);
+	assert_eq!(maj.iter().map(|c| c.func.unwrap().letter()).collect::<Vec<_>>(), vec!["T", "S", "T", "S", "D", "T", "D"]);
 	let min: Vec<String> = ["A C E", "B D F", "C E G", "D F A", "E G B", "E G# B", "F A C", "G B D", "G# B D", "D F# A"]
 		.iter()
 		.map(|c| roman(c, "A minor"))
@@ -195,7 +195,7 @@ fn diatonic_triads_and_functions_in_major_and_minor() {
 	assert_eq!(roman("B D F G#", "A minor"), "vii°6/5");
 	assert_eq!(roman("B D F A", "A minor"), "iiø7");
 	assert_eq!(roman("F# A C", "A minor"), "♯vi°");
-	assert_eq!(A("E G# B D", Some("A minor")).func.as_deref(), Some("D"));
+	assert_eq!(A("E G# B D", Some("A minor")).func, Some(TonalFunction::Dominant));
 	assert_eq!(roman("B D F#", "D dorian"), "vi");
 	assert_eq!(roman("G B D", "D dorian"), "IV");
 }
@@ -232,7 +232,7 @@ fn secondary_dominants_and_leading_tone_chords() {
 	for (ch, want) in c {
 		let r = A(ch, Some("C major"));
 		assert_eq!(r.roman.as_ref().unwrap().text(), want, "{ch}");
-		assert_eq!(r.func.as_deref(), Some("D"), "{ch}");
+		assert_eq!(r.func, Some(TonalFunction::Dominant), "{ch}");
 	}
 	assert_eq!(A("D F# A C", Some("C major")).func_label.as_deref(), Some("Dominant of V"));
 	let m = [("B D# F# A", "V7/V"), ("A C# E G", "V7/iv"), ("C E G Bb", "V7/VI"), ("D# F# A C", "vii°7/V"), ("G B D F", "VII7")];
@@ -242,7 +242,7 @@ fn secondary_dominants_and_leading_tone_chords() {
 	assert_eq!(roman("D F# A C", "A minor"), "IV7");
 	assert_ne!(roman("F# A# C#", "C major"), "V/vii°");
 	assert_eq!(roman("G B D F Ab", "C major"), "V7♭9");
-	assert_eq!(A("G B D F Ab", Some("C major")).func.as_deref(), Some("D"));
+	assert_eq!(A("G B D F Ab", Some("C major")).func, Some(TonalFunction::Dominant));
 }
 
 #[test]
@@ -253,14 +253,14 @@ fn modal_mixture_neapolitan_and_augmented_sixths() {
 	assert_eq!(roman("Eb G Bb", k), "♭III");
 	assert_eq!(roman("F Ab C", k), "iv");
 	assert_eq!(roman("D F Ab", k), "ii°");
-	assert_eq!(A("Ab C Eb", Some(k)).tag.as_deref(), Some("borrowed"));
-	assert_eq!(A("Ab C Eb", Some(k)).func.as_deref(), Some("S"));
-	assert_eq!(A("Eb G Bb", Some(k)).func.as_deref(), Some("T"));
+	assert_eq!(A("Ab C Eb", Some(k)).tag, Some(ChordTag::Borrowed));
+	assert_eq!(A("Ab C Eb", Some(k)).func, Some(TonalFunction::Subdominant));
+	assert_eq!(A("Eb G Bb", Some(k)).func, Some(TonalFunction::Tonic));
 	assert_eq!(roman("C E G", "A minor"), "III");
 	assert_eq!(roman("A C# E", "A minor"), "I");
-	assert_eq!(A("A C# E", Some("A minor")).tag.as_deref(), Some("borrowed"));
+	assert_eq!(A("A C# E", Some("A minor")).tag, Some(ChordTag::Borrowed));
 	assert_eq!(roman("F Ab Db", k), "N6");
-	assert_eq!(A("F Ab Db", Some(k)).func.as_deref(), Some("S"));
+	assert_eq!(A("F Ab Db", Some(k)).func, Some(TonalFunction::Subdominant));
 	assert_eq!(roman("Db F Ab", k), "♭II");
 	assert_eq!(roman("C# E# G#", k), "♯I", "spelled C#: not a Neapolitan");
 	assert_eq!(roman("Ab C Eb F#", k), "Ger+6");
