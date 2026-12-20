@@ -18,10 +18,10 @@ use crate::board_state::{
 	BoardState, HeroKnobs, SettingsLayout, parse_board_state, parse_change_count, parse_heroes, parse_settings_layout,
 };
 use crate::dials::{DialInfo, dial_list_command, dial_set_command, is_dial_line, parse_dial_list, parse_dial_reply};
-use crate::layout::{KeyLayout, is_key_layout_end, is_key_layout_header, is_key_layout_key, parse_key_layout};
+use crate::layout::{KeyLayout, is_key_layout_end, is_key_layout_header, is_key_layout_line, parse_key_layout};
 use crate::modules::{
-	ModuleInstall, ModuleLine, ModuleSlot, crc32, is_module_slot_line, module_erase_command, module_install_head, module_slots_command,
-	parse_module_line, parse_module_slots,
+	InstallStep, ModuleInstall, ModuleLine, ModuleSlot, crc32, is_module_slot_line, module_erase_command, module_install_head,
+	module_slots_command, parse_module_line, parse_module_slots,
 };
 use crate::presets::{
 	OpenReport, PresetCodes, PresetList, PresetReply, PresetText, is_open_line, is_preset_list_line, open_done, parse_open_report,
@@ -107,8 +107,8 @@ pub struct ClientDiagnostics {
 /// A stream message: source, id, the values (an array of 7, reused) and how many of them count.
 pub type StreamHandler = Rc<dyn Fn(i32, i32, &[i32], usize)>;
 
-/// Progress of an install: the bytes the board has, of the package's.
-pub type ProgressHandler = Rc<dyn Fn(usize, usize)>;
+/// Progress of an install: the bytes the board has, of the package's, then its slot being written.
+pub type ProgressHandler = Rc<dyn Fn(InstallStep)>;
 
 /// The connect's milestones, for its timing in the log.
 pub type TraceHandler = Rc<dyn Fn(&str)>;
@@ -882,7 +882,7 @@ impl StrisoClient {
 					if is_key_layout_end(l) {
 						return Take::Done;
 					}
-					if is_key_layout_key(l) { Take::More } else { Take::No }
+					if is_key_layout_line(l) { Take::More } else { Take::No }
 				}),
 				ms(1200),
 				Duration::ZERO,
@@ -964,9 +964,10 @@ impl StrisoClient {
 	}
 
 	/// Puts an engine package into a slot (Stci): its bytes as they are, the firmware's progress
-	/// (`on_progress`: bytes it has, of the package's) checked against what was sent (zlib crc32 at
-	/// each line), then its slot or its reason. It waits as long as the progress lines keep coming
-	/// (20 s between two at most; the board takes about 64 KB/s, the slot's erase first).
+	/// (`on_progress`: bytes it has, of the package's, checked against what was sent: zlib crc32 at
+	/// each line; then the slot it writes), then its slot or its reason. It waits as long as the
+	/// progress lines keep coming (20 s between two at most; the board takes about 64 KB/s, then
+	/// erases the slot's sector, up to 2.2 s, and writes it).
 	pub async fn install_module(&self, package: &[u8], on_progress: Option<ProgressHandler>) -> ModuleInstall {
 		self.install_module_with_stall(package, on_progress, Duration::from_secs(20)).await
 	}
@@ -982,11 +983,10 @@ impl StrisoClient {
 		let total = package.len();
 		let pkg: Rc<Vec<u8>> = Rc::new(package.to_vec());
 		let s: Rc<RefCell<S>> = Rc::default();
-		let (s2, p2, prog) = (s.clone(), pkg.clone(), on_progress.clone());
+		let (s2, p2, prog) = (s.clone(), pkg.clone(), on_progress);
 		// the package 4 KB at a time, stopped at the board's first error: after "m err timeout"
-		// the board has left the package and would read the rest as commands. The slot's erase
-		// holds the board's console (up to 2.2 s, its queue full): a piece waits for the board as
-		// long as the install waits for its progress
+		// the board has left the package and would read the rest as commands. A piece waits for
+		// the board as long as the install waits for its progress
 		let body = Body::new(pkg.clone(), 4096, stall);
 		let (stop, sent_all) = (body.stop.clone(), body.sent_all.clone());
 		self.request_with_body(
@@ -1009,7 +1009,13 @@ impl StrisoClient {
 							}
 						}
 						if let Some(f) = &prog {
-							f(p.bytes.max(0) as usize, total);
+							f(InstallStep::Received { bytes: p.bytes.max(0) as usize, total });
+						}
+						Take::More
+					}
+					ModuleLine::Write(w) => {
+						if let Some(f) = &prog {
+							f(InstallStep::Writing { slot: w.slot });
 						}
 						Take::More
 					}
@@ -1026,7 +1032,7 @@ impl StrisoClient {
 					ModuleLine::Erased(_) => Take::No,
 				}
 			}),
-			// the slot's erase (seconds on the board), then a line every 4 KB
+			// a line every 4 KB, then the slot's erase (seconds on the board) and its writing
 			Duration::from_millis(30000 + total as u64 * 4),
 			stall,
 		)
@@ -1035,9 +1041,6 @@ impl StrisoClient {
 		let tag = s.begin.as_ref().map(|b| b.tag.clone());
 		match s.end {
 			Some(ModuleLine::Done(d)) => {
-				if let Some(f) = &on_progress {
-					f(total, total);
-				}
 				// a crc32 at every 4 KB boundary before the last byte (each checked above)
 				let want = total.saturating_sub(1) / 4096;
 				let error = s

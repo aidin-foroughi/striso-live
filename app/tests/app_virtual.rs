@@ -396,7 +396,7 @@ fn presets_a_firmware_without_a_preset_store_factory_presets_only() {
 
 /// The settings key that loads tuning `n`, where the firmware's layout (StcX) has it.
 fn tuning_key(ctl: &AppController, n: i32) -> i32 {
-	*ctl.st().settings_layout.keys.iter().find(|(_, k)| k.tuning_index() == n).unwrap().0
+	*ctl.st().settings_layout.keys.iter().find(|(_, k)| k.tuning() == Some(n)).unwrap().0
 }
 
 /// The button of the key at octaves `c0` and fifths `c1` from D4, as the board's key layout has it.

@@ -5,11 +5,13 @@
 //! the package's bytes and shows what the firmware says; it reads nothing of a package itself.
 //!
 //!   Stci 's' <length u32 LE> <bytes>   m begin ok <tag> <free> (or m err <reason>), then
-//!                                      m <bytes> <crc32> every 4 KB, then
-//!                                      m ok <slot> <id> <version> <abi>, or m err <reason>
-//!                                      (bytes that stop for the console's 100 ms gap: m err
-//!                                      timeout); a refused upload's bytes are taken and dropped,
-//!                                      none read as a command
+//!                                      m <bytes> <crc32> every 4 KB; at its end, every check
+//!                                      passed, m write <slot> (only now is the slot erased and
+//!                                      written: a package refused before it left every slot as
+//!                                      it was), then m ok <slot> <id> <version> <abi>; or at the
+//!                                      first problem m err <reason> (bytes that stop for the
+//!                                      console's gap: m err timeout); a refused upload's bytes are
+//!                                      taken and dropped, none read as a command
 //!   Stco                               slot <k> empty | partial
 //!                                      slot <k> <id> <version> <abi> <bytes> ok | disabled: <reason>
 //!                                      slot end
@@ -173,6 +175,8 @@ pub enum ModuleLine {
 	Begin(ModuleBegin),
 	/// So many bytes arrived, and their crc32 (zlib's).
 	Progress(ModuleProgress),
+	/// Every byte came and was checked: the slot is erased and written now.
+	Write(ModuleWrite),
 	/// Installed: the slot and the engine in it.
 	Done(ModuleDone),
 	Erased(ModuleErased),
@@ -201,6 +205,18 @@ pub struct ModuleDone {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModuleWrite {
+	pub slot: i32,
+}
+
+/// Where an install is: the bytes the board has of the package's, then its slot being written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallStep {
+	Received { bytes: usize, total: usize },
+	Writing { slot: i32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleErased {
 	pub slot: i32,
 }
@@ -213,6 +229,7 @@ pub struct ModuleError {
 re!(M_BEGIN, r"^begin ok (\S+) (\d+)$");
 re!(M_OK, r"^ok (\d+) (\S+) (\S+) (\d+)$");
 re!(M_ERASED, r"^erased (\d+)$");
+re!(M_WRITE, r"^write (\d+)$");
 re!(M_PROGRESS, r"^(\d+) ([0-9a-fA-F]{1,8})$");
 
 /// An `m ...` line of an install or an erase; None when it is not one.
@@ -233,6 +250,9 @@ pub fn parse_module_line(line: &str) -> Option<ModuleLine> {
 	}
 	if let Some(m) = M_ERASED.captures(w) {
 		return Some(ModuleLine::Erased(ModuleErased { slot: num(&m[1])? }));
+	}
+	if let Some(m) = M_WRITE.captures(w) {
+		return Some(ModuleLine::Write(ModuleWrite { slot: num(&m[1])? }));
 	}
 	let m = M_PROGRESS.captures(w)?;
 	Some(ModuleLine::Progress(ModuleProgress { bytes: num(&m[1])?, crc: u32::from_str_radix(&m[2], 16).ok()? }))

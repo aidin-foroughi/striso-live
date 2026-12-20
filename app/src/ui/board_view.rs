@@ -20,7 +20,7 @@ use striso_proto::harmony::{
 	BarryHarrisRole, ChordRole, Harmony, HarmonyKind, KeyRelation, MusicKey, TonalFunction, barry_harris_role, chord_role, degree_label,
 	key_relation, pc_of, scale_degree, solfege, tonal_function,
 };
-use striso_proto::layout::{CONTROLS, ControlButton, ControlShape, KEY_RADIUS, KeyInfo, KeyLayout, LED_POSITION, MM_PER_SEMITONE, PLATE};
+use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, KeyInfo, KeyLayout, Plate};
 use striso_proto::settings_map::group_color;
 use striso_proto::tuning::cents_text;
 
@@ -62,7 +62,7 @@ impl Default for BoardAnim {
 	}
 }
 
-/// The board's place in its bounds: millimetres to pixels, centred, 8 px in.
+/// The board's place in its bounds: millimetres to pixels, its plate centred, 8 px in.
 #[derive(Clone, Copy, Debug)]
 pub struct Geo {
 	pub s: f32,
@@ -71,13 +71,13 @@ pub struct Geo {
 }
 
 impl Geo {
-	pub fn of(b: Bounds<Pixels>) -> Self {
+	pub fn of(b: Bounds<Pixels>, plate: &Plate) -> Self {
 		let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-		let (pw, ph) = ((PLATE.x1 - PLATE.x0) as f32, (PLATE.y1 - PLATE.y0) as f32);
+		let (pw, ph) = ((plate.x1 - plate.x0) as f32, (plate.y1 - plate.y0) as f32);
 		let pad = 8.0;
 		let s = ((w - 2.0 * pad) / pw).min((h - 2.0 * pad) / ph).max(0.01);
-		let ox = f32::from(b.origin.x) + w / 2.0 - ((PLATE.x0 + PLATE.x1) as f32 / 2.0) * s;
-		let oy = f32::from(b.origin.y) + h / 2.0 + ((PLATE.y0 + PLATE.y1) as f32 / 2.0) * s;
+		let ox = f32::from(b.origin.x) + w / 2.0 - ((plate.x0 + plate.x1) as f32 / 2.0) * s;
+		let oy = f32::from(b.origin.y) + h / 2.0 + ((plate.y0 + plate.y1) as f32 / 2.0) * s;
 		Self { s, ox, oy }
 	}
 	pub fn px(&self, x: f64) -> f32 {
@@ -102,16 +102,18 @@ pub struct Hit {
 }
 
 pub fn hit(layout: Option<&KeyLayout>, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<Hit> {
-	let g = Geo::of(b);
+	let layout = layout?;
+	let g = Geo::of(b, &layout.face.plate);
 	let x = ((f32::from(p.x) - g.ox) / g.s) as f64;
 	let y = (-(f32::from(p.y) - g.oy) / g.s) as f64;
-	for k in layout.map(|l| l.board_keys.as_slice()).unwrap_or(&[]) {
-		let (dx, dy) = (x - k.x(), y - k.y());
-		if dx * dx + dy * dy <= KEY_RADIUS * KEY_RADIUS * 1.1 {
-			return Some(Hit { key: Some(k.id), control: None, dx: (dx / KEY_RADIUS) as f32, dy: (dy / KEY_RADIUS) as f32 });
+	let kr = layout.face.key_radius;
+	for k in &layout.board_keys {
+		let (dx, dy) = (x - k.x, y - k.y);
+		if dx * dx + dy * dy <= kr * kr * 1.1 {
+			return Some(Hit { key: Some(k.id), control: None, dx: (dx / kr) as f32, dy: (dy / kr) as f32 });
 		}
 	}
-	for c in CONTROLS.iter() {
+	for c in &layout.face.controls {
 		if ((x - c.x).powi(2) + (y - c.y).powi(2)).sqrt() < 7.0 {
 			return Some(Hit { key: None, control: Some(c.id), dx: 0.0, dy: 0.0 });
 		}
@@ -122,7 +124,7 @@ pub fn hit(layout: Option<&KeyLayout>, b: Bounds<Pixels>, p: Point<Pixels>) -> O
 /// The centre of key `id` on a board drawn in `b` (the tests click it).
 pub fn key_center(layout: &KeyLayout, b: Bounds<Pixels>, id: i32) -> Option<P> {
 	let k = layout.board_keys.iter().find(|k| k.id == id)?;
-	Some(Geo::of(b).at(k.x(), k.y()))
+	Some(Geo::of(b, &layout.face.plate).at(k.x, k.y))
 }
 
 fn heat(p: f32, a: f32) -> Hsla {
@@ -407,16 +409,21 @@ struct LabelCtx<'a> {
 	fifths: i32,
 }
 
-/// One frame of the board: the plate, the pitch axis, the keys at rest, the overlays, the
-/// controls, then what moves.
+/// One frame of the board as the board reports it (StcG; nothing before any board has): the
+/// plate, the pitch axis, the keys at rest, the overlays, the controls, then what moves.
 pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut BoardAnim, b: Bounds<Pixels>) {
 	let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+	let Some(layout) = f.layout.as_ref() else {
+		an.busy = false;
+		return;
+	};
 	if w <= 0.0 || h <= 0.0 {
 		return;
 	}
-	let g = Geo::of(b);
+	let face = &layout.face;
+	let g = Geo::of(b, &face.plate);
 	let s = g.s;
-	let r = KEY_RADIUS as f32 * s;
+	let r = face.key_radius as f32 * s;
 	let now = ctl.clock_ms();
 	let dt = an.last.map_or(16.0, |t| (t.elapsed().as_secs_f64() * 1000.0).min(100.0)) as f32;
 	an.last = Some(Instant::now());
@@ -431,26 +438,25 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	}
 
 	let live = ctl.live();
-	let (x0, y0, x1, y1) = (g.px(PLATE.x0), g.py(PLATE.y1), g.px(PLATE.x1), g.py(PLATE.y0));
-	p.rrect(x0, y0, x1, y1, PLATE.radius as f32 * s, c(theme::BOARD_PLATE));
-	let board_width = s * (PLATE.x1 - PLATE.x0) as f32;
+	let plate = &face.plate;
+	let (x0, y0, x1, y1) = (g.px(plate.x0), g.py(plate.y1), g.px(plate.x1), g.py(plate.y0));
+	p.rrect(x0, y0, x1, y1, plate.radius as f32 * s, c(theme::BOARD_PLATE));
+	let board_width = s * (plate.x1 - plate.x0) as f32;
 
-	// the pitch axis: C labels at the right plate edge, no lines (with the board's keys)
+	// the pitch axis: C labels at the right plate edge, no lines
 	let tr = live.transpose;
-	if let Some(layout) = &f.layout {
-		let mut midi = 24;
-		while midi <= 108 {
-			let y = g.py(((midi - layout.start_note - tr) as f64) * MM_PER_SEMITONE);
-			if y >= y0 + 6.0 * s && y <= y1 - 4.0 * s {
-				p.text(&format!("C{}", midi / 12 - 1), (x1 - 2.0 * s, y), theme::MICRO.size, c(theme::TEXT3), 500, 1, 0);
-			}
-			midi += 12;
+	let mut midi = 24;
+	while midi <= 108 {
+		let y = g.py(((midi - layout.start_note - tr) as f64) * face.octave / 12.0);
+		if y >= y0 + 6.0 * s && y <= y1 - 4.0 * s {
+			p.text(&format!("C{}", midi / 12 - 1), (x1 - 2.0 * s, y), theme::MICRO.size, c(theme::TEXT3), 500, 1, 0);
 		}
+		midi += 12;
 	}
 
 	// the smoothing
-	let keys: &[KeyInfo] = f.layout.as_ref().map(|l| l.board_keys.as_slice()).unwrap_or(&[]);
-	let n = f.layout.as_ref().map_or(0, |l| l.buttons.max(0) as usize);
+	let keys: &[KeyInfo] = layout.board_keys.as_slice();
+	let n = layout.buttons.max(0) as usize;
 	if an.dp.len() != n {
 		an.dp = vec![0.0; n];
 		an.dx = vec![0.0; n];
@@ -476,7 +482,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 			busy = true;
 		}
 	}
-	for i in 0..4 {
+	for i in face.controls.iter().map(|b| b.id as usize).filter(|&i| i < live.controls.len()) {
 		if live.controls[i] == 1 || now - live.control_t[i] < 300.0 {
 			busy = true;
 		}
@@ -492,10 +498,10 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	an.busy = busy;
 
 	// the keys at rest
-	if let Some(layout) = &f.layout {
+	{
 		let lc = LabelCtx { ctl, f, layout, board_width, transpose: tr, fifths: live.transpose_fifths };
 		for k in keys {
-			let (cx, cy) = g.at(k.x(), k.y());
+			let (cx, cy) = g.at(k.x, k.y);
 			p.disc(cx, cy, r, c(if k.natural() { theme::BOARD_NATURAL } else { theme::BOARD_ACCIDENTAL }));
 			let l = look(f, layout, k, lc.fifths);
 			if let Some(rim) = l.rim {
@@ -515,31 +521,31 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 			draw_eq(p, ctl, &ctl.st(), keys, &g, r);
 		}
 		if f.overlays && settings_on {
-			draw_settings(p, ctl, keys, &g, r);
+			draw_settings(p, ctl, layout, &g, r);
 		}
 	}
-	for b in CONTROLS.iter() {
+	for b in &face.controls {
 		control(p, &g, b, 0.0);
 	}
 
 	// what moves
 	let lit = keys.iter().filter(|k| an.dp.get(k.id as usize).is_some_and(|d| *d > 0.0)).count();
 	let halos = lit <= 20;
-	if let Some(layout) = &f.layout {
+	{
 		let lc = LabelCtx { ctl, f, layout, board_width, transpose: tr, fifths: live.transpose_fifths };
 		for k in keys {
 			let id = k.id as usize;
 			if id >= an.dp.len() || id >= live.pres.len() {
 				continue;
 			}
-			let (cx, cy) = g.at(k.x(), k.y());
+			let (cx, cy) = g.at(k.x, k.y);
 			let pr = an.dp[id];
 			let (tx, ty) = (an.dx[id].clamp(-1.0, 1.0), an.dy[id].clamp(-1.0, 1.0));
 			let s_age = (now - live.strike_t[id]) as f32;
 			// the connect sweep: label brightness ripples left to right once
 			let mut wv = 0.0f32;
 			if !f.reduced && sweep_age < sweep + 300.0 {
-				let tt = (sweep_age - ((k.x() as f32 + 90.0) / 180.0) * sweep) / 300.0;
+				let tt = (sweep_age - ((k.x as f32 + 90.0) / 180.0) * sweep) / 300.0;
 				wv = if tt > 0.0 && tt < 1.0 { (tt * PI).sin() } else { 0.0 };
 			}
 			let hovered = k.id == f.hover && f.hoverable;
@@ -584,7 +590,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 			}
 		}
 	}
-	for b in CONTROLS.iter() {
+	for b in face.controls.iter().filter(|b| (b.id as usize) < live.controls.len()) {
 		let i = b.id as usize;
 		let on = live.controls[i] == 1;
 		let age = (now - live.control_t[i]) as f32;
@@ -600,7 +606,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	// indicator LED; it pulses accent when the app presses a settings key for the board
 	let pulse = (1.0 - pulse_age / 700.0).clamp(0.0, 1.0);
 	let led = if ctl.led_on() { lerp(c(theme::OK), c(theme::ACCENT), pulse) } else { c(theme::BOARD_LED_OFF) };
-	let (lx, ly) = g.at(LED_POSITION.x, LED_POSITION.y);
+	let (lx, ly) = g.at(face.led.x, face.led.y);
 	if pulse > 0.0 {
 		p.disc(lx, ly, 3.0 + 5.0 * pulse, alpha(theme::ACCENT, 0.35 * pulse));
 	}
@@ -684,7 +690,7 @@ fn label(p: &mut Painter, lc: &LabelCtx, k: &KeyInfo, cx: f32, cy: f32, r: f32, 
 fn draw_eq(p: &mut Painter, ctl: &AppController, st: &St, keys: &[KeyInfo], g: &Geo, r: f32) {
 	let med = st.eq_median;
 	for k in keys {
-		let (cx, cy) = g.at(k.x(), k.y());
+		let (cx, cy) = g.at(k.x, k.y);
 		if let Some(f) = ctl.key_param(k.id).map(|q| q.value) {
 			let l2 = (f.ln() / std::f64::consts::LN_2).abs();
 			if l2 > 0.004 {
@@ -722,7 +728,8 @@ pub fn cut(s: &str, n: usize) -> String {
 }
 
 /// What each key does with the Settings button held.
-fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo, r: f32) {
+fn draw_settings(p: &mut Painter, ctl: &AppController, layout: &KeyLayout, g: &Geo, r: f32) {
+	let keys = layout.board_keys.as_slice();
 	let s = g.s;
 	let voices = ctl.settings_voices();
 	let tuning_short = ctl.tuning_short();
@@ -730,7 +737,7 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo
 	let selected = st.settings_selected;
 	let board_tuning = st.board_state.as_ref().and_then(|b| b.tuning());
 	for k in keys {
-		let (cx, cy) = g.at(k.x(), k.y());
+		let (cx, cy) = g.at(k.x, k.y);
 		let f = st.settings_layout.get(k.id);
 		// a voice key the layout leaves out: free (a dashed hairline and +), or its engine isn't
 		// loaded (a quiet rim and the engine's id)
@@ -761,8 +768,7 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo
 			(None, false) => theme::opaque(group_color(&f.group).unwrap_or(0xFFFFFF) as u32),
 		};
 		// the tuning the board plays now, named from its values when it reports them
-		let ti = f.tuning_index();
-		let current_tuning = ti >= 0 && board_tuning == Some(ti);
+		let current_tuning = f.tuning().is_some() && board_tuning == f.tuning();
 		p.disc(cx, cy, r, c(theme::BOARD_NATURAL));
 		if v.is_some_and(|v| v.current) || current_tuning {
 			p.disc(cx, cy, r, alpha(col, 0.15));
@@ -820,7 +826,7 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, keys: &[KeyInfo], g: &Geo
 		}
 	}
 	// the button to hold
-	if let Some(set) = CONTROLS.iter().find(|b| b.id == 3) {
+	if let Some(set) = layout.face.with_function(ControlFunction::Settings) {
 		let (sx, sy) = g.at(set.x, set.y);
 		p.circle(sx, sy, 8.5 * s, 1.5, c(theme::ACCENT));
 		p.text("hold", (sx, sy + 9.5 * s), theme::MICRO.size, c(theme::ACCENT), 500, 0, -1);

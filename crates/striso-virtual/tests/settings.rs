@@ -88,13 +88,13 @@ fn x_y_and_y_the_counter_goes_up_when_the_state_changes_not_between_idle_reads()
 		let (key, k) = layout
 			.keys
 			.iter()
-			.find(|(_, k)| k.switchable && k.tuning_index() > 0 && Some(k.tuning_index()) != s0.tuning())
+			.find(|(_, k)| k.switchable && k.tuning().is_some_and(|t| t > 0) && k.tuning() != s0.tuning())
 			.expect("a tuning key");
 		assert!(c.press_settings_key(*key).await.expect("a reply").ok);
 		let n1 = c.get_change_count().await.expect("the counter");
 		assert!(n1 > n0);
 		let s1 = c.get_state().await.expect("the state");
-		assert_eq!(s1.tuning(), Some(k.tuning_index()));
+		assert_eq!(s1.tuning(), k.tuning());
 		assert_eq!(s1.counter, n1);
 	});
 }

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, Hsla, SharedString, Stateful, Window, div, px};
 use striso_proto::harmony::{Harmony, HarmonyKind, MusicKey, Roman, barry_harris_text};
-use striso_proto::layout::CONTROLS;
-use striso_proto::settings_map::{HOW_TO_SETTINGS, SETTINGS_BOTH_OCTAVES, SETTINGS_CONTROLS, SettingsGroup};
+use striso_proto::layout::{ControlButton, ControlFunction};
+use striso_proto::settings_map::{HOW_TO_SETTINGS, SettingsGroup};
 use striso_proto::tuning::{QT_DRAW_THRESHOLD, cents_text};
 
 use super::controls::{BtnKind, micro, pip, tip};
@@ -281,10 +281,8 @@ impl Screen {
 			if id >= 0 {
 				return format!("No settings function · key {id}");
 			}
-			if hc == 3 {
-				return "Settings: hold it and press a key".into();
-			}
-			return SETTINGS_CONTROLS.iter().find(|(k, _)| *k == hc).map_or("Glissando".into(), |(_, t)| t.to_string());
+			// a control button: what it does with Settings held, in the board's words (StcG)
+			return ctl.key_layout().and_then(|l| l.face.control(hc).map(with_settings_text)).unwrap_or_default();
 		}
 		if !ctl.connected() {
 			return String::new();
@@ -320,8 +318,9 @@ impl Screen {
 		}
 		if hc >= 0 {
 			let live = ctl.live();
-			let name = CONTROLS.iter().find(|b| b.id == hc).map_or("", |b| b.name);
-			return format!("{name} · {}", if live.controls[hc as usize] == 1 { "pressed" } else { "released" });
+			let Some(name) = ctl.key_layout().and_then(|l| l.face.control(hc).map(|b| b.words.name.clone())) else { return String::new() };
+			let pressed = live.controls.get(hc as usize).is_some_and(|&c| c == 1);
+			return format!("{name} · {}", if pressed { "pressed" } else { "released" });
 		}
 		String::new()
 	}
@@ -371,8 +370,19 @@ impl Screen {
 				"Keys marked ? depend on the board’s stored settings. Click a voice key to switch voice; click it again for its next preset.",
 			));
 			col = col.child(div().h(px(theme::S)));
-			let lines: Vec<&str> =
-				SETTINGS_CONTROLS.iter().filter(|(k, _)| *k == 1 || *k == 2).map(|(_, t)| *t).chain([SETTINGS_BOTH_OCTAVES]).collect();
+			// the octave buttons with Settings held, as the board does them (StcG)
+			let mut lines: Vec<String> = Vec::new();
+			if let Some(l) = ctl.key_layout() {
+				let face = &l.face;
+				lines.extend(
+					face.controls
+						.iter()
+						.filter(|b| matches!(b.function, ControlFunction::OctaveUp | ControlFunction::OctaveDown))
+						.map(with_settings_text),
+				);
+				let both = &face.both;
+				lines.push(format!("{} with Settings: {} (without Settings: {}).", both.name, both.with_settings, both.alone));
+			}
 			for t in lines {
 				col = col.child(text(div(), theme::SMALL, theme::TEXT2).pb(px(theme::XS)).child(t.to_string()));
 			}
@@ -475,5 +485,16 @@ impl Screen {
 			row = row.cursor_pointer().on_click(cx.listener(move |s: &mut Screen, _, w, cx| f(s, w, cx)));
 		}
 		row
+	}
+}
+
+/// What a control button does with Settings held, in the board's words: "<name> with Settings:
+/// <what>", or for the Settings button itself and a button Settings doesn't change "<name>: <what>".
+fn with_settings_text(b: &ControlButton) -> String {
+	let w = &b.words;
+	if b.function == ControlFunction::Settings || w.with_settings == "-" {
+		format!("{}: {}", w.name, w.alone)
+	} else {
+		format!("{} with Settings: {}", w.name, w.with_settings)
 	}
 }

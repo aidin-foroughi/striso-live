@@ -1,5 +1,5 @@
 //! The key layout (StcG) as the firmware writes it (tests/fixtures/key_layout.txt): the parser, the
-//! layout's own definitions (a key's 12-TET pitch, its spelling) and the picture's geometry. The
+//! layout's own definitions (a key's 12-TET pitch, its spelling) and the board's face. The
 //! client asking a board: crates/striso-virtual's client tests.
 mod support;
 
@@ -21,7 +21,8 @@ fn g_reply_parser_the_reply_header_a_line_per_key_end() {
 	assert!(regex::Regex::new(r"^layout \d+ \d+ \d+ flip=[01]$").unwrap().is_match(&r[0]));
 	assert_eq!(r.last().unwrap(), "layout end");
 	let l = parse_key_layout(&r).unwrap();
-	assert_eq!(l.keys.len(), r.len() - 2);
+	// the keys, then the face: the grid, the plate, the led, 4 control buttons, the octave buttons at once
+	assert_eq!(l.keys.len() + 8, r.len() - 2);
 	let head: Vec<&str> = r[0].split(' ').collect();
 	assert_eq!(l.keys.len(), head[1].parse::<usize>().unwrap());
 	assert_eq!(l.buttons, head[2].parse::<i32>().unwrap());
@@ -86,24 +87,34 @@ fn g_reply_parser_a_key_s_12_tet_pitch_is_12_c0_plus_7_c1_above_the_start_note_t
 #[test]
 fn g_reply_parser_the_picture_keys_symmetric_about_0_0_in_height_17_to_19_mm_apart() {
 	let l = parse_key_layout(&reply()).unwrap();
-	let ys: Vec<f64> = l.board_keys.iter().map(KeyInfo::y).collect();
+	let ys: Vec<f64> = l.board_keys.iter().map(|k| k.y).collect();
 	let (mx, mn) = (ys.iter().cloned().fold(f64::MIN, f64::max), ys.iter().cloned().fold(f64::MAX, f64::min));
 	assert!((mx + mn).abs() < 1e-9);
 	let mut min_d = f64::INFINITY;
 	for a in &l.board_keys {
 		for b in &l.board_keys {
 			if !std::ptr::eq(a, b) {
-				min_d = min_d.min(((a.x() - b.x()).powi(2) + (a.y() - b.y()).powi(2)).sqrt());
+				min_d = min_d.min(((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt());
 			}
 		}
 	}
 	assert!(min_d > 17.0 && min_d < 19.0);
+	// the face as the board reports it: the grid, every key on the plate
+	let f = &l.face;
+	assert_eq!((f.column, f.octave, f.key_radius), (8.5, 38.553, 7.0));
 	for k in &l.board_keys {
-		assert_eq!(k.x(), k.c1 as f64 * MM_PER_COLUMN);
-		assert_eq!(k.y(), k.pitch() as f64 * MM_PER_SEMITONE);
-		assert!(k.x() - KEY_RADIUS > PLATE.x0);
-		assert!(k.x() + KEY_RADIUS < PLATE.x1);
+		assert_eq!(k.x, k.c1 as f64 * f.column);
+		assert_eq!(k.y, k.pitch() as f64 * f.octave / 12.0);
+		assert!(k.x - f.key_radius > f.plate.x0);
+		assert!(k.x + f.key_radius < f.plate.x1);
 	}
+	// the control buttons: the key stream's ids 0..3, what each does, the octave buttons at once
+	assert_eq!(f.controls.iter().map(|c| c.id).collect::<Vec<_>>(), [0, 1, 2, 3]);
+	let up = f.with_function(ControlFunction::OctaveUp).unwrap();
+	assert_eq!((up.id, up.shape, up.words.with_settings.as_str()), (1, ControlShape::Up, "transpose a semitone up"));
+	assert_eq!(f.with_function(ControlFunction::Settings).unwrap().shape, ControlShape::Square);
+	assert_eq!(f.both.with_settings, "reset the transposition");
+	assert!(f.led.x < f.plate.x0 + 20.0);
 }
 
 #[test]
@@ -140,6 +151,11 @@ fn g_reply_parser_anything_less_than_the_whole_reply_is_no_layout() {
 	assert!(parse_key_layout(&with(&[&first, &twice, &keys[1..], &end])).is_none(), "a button twice");
 	let garbage = vec!["garbage".to_string()];
 	assert!(parse_key_layout(&with(&[&first, &keys[..3], &garbage, &keys[3..], &end])).is_none(), "a line that is not a key");
+	// the face: each part of it is needed
+	for part in ["grid ", "plate ", "led ", "both ", "control "] {
+		let without: Vec<String> = keys.iter().filter(|l| !l.starts_with(part)).cloned().collect();
+		assert!(parse_key_layout(&with(&[&first, &without, &end])).is_none(), "no {part}");
+	}
 }
 
 #[test]

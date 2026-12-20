@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use striso_proto::modules::{ModuleDone, SlotState};
+use striso_proto::modules::{InstallStep, ModuleDone, SlotState};
 use striso_proto::playable::PlayableBoard;
 use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
 use striso_proto::rt::Rt;
@@ -360,11 +360,12 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
 		let bytes = std::fs::read(&pc).expect("the package");
-		let r = c.install_module(&bytes, Some(Rc::new(move |n, _| sn.borrow_mut().push(n)))).await;
+		let r = c.install_module(&bytes, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
 		assert!(r.ok(), "{:?}", r.error);
 		assert_eq!(r.error, None, "every progress crc as sent");
-		assert_eq!(seen.borrow().last().copied(), Some(bytes.len()));
 		let done = r.done.clone().expect("done");
+		// the slot is written once every byte came (and was checked)
+		assert_eq!(seen.borrow().last().copied(), Some(InstallStep::Writing { slot: done.slot }));
 		let listed: Vec<_> = c.list_module_slots().await.unwrap().into_iter().filter(|s| s.holds_engine()).collect();
 		assert_eq!(listed.len(), 1);
 		assert_eq!((listed[0].slot, listed[0].id.clone(), listed[0].state), (done.slot, Some(done.id.clone()), SlotState::Ok));

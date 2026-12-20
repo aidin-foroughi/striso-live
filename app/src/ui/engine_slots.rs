@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, PathPromptOptions, Window, div, px};
-use striso_proto::modules::{ModuleSlot, SlotState};
+use striso_proto::modules::{InstallStep, ModuleSlot, SlotState};
 
 use super::chrome::Dialog;
 use super::controls::{BtnKind, micro, tip};
@@ -48,18 +48,20 @@ impl Screen {
 			col = col.child(text(div(), theme::BODY, theme::TEXT2).id("slots-none").child("This firmware has no engine slots."));
 		}
 		if let Some(u) = upload {
-			let f = if u.total > 0 { (u.bytes as f32 / u.total as f32).clamp(0.0, 1.0) } else { 0.0 };
+			// the bytes the board has; then, every one checked, the slot it erases and writes
+			let (f, words) = match u.step {
+				InstallStep::Received { bytes, total } => (
+					if total > 0 { (bytes as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 },
+					format!("Putting {} on {target} · {} of {} KB", u.name, bytes / 1024, total.div_ceil(1024)),
+				),
+				InstallStep::Writing { slot } => (1.0, format!("Putting {} on {target} · writing slot {slot}", u.name)),
+			};
 			col = col.child(
 				div()
 					.pt(px(theme::S))
 					.flex()
 					.flex_col()
-					.child(text(div(), theme::SMALL, theme::TEXT2).id("slots-progress").child(format!(
-						"Putting {} on {target} · {} of {} KB",
-						u.name,
-						u.bytes / 1024,
-						u.total.div_ceil(1024)
-					)))
+					.child(text(div(), theme::SMALL, theme::TEXT2).id("slots-progress").child(words))
 					.child(div().h(px(theme::XS)))
 					.child(div().w(px(200.0)).h(px(2.0)).bg(c(theme::BG3)).child(div().w(px(200.0 * f)).h(px(2.0)).bg(c(theme::ACCENT)))),
 			);

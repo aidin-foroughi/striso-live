@@ -98,12 +98,13 @@ impl TuningInfo {
 	}
 
 	/// The tuning's name, as the board names it: the settings card's tuning `index` by its key in
-	/// the board's settings layout (StcX: "Tuning 1: 31-TET", short "31TET"; a tuning renamed in the
-	/// configuration has that name); a changed generator (index -1) is custom, with its values.
+	/// the board's settings layout (StcX: the key that loads it, titled "Tuning 1: 31-TET", short
+	/// "31TET"; a tuning renamed in the configuration has that name); a changed generator (index -1)
+	/// is custom, with its values.
 	pub fn name_in(&self, layout: &SettingsLayout) -> TuningName {
 		if self.index >= 0 {
 			for k in layout.keys.values() {
-				if k.tuning_index() != self.index {
+				if k.tuning() != Some(self.index) {
 					continue;
 				}
 				let name = match k.title.find(": ") {

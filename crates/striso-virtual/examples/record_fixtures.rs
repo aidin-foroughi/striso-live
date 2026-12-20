@@ -73,7 +73,9 @@ impl Fixture {
 fn record(b: &VirtualBoard, out: &str) -> Res<()> {
 	let fw = b.firmware_version();
 
-	let mut key_layout = Fixture::new("The key layout (StcG): every key's number, button id, coordinates and name.");
+	let mut key_layout = Fixture::new(
+		"The key layout (StcG): every key's number, button id, coordinates and name; the board's face and its control buttons.",
+	);
 	let g = command_char('G');
 	key_layout.section("G", &g, ask(b, &g)?)?;
 	key_layout.write(&format!("{out}/key_layout.txt"), &fw)?;

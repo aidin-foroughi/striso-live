@@ -308,10 +308,10 @@ impl AppController {
 
 	pub(super) fn apply_state(&self, st: Option<BoardState>) {
 		let Some(st) = st else { return };
-		let t = st.transpose();
+		let (t, f) = (st.transpose(), st.spell());
 		self.st_mut().board_state = Some(st);
-		if let Some(t) = t {
-			self.live.borrow_mut().set_transpose(t.round() as i32);
+		if let (Some(t), Some(f)) = (t, f) {
+			self.live.borrow_mut().set_transpose(t.round() as i32, f);
 		}
 		// shown now, not after the rest of the read-back (read_board's lists and values: a switch on
 		// the board, mono, showed its old state that long)
@@ -353,9 +353,17 @@ impl AppController {
 	/// The state, the voice list and every parameter value, as the board has them now.
 	pub(super) async fn read_board(&self, c: &Rc<StrisoClient>) {
 		let s = c.get_state().await;
+		let flipped = s.as_ref().map(BoardState::flipped);
 		self.apply_state(s);
 		if !self.is_client(c) {
 			return;
+		}
+		// flipped since its layout was read: what its octave buttons do goes with the flip (StcG)
+		if flipped.is_some_and(|f| self.key_layout().is_some_and(|l| l.flip != f))
+			&& let Some(l) = c.get_key_layout().await
+			&& self.is_client(c)
+		{
+			self.set_key_layout(l);
 		}
 		drop(self.voice_lock.lock().await);
 		let before = self.st().current;

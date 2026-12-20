@@ -59,7 +59,7 @@ pub struct LiveState {
 	pub motion: Motion,
 	/// semitones
 	pub transpose: i32,
-	/// spelling shift on the line of fifths (a semitone up is 5 fifths down)
+	/// the transposition's spelling on the line of fifths, as the board spells it (StcY spell)
 	pub transpose_fifths: i32,
 	pub messages: u64,
 	pub rate: f64,
@@ -216,19 +216,11 @@ impl LiveState {
 		}
 	}
 
-	/// The transposition as the board reports it (StcY transpose, in semitones): the labels follow
-	/// it. A semitone moves the spelling 5 fifths down (D -> Eb -> E), as the firmware's semitone
-	/// step is 3 octaves less 5 fifths; kept in a sane range.
-	pub fn set_transpose(&mut self, semitones: i32) {
+	/// The transposition as the board reports it (StcY: transpose, in semitones, and spell, the
+	/// fifths it moved the note names): the labels follow it.
+	pub fn set_transpose(&mut self, semitones: i32, fifths: i32) {
 		self.transpose = semitones;
-		let mut f = -5 * semitones.rem_euclid(12);
-		while f > 5 {
-			f -= 12;
-		}
-		while f < -6 {
-			f += 12;
-		}
-		self.transpose_fifths = f;
+		self.transpose_fifths = fifths;
 	}
 
 	pub fn reset_transpose(&mut self) {

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use striso_proto::WRITE_TIMEOUT;
 use striso_proto::client::{ParamList, Take};
-use striso_proto::modules::{SlotState, module_install_head};
+use striso_proto::modules::{InstallStep, SlotState, module_install_head};
 use striso_proto::protocol::{Cmd, Kind, QErr, Src, Target, apply_words, conform_value, to_float32};
 use striso_proto::tuning::TUNING_KEY_LINE;
 use support::{TempDir, boot, collect, run, sleep};
@@ -225,10 +225,10 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 }
 
 /// The slot's erase holds the board's console for up to 2.2 s while its queue is full (on the
-/// board 1.1 to 2.2 s; the virtual board's erases take the longest), and a write waits for the
-/// board as a USB transfer does: a write of [`WRITE_TIMEOUT`] through it fails part way, as Striso
-/// Live's install did on the board, and the board gives the cut upload up. An install's own writes
-/// wait for the erase.
+/// board 1.1 to 2.2 s; the virtual board's erases take the longest). It comes at the package's end,
+/// once every byte came and was checked: the package's own writes are taken, and a write after it
+/// waits for the board as a USB transfer does: one of [`WRITE_TIMEOUT`] through the erase fails
+/// part way. The install goes on to its end.
 #[test]
 fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_installs_writes_wait() {
 	let _g = support::serial();
@@ -242,26 +242,25 @@ fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_inst
 		let s = boot(&rt, Some(dir.file("modules.bin"))).await;
 		let c = &s.c;
 		let pkg = std::fs::read(&accordion).expect("the package");
-		// the package 4 KB a write, as the install writes it: the board takes the pieces until this
-		// PC's image starts the slot's erase, and the piece then waiting fails at 1 s
+		// the package 4 KB a write, as the install writes it: every piece taken (nothing is erased
+		// before its end)
 		c.send(module_install_head(pkg.len())).await.expect("the install's command");
+		for piece in pkg.chunks(4096) {
+			c.send(piece.to_vec()).await.expect("the package's pieces: taken");
+		}
 		// (the board's time: the transport's timeouts count it)
 		let board_ms = || Duration::from_millis(s.b.time_frames() * 1000 / 48000);
-		let mut failed = None;
-		for (k, piece) in pkg.chunks(4096).enumerate() {
-			let t0 = board_ms();
-			if c.send(piece.to_vec()).await.is_err() {
-				failed = Some((k, board_ms() - t0));
-				break;
-			}
-		}
-		let (k, took) = failed.expect("a write of 1 s through the slot's erase fails");
-		assert!(took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT + Duration::from_millis(500), "piece {k}: {took:?}");
-		// the rest of the erase, then the board's 2 s for a stopped upload: it gives it up, and its
-		// console works again
-		sleep(&rt, 5000).await;
+		// its last byte started the slot's erase: 4 KB more (bytes the console drops) wait, and
+		// fail at 1 s
+		let t0 = board_ms();
+		let r = c.send(vec![0; 4096]).await;
+		let took = board_ms() - t0;
+		assert!(r.is_err(), "a write of 1 s through the slot's erase fails");
+		assert!(took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT + Duration::from_millis(500), "{took:?}");
+		// the rest of the erase: the install ends, and the console works again
+		sleep(&rt, 3000).await;
 		let slots = c.list_module_slots().await.expect("the console answers again");
-		assert!(!slots.iter().any(|s| s.holds_engine()));
+		assert!(slots.iter().any(|s| s.holds_engine()), "installed");
 		let r = c.install_module(&pkg, None).await;
 		assert!(r.ok(), "{:?}", r.error);
 		drop(s);
@@ -289,14 +288,24 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let pkg = std::fs::read(&accordion).expect("the package");
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
-		let r = c.install_module(&pkg, Some(Rc::new(move |n, _t| sn.borrow_mut().push(n)))).await;
+		let r = c.install_module(&pkg, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
 		assert!(r.ok(), "{:?}", r.error);
 		assert_eq!(r.error, None, "the progress crcs match what was sent");
 		assert!(r.tag.as_deref().is_some_and(|t| !t.is_empty()), "the board's image tag");
+		// the bytes it had, growing, every 4 KB before the last; then the slot it writes, once
 		let seen = seen.borrow().clone();
-		assert_eq!(*seen.last().expect("progress"), pkg.len());
-		assert!(seen.windows(2).all(|w| w[1] > w[0]));
+		let (last, received) = seen.split_last().expect("progress");
+		let bytes: Vec<usize> = received
+			.iter()
+			.map(|s| match s {
+				InstallStep::Received { bytes, total } if *total == pkg.len() => *bytes,
+				other => panic!("{other:?} before the write"),
+			})
+			.collect();
+		assert_eq!(bytes.len(), (pkg.len() - 1) / 4096);
+		assert!(bytes.windows(2).all(|w| w[1] > w[0]));
 		let d = r.done.clone().expect("done");
+		assert_eq!(*last, InstallStep::Writing { slot: d.slot });
 		assert_eq!(d.slot, slots[0].slot, "the first free slot");
 		let listed = c.list_module_slots().await.unwrap().into_iter().find(|s| s.slot == d.slot).expect("listed");
 		assert_eq!(

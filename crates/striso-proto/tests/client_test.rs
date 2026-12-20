@@ -216,6 +216,7 @@ fn without_a_board_module_lines_the_slot_list_install_and_erase_replies_crc32() 
 	assert!(matches!(parse_module_line("m 4096 0a0b0c0d"), Some(ModuleLine::Progress(p)) if p.crc == 0x0a0b0c0d));
 	assert!(matches!(parse_module_line("m ok 3 sax 1.0 2"), Some(ModuleLine::Done(d)) if d.slot == 3));
 	assert!(matches!(parse_module_line("m erased 4"), Some(ModuleLine::Erased(_))));
+	assert!(matches!(parse_module_line("m write 3"), Some(ModuleLine::Write(w)) if w.slot == 3));
 	assert_eq!(
 		parse_module_line("m err no image for x86_64-windows"),
 		Some(ModuleLine::Error(ModuleError { reason: "no image for x86_64-windows".into() }))
@@ -481,14 +482,14 @@ fn live_state_transposition_as_the_board_reports_it_no_guess_from_the_octave_but
 	ctl(&mut live, Idc::OCT_UP, 1);
 	ctl(&mut live, Idc::OCT_UP, 0);
 	assert_eq!(live.transpose, 0, "the buttons alone say nothing: the board reports it");
-	live.set_transpose(12);
-	assert_eq!((live.transpose, live.transpose_fifths), (12, 0));
-	live.set_transpose(1);
-	assert_eq!(live.transpose_fifths, -5); // D -> Eb
-	live.set_transpose(2);
-	assert_eq!(live.transpose_fifths, 2); // D -> E
-	live.set_transpose(-1);
-	assert_eq!(live.transpose_fifths, 5); // D -> C#
+	// the board's spelling as it says it (StcY spell): the app models none of it
+	live.set_transpose(1, -5);
+	assert_eq!((live.transpose, live.transpose_fifths), (1, -5));
+	let l = fixture_key_layout();
+	let d = l.keys.iter().find(|k| k.c0 == 0 && k.c1 == 0).unwrap().id;
+	assert_eq!(l.note_name(d, live.transpose, live.transpose_fifths).unwrap().full, "E♭4");
+	live.reset_transpose();
+	assert_eq!((live.transpose, live.transpose_fifths), (0, 0));
 }
 
 // an engine package's install ---------------------------------------------------------------------
@@ -564,7 +565,7 @@ impl InstallBoard {
 		}
 		if p.len() >= self.want.get() {
 			self.answered.set(true);
-			self.say("m ok 3 sax 1.0 2\r\n");
+			self.say("m write 3\r\nm ok 3 sax 1.0 2\r\n");
 		}
 	}
 }

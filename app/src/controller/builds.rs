@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use striso_proto::client::ProgressHandler;
+use striso_proto::modules::InstallStep;
 use striso_virtual::{LoadFailure, LoadFailureKind, SV_API_VERSION, StrisoVirtualLib};
 
 use super::*;
@@ -268,15 +269,15 @@ impl AppController {
 		{
 			let mut st = self.st_mut();
 			st.module_note = None;
-			st.module_upload = Some(ModuleUpload { name: name.clone(), bytes: 0, total: bytes.len() });
+			st.module_upload = Some(ModuleUpload { name: name.clone(), step: InstallStep::Received { bytes: 0, total: bytes.len() } });
 		}
 		self.notify();
 		self.log(&format!("engines: {name} ({} bytes) to {target}", bytes.len()));
 		let w = self.me.clone();
 		let nm = name.clone();
-		let progress: ProgressHandler = Rc::new(move |n, t| {
+		let progress: ProgressHandler = Rc::new(move |step| {
 			if let Some(c) = w.upgrade() {
-				c.st_mut().module_upload = Some(ModuleUpload { name: nm.clone(), bytes: n, total: t });
+				c.st_mut().module_upload = Some(ModuleUpload { name: nm.clone(), step });
 				c.notify();
 			}
 		});

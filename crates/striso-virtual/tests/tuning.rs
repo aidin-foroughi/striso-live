@@ -21,7 +21,7 @@ fn the_client_reads_the_boards_tuning_named_by_its_settings_layout() {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
 		let layout = c.get_settings_layout().await.expect("the layout");
-		let (pyth, k) = layout.keys.iter().find(|(_, k)| k.tuning_index() == 3).expect("tuning 3");
+		let (pyth, k) = layout.keys.iter().find(|(_, k)| k.tuning() == Some(3)).expect("tuning 3");
 		assert!(c.press_settings_key(*pyth).await.expect("a reply").ok);
 		let t = c.get_tuning().await.expect("the tuning");
 		assert!(t.complete());
@@ -39,7 +39,7 @@ fn the_keys_switch_tuning_midi_mode_preset_and_voice_dials_actions_and_keys_with
 		let s = boot(&rt, None).await;
 		let (b, c) = (&s.b, &s.c);
 		let layout = c.get_settings_layout().await.expect("the layout");
-		let tuning_key = |n: i32| *layout.keys.iter().find(|(_, k)| k.tuning_index() == n).expect("a tuning key").0;
+		let tuning_key = |n: i32| *layout.keys.iter().find(|(_, k)| k.tuning() == Some(n)).expect("a tuning key").0;
 		assert_eq!(c.press_settings_key(tuning_key(1)).await, ok(tuning_key(1)));
 		assert_eq!(c.get_state().await.expect("the state").tuning(), Some(1));
 		assert_eq!(c.get_tuning().await.expect("the tuning").name_in(&layout).name, "31-TET");

@@ -560,14 +560,15 @@ impl AppController {
 			.settings_layout
 			.keys
 			.values()
-			.filter(|k| k.tuning_index() >= 0)
-			.map(|k| (k.tuning_index(), k.title.find(": ").map(|i| k.title[i + 2..].to_string()).unwrap_or_else(|| k.title.clone())))
+			.filter_map(|k| {
+				Some((k.tuning()?, k.title.find(": ").map(|i| k.title[i + 2..].to_string()).unwrap_or_else(|| k.title.clone())))
+			})
 			.collect()
 	}
 
 	/// Loads one of the settings card's tunings: its settings key, pressed on the board.
 	pub fn load_tuning(&self, n: i32) {
-		let key = self.st().settings_layout.keys.iter().find(|(_, k)| k.tuning_index() == n).map(|(id, _)| *id);
+		let key = self.st().settings_layout.keys.iter().find(|(_, k)| k.tuning() == Some(n)).map(|(id, _)| *id);
 		if self.can_send()
 			&& let Some(key) = key
 		{

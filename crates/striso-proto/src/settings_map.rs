@@ -1,13 +1,12 @@
 //! The settings mode (the Settings button held) as the overlay draws it. What every key does comes
-//! from the board itself (StcX: board_state.rs); this file only has the overlay's words for
-//! the groups, their rim colours, and the how-to lines. Keys are button ids, as the key stream's.
-use crate::protocol::{num, re};
+//! from the board itself (StcX: board_state.rs), and what the control buttons do with Settings held
+//! too (StcG: layout.rs); this file only has the overlay's words for the groups, their rim colours,
+//! and the how-to lines. Keys are button ids, as the key stream's.
 
-pub const HOW_TO_SETTINGS: [&str; 4] = [
+pub const HOW_TO_SETTINGS: [&str; 3] = [
 	"Hold the square Settings button (bottom left) and press a key: the key does its setting instead of playing.",
 	"While still holding the key, tilt it forward or back to step the value, or circle the tilt like a knob. The up/down leds show the value.",
 	"Release the key, then the Settings button. Changes last until the Striso is switched off; settings presets 1 to 8 load stored settings.",
-	"With Settings held, the octave buttons move by a semitone, and both together reset the transposition.",
 ];
 
 pub struct SettingsGroup;
@@ -58,6 +57,9 @@ pub struct SettingsKey {
 	/// Panic. Dial keys (sensitivities, volume...) are set from the app's own controls instead, and
 	/// the firmware refuses Reset and Send cfg.
 	pub switchable: bool,
+	/// What the key loads (StcX): a tuning key its tuning (0..8), a preset key its settings preset
+	/// (1..8); None for the others.
+	pub number: Option<i32>,
 }
 
 impl SettingsKey {
@@ -75,16 +77,13 @@ impl SettingsKey {
 			danger: false,
 			kind: "switch".into(),
 			switchable: false,
+			number: None,
 		}
 	}
 
-	/// The settings card's tuning this key loads (0..8), from its title ("Tuning 2: 19-TET"), or -1.
-	pub fn tuning_index(&self) -> i32 {
-		re!(TUNING, r"^Tuning (\d+)");
-		if self.group != SettingsGroup::TUNING {
-			return -1;
-		}
-		TUNING.captures(&self.title).and_then(|m| num(&m[1])).unwrap_or(-1)
+	/// The settings card's tuning this key loads (0..8), as the board says (StcX), or None.
+	pub fn tuning(&self) -> Option<i32> {
+		if self.group == SettingsGroup::TUNING { self.number } else { None }
 	}
 
 	/// The full description: title (and '?'), the knob, the detail, the key.
@@ -100,14 +99,6 @@ impl SettingsKey {
 		out
 	}
 }
-
-/// The control buttons with Settings held (synth_control.cpp IDC_OCT_UP/DOWN with altmode).
-pub const SETTINGS_CONTROLS: [(i32, &str); 3] = [
-	(1, "With Settings: transpose a semitone up"),
-	(2, "With Settings: transpose a semitone down"),
-	(3, "Settings: hold it and press a key"),
-];
-pub const SETTINGS_BOTH_OCTAVES: &str = "Both octave buttons with Settings: reset the transposition (without Settings: free transpose).";
 
 /// The led colour at full brightness, 0xRRGGBB.
 pub fn led_color(rgb: &[i32]) -> i32 {

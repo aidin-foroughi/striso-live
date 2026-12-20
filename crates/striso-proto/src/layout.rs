@@ -1,22 +1,31 @@
-//! The Striso's keys as the firmware reports them (console StcG), and the app's picture of the
-//! board around them (the DCompose geometry of utils/dcompose.py, the control buttons, the plate).
+//! The Striso's keys and face as the firmware reports them (console StcG): the keys, where they
+//! and the control buttons, the led and the plate are, and what each control button does.
 //!
 //! The StcG reply, lines ending in CRLF:
 //!   layout <keys> <buttons> <start note> flip=<0|1>
 //!   <n> <button> <c0> <c1> <name>        one line per key, n = key number 0..keys-1
+//!   grid <column> <octave> <key radius>
+//!   plate <x0> <y0> <x1> <y1> <radius>
+//!   led <x> <y>
+//!   control <id> <shape> <x> <y> <function> <name>|<alone>|<with Settings>   per control button
+//!   both <id> <id> <name>|<alone>|<with Settings>                            the octave buttons at once
 //!   layout end
 //! button: the button id (0..buttons-1) the live key stream reports; a button no key line names is
 //! not on the board. c0/c1: the physical coordinates, octaves and fifths from the key at 0 0. The
 //! start note is the MIDI note of 0 0 in 12-TET (62 = D4), so a key's 12-TET pitch is
 //! 12 * c0 + 7 * c1 above it. name: the firmware's 3 character key name (the one StcN uses). flip:
-//! the board's flipdir; the keys stay where they are, so the picture ignores it.
+//! the board's flipdir; the keys stay where they are, so the picture ignores it (what the octave
+//! buttons do follows it). The face is in micrometres, x right, y up, the origin the key at 0 0: a
+//! key is at x = column * c1, y = octave * (12 c0 + 7 c1) / 12. shape: ring, up, down, square;
+//! function: what the button does on this board (glissando, octave_up, octave_down, settings,
+//! sustain), its words for people after it.
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::protocol::{num, re};
 
 /// One key of the board, as StcG reports it, with its place in the picture.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeyInfo {
 	/// The firmware's key number (0..60): the order of StcN and the per-key sensitivity list.
 	pub n: i32,
@@ -27,6 +36,9 @@ pub struct KeyInfo {
 	pub c1: i32,
 	/// The firmware's key name, e.g. 'F_1', 'Gb1', 'D_3'.
 	pub name: String,
+	/// Its centre in mm, y up, origin at the key at 0 0 (the board's grid).
+	pub x: f64,
+	pub y: f64,
 }
 
 impl KeyInfo {
@@ -39,18 +51,99 @@ impl KeyInfo {
 	pub fn natural(&self) -> bool {
 		spell(self.c1).acc == 0
 	}
+}
 
-	/// The key's centre in mm, y up, origin at the key at 0 0.
-	pub fn x(&self) -> f64 {
-		self.c1 as f64 * MM_PER_COLUMN
-	}
-	pub fn y(&self) -> f64 {
-		self.pitch() as f64 * MM_PER_SEMITONE
+/// What a control button does on this board (StcG's function word).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlFunction {
+	Glissando,
+	OctaveUp,
+	OctaveDown,
+	Settings,
+	Sustain,
+}
+
+impl ControlFunction {
+	fn of(word: &str) -> Option<Self> {
+		Some(match word {
+			"glissando" => Self::Glissando,
+			"octave_up" => Self::OctaveUp,
+			"octave_down" => Self::OctaveDown,
+			"settings" => Self::Settings,
+			"sustain" => Self::Sustain,
+			_ => return None,
+		})
 	}
 }
 
-/// The board's keys as the firmware reports them (StcG).
+/// What a control button (or the two octave buttons at once) does, in the firmware's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlWords {
+	pub name: String,
+	/// What it does alone.
+	pub alone: String,
+	/// What it does with the Settings button held ("-": nothing else).
+	pub with_settings: String,
+}
+
+/// A control button of the board, as StcG reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlButton {
+	/// The id the key stream reports it with.
+	pub id: i32,
+	pub shape: ControlShape,
+	/// Its centre in mm.
+	pub x: f64,
+	pub y: f64,
+	pub function: ControlFunction,
+	pub words: ControlWords,
+}
+
+/// A point of the face (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+	pub x: f64,
+	pub y: f64,
+}
+
+/// The plate outline that holds everything (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plate {
+	pub x0: f64,
+	pub x1: f64,
+	pub y0: f64,
+	pub y1: f64,
+	pub radius: f64,
+}
+
+/// The board's face as StcG reports it: the keys' grid, the plate, the led, the control buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+	/// mm a column across, mm an octave up, a key's radius.
+	pub column: f64,
+	pub octave: f64,
+	pub key_radius: f64,
+	pub plate: Plate,
+	pub led: Point,
+	pub controls: Vec<ControlButton>,
+	/// The two octave buttons at once.
+	pub both: ControlWords,
+}
+
+impl Face {
+	/// The control button the key stream calls `id`.
+	pub fn control(&self, id: i32) -> Option<&ControlButton> {
+		self.controls.iter().find(|c| c.id == id)
+	}
+
+	/// The control button that does `f` on this board.
+	pub fn with_function(&self, f: ControlFunction) -> Option<&ControlButton> {
+		self.controls.iter().find(|c| c.function == f)
+	}
+}
+
+/// The board's keys and face as the firmware reports them (StcG).
+#[derive(Clone, Debug, PartialEq)]
 pub struct KeyLayout {
 	/// The keys by key number.
 	pub keys: Vec<KeyInfo>,
@@ -60,6 +153,8 @@ pub struct KeyLayout {
 	pub start_note: i32,
 	/// The board's flipdir (the keys stay where they are).
 	pub flip: bool,
+	/// Where the keys, the control buttons, the led and the plate are, what the buttons do.
+	pub face: Face,
 	/// The reply as the board sent it (kept to show the picture before the board reports again).
 	pub lines: Vec<String>,
 	/// The keys in button id order, and their ids.
@@ -121,16 +216,31 @@ impl fmt::Display for KeyLayout {
 
 re!(HEADER, r"^layout (\d+) (\d+) (\d+) flip=([01])$");
 re!(KEY_LINE, r"^(\d+) (\d+) (-?\d+) (-?\d+) (\S+)$");
+re!(GRID, r"^grid (\d+) (\d+) (\d+)$");
+re!(PLATE_LINE, r"^plate (-?\d+) (-?\d+) (-?\d+) (-?\d+) (\d+)$");
+re!(LED, r"^led (-?\d+) (-?\d+)$");
+re!(CONTROL, r"^control (\d+) (ring|up|down|square) (-?\d+) (-?\d+) (\w+) ([^|]*)\|([^|]*)\|(.*)$");
+re!(BOTH, r"^both (\d+) (\d+) ([^|]*)\|([^|]*)\|(.*)$");
 const END: &str = "layout end";
+
+/// micrometres (as StcG reports the face) to mm
+fn mm(um: &str) -> Option<f64> {
+	Some(num::<i64>(um)? as f64 / 1000.0)
+}
+
+fn words(name: &str, alone: &str, with: &str) -> ControlWords {
+	ControlWords { name: name.trim().to_string(), alone: alone.trim().to_string(), with_settings: with.trim().to_string() }
+}
 
 /// The reply's first line.
 pub fn is_key_layout_header(line: &str) -> bool {
 	HEADER.is_match(line.trim())
 }
 
-/// A key line of the reply.
-pub fn is_key_layout_key(line: &str) -> bool {
-	KEY_LINE.is_match(line.trim())
+/// A line of the reply's body: a key, or a part of the face.
+pub fn is_key_layout_line(line: &str) -> bool {
+	let l = line.trim();
+	[&*KEY_LINE, &*GRID, &*PLATE_LINE, &*LED, &*CONTROL, &*BOTH].iter().any(|r| r.is_match(l))
 }
 
 /// The reply's last line.
@@ -139,12 +249,15 @@ pub fn is_key_layout_end(line: &str) -> bool {
 }
 
 /// The reply to StcG, or None unless it is all there: the header, a line for every key (numbers
-/// 0..keys-1, each button once and below the button count) and the end.
+/// 0..keys-1, each button once and below the button count), the face (the grid, the plate, the led,
+/// every control button and the octave buttons at once) and the end.
 pub fn parse_key_layout<S: AsRef<str>>(lines: &[S]) -> Option<KeyLayout> {
 	let mut kept = Vec::new();
 	let mut head: Option<(i32, i32, i32, bool)> = None;
-	let mut keys: BTreeMap<i32, KeyInfo> = BTreeMap::new();
+	let mut keys: BTreeMap<i32, (i32, i32, i32, String)> = BTreeMap::new();
 	let mut ids: HashMap<i32, i32> = HashMap::new();
+	let (mut grid, mut plate, mut led, mut both) = (None, None, None, None);
+	let mut controls: Vec<ControlButton> = Vec::new();
 	let mut ended = false;
 	for raw in lines {
 		let line = raw.as_ref().trim();
@@ -163,34 +276,58 @@ pub fn parse_key_layout<S: AsRef<str>>(lines: &[S]) -> Option<KeyLayout> {
 			ended = true;
 			break;
 		}
-		let m = KEY_LINE.captures(line)?;
-		let k = KeyInfo { n: num(&m[1])?, id: num(&m[2])?, c0: num(&m[3])?, c1: num(&m[4])?, name: m[5].to_string() };
-		if keys.contains_key(&k.n) || ids.contains_key(&k.id) {
-			return None;
+		if let Some(m) = KEY_LINE.captures(line) {
+			let (n, id): (i32, i32) = (num(&m[1])?, num(&m[2])?);
+			if keys.contains_key(&n) || ids.contains_key(&id) {
+				return None;
+			}
+			ids.insert(id, n);
+			keys.insert(n, (id, num(&m[3])?, num(&m[4])?, m[5].to_string()));
+		} else if let Some(m) = GRID.captures(line) {
+			grid = Some((mm(&m[1])?, mm(&m[2])?, mm(&m[3])?));
+		} else if let Some(m) = PLATE_LINE.captures(line) {
+			plate = Some(Plate { x0: mm(&m[1])?, y0: mm(&m[2])?, x1: mm(&m[3])?, y1: mm(&m[4])?, radius: mm(&m[5])? });
+		} else if let Some(m) = LED.captures(line) {
+			led = Some(Point { x: mm(&m[1])?, y: mm(&m[2])? });
+		} else if let Some(m) = CONTROL.captures(line) {
+			let shape = match &m[2] {
+				"ring" => ControlShape::Ring,
+				"up" => ControlShape::Up,
+				"down" => ControlShape::Down,
+				_ => ControlShape::Square,
+			};
+			controls.push(ControlButton {
+				id: num(&m[1])?,
+				shape,
+				x: mm(&m[3])?,
+				y: mm(&m[4])?,
+				function: ControlFunction::of(&m[5])?,
+				words: words(&m[6], &m[7], &m[8]),
+			});
+		} else {
+			let m = BOTH.captures(line)?;
+			both = Some(words(&m[3], &m[4], &m[5]));
 		}
-		ids.insert(k.id, k.n);
-		keys.insert(k.n, k);
 		kept.push(line.to_string());
 	}
 	let (count, buttons, start_note, flip) = head?;
-	if !ended || keys.len() != count as usize || ids.keys().any(|&id| id >= buttons) {
+	let ((column, octave, key_radius), plate, led, both) = (grid?, plate?, led?, both?);
+	if !ended || keys.len() != count as usize || ids.keys().any(|&id| id >= buttons) || controls.is_empty() {
 		return None;
 	}
 	let mut by_n = Vec::with_capacity(count as usize);
 	for n in 0..count {
-		by_n.push(keys.remove(&n)?);
+		let (id, c0, c1, name) = keys.remove(&n)?;
+		let (x, y) = (c1 as f64 * column, (12 * c0 + 7 * c1) as f64 * octave / 12.0);
+		by_n.push(KeyInfo { n, id, c0, c1, name, x, y });
 	}
 	let by_id: HashMap<i32, usize> = by_n.iter().enumerate().map(|(i, k)| (k.id, i)).collect();
 	let mut board_keys = by_n.clone();
 	board_keys.sort_by_key(|k| k.id);
 	let key_ids = board_keys.iter().map(|k| k.id).collect();
-	Some(KeyLayout { keys: by_n, buttons, start_note, flip, lines: kept, board_keys, key_ids, by_id })
+	let face = Face { column, octave, key_radius, plate, led, controls, both };
+	Some(KeyLayout { keys: by_n, buttons, start_note, flip, face, lines: kept, board_keys, key_ids, by_id })
 }
-
-/// geometry in millimetres (dcompose.get_default: 8.5 mm per column, octave = 4.5356 columns)
-pub const MM_PER_COLUMN: f64 = 8.5;
-pub const MM_PER_SEMITONE: f64 = (4.5356 * 8.5) / 12.0;
-pub const KEY_RADIUS: f64 = 7.0;
 
 const LETTERS: [&str; 7] = ["F", "C", "G", "D", "A", "E", "B"];
 const ACCIDENTALS: [&str; 5] = ["♭♭", "♭", "", "♯", "\u{1D12A}"];
@@ -240,41 +377,3 @@ pub enum ControlShape {
 	Down,
 	Square,
 }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ControlButton {
-	pub id: i32,
-	pub name: &'static str,
-	pub shape: ControlShape,
-	pub x: f64,
-	pub y: f64,
-}
-
-/// Control buttons and the LED at the left, from doc/strisoboard-reference.png (mm, same frame).
-pub const CONTROLS: [ControlButton; 4] = [
-	ControlButton { id: 0, name: "Glissando", shape: ControlShape::Ring, x: -89.0, y: 31.9 },
-	ControlButton { id: 1, name: "Octave up", shape: ControlShape::Up, x: -89.0, y: 1.0 },
-	ControlButton { id: 2, name: "Octave down", shape: ControlShape::Down, x: -89.0, y: -14.0 },
-	ControlButton { id: 3, name: "Settings", shape: ControlShape::Square, x: -89.0, y: -46.0 },
-];
-
-/// A point in the picture (mm).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-	pub x: f64,
-	pub y: f64,
-}
-
-pub const LED_POSITION: Point = Point { x: -89.0, y: 53.0 };
-
-/// The plate outline that holds everything (mm).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Plate {
-	pub x0: f64,
-	pub x1: f64,
-	pub y0: f64,
-	pub y1: f64,
-	pub radius: f64,
-}
-
-pub const PLATE: Plate = Plate { x0: -104.0, x1: 79.0, y0: -80.0, y1: 80.0, radius: 9.0 };

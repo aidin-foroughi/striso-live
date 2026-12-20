@@ -239,6 +239,10 @@ fn settings_layout_and_state_the_stcx_reply_parses_kinds_groups_engines_led_colo
 	assert_eq!(l.get(24).unwrap().engine.as_deref(), Some("bowed"));
 	assert_eq!(l.get(24).unwrap().led, Some([0x40, 0, 0]));
 	assert!(l.get(36).unwrap().title.starts_with("Tuning 1: "));
+	// what a tuning and a preset key load, as the board says (not from their titles)
+	assert_eq!((l.get(36).unwrap().tuning(), l.get(34).unwrap().tuning()), (Some(1), Some(0)));
+	assert_eq!(l.get(30).unwrap().number, Some(7)); // settings preset 7
+	assert_eq!((l.get(30).unwrap().tuning(), l.get(24).unwrap().number), (None, None));
 	assert!(l.get(67).unwrap().danger);
 	assert!(!l.get(67).unwrap().switchable);
 	let engines: BTreeSet<String> = l.voice_keys().into_iter().map(|v| v.1).collect();
@@ -257,7 +261,7 @@ fn settings_layout_and_state_a_reply_cut_short_is_no_layout_the_firmware_must_an
 #[test]
 fn settings_layout_and_state_stcy_and_stcy_lines() {
 	let b = parse_board_state(
-		"Y 17 voice=1 midi=midimono midikey=4 ch=2 voices=10 bend=48 tuning=2 fine=-31.77 transpose=1.161 pres=1.000 velo=1.000 tilt=1.000 bendsens=0.500 thres=0.000 vol=90 sustain=0.188 rate=1 alt=1 porta=0 flip=0 led=00AA00 updown=0120",
+		"Y 17 voice=1 midi=midimono midikey=4 ch=2 voices=10 bend=48 tuning=2 fine=-31.77 transpose=1.161 spell=-5 pres=1.000 velo=1.000 tilt=1.000 bendsens=0.500 thres=0.000 vol=90 sustain=0.188 rate=1 alt=1 porta=0 flip=0 led=00AA00 updown=0120",
 	)
 	.unwrap();
 	assert_eq!(b.counter, 17);
@@ -267,6 +271,7 @@ fn settings_layout_and_state_stcy_and_stcy_lines() {
 	assert_eq!(b.tuning(), Some(2));
 	assert!(close(b.fine_cents().unwrap(), -31.77, 1e-9));
 	assert!(close(b.transpose().unwrap(), 1.161, 1e-9));
+	assert_eq!(b.spell(), Some(-5));
 	assert!(b.settings_held());
 	assert_eq!(b.led(), Some(0x00AA00));
 	assert_eq!(b.updown(), vec![0, 1, 2, 0]);

@@ -8,7 +8,7 @@ use std::fmt;
 use crate::protocol::{num, re};
 use crate::settings_map::{SettingsGroup, SettingsKey};
 
-re!(X_LINE, r"^X (\d+) (switch|dial|action) (\w+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
+re!(X_LINE, r"^X (\d+) (switch|dial|action) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
 re!(X_HEAD, r"^X keys (\d+)$");
 
 /// The firmware's group words, as the overlay names them.
@@ -79,9 +79,10 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 		let Some(m) = X_LINE.captures(l) else { continue };
 		let Some(id) = num::<i32>(&m[1]) else { continue };
 		let group = settings_group_of(&m[3]).map_or_else(|| m[3].to_string(), str::to_string);
-		let engine = if &m[4] == "-" { None } else { Some(m[4].to_string()) };
-		let led_hex = &m[5];
-		let flags = if &m[6] == "-" { "" } else { &m[6] };
+		let number = num::<i32>(&m[4]);
+		let engine = if &m[5] == "-" { None } else { Some(m[5].to_string()) };
+		let led_hex = &m[6];
+		let flags = if &m[7] == "-" { "" } else { &m[7] };
 		let mut led = None;
 		if led_hex != "-"
 			&& led_hex.len() == 6
@@ -89,8 +90,9 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 		{
 			led = Some([(v >> 16) & 255, (v >> 8) & 255, v & 255]);
 		}
-		let knob = m[9].trim();
-		let mut k = SettingsKey::new(&group, m[7].trim(), m[8].trim());
+		let knob = m[10].trim();
+		let mut k = SettingsKey::new(&group, m[8].trim(), m[9].trim());
+		k.number = number;
 		k.knob = if knob.is_empty() { None } else { Some(knob.to_string()) };
 		k.engine = engine;
 		k.led = led;
@@ -153,6 +155,12 @@ impl BoardState {
 	/// The settings card's tuning (0..8), -1 after a MIDI fifth.
 	pub fn tuning(&self) -> Option<i32> {
 		self.int("tuning")
+	}
+
+	/// The transposition's spelling as the firmware spells it: how far it moved the note names on
+	/// the line of fifths (D = 0; a semitone up -5, D -> Eb; kept in -6..5).
+	pub fn spell(&self) -> Option<i32> {
+		self.int("spell")
 	}
 	pub fn fine_cents(&self) -> Option<f64> {
 		self.number("fine")

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use regex::Regex;
+use striso_proto::modules::InstallStep;
 
 use crate::firmware_library::FirmwareBuild;
 use crate::store::named;
@@ -143,8 +144,8 @@ impl VirtualSetup {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleUpload {
 	pub name: String,
-	pub bytes: usize,
-	pub total: usize,
+	/// The board's progress: the bytes it has, then the slot it writes.
+	pub step: InstallStep,
 }
 
 /// The oldest firmware this app works with: next5 1532ce2, the first with everything it uses
