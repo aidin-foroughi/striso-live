@@ -31,26 +31,58 @@
 #define SA_HALF (SA_TAPS / 2)
 #define SA_PHASES 256
 #define SA_MAXBLOCK 2048     /* output frames per inner step (longer pulls are split) */
-#define SA_MAXRATIO 4.0      /* input frames per output frame, at most */
+#define SA_MAXRATIO 8.0      /* input frames per output frame, at most (192 kHz in, 24 kHz out); a
+                                pair of rates beyond it (with the servo's room) is refused */
 #define SA_HIST (SA_TAPS + (int)(SA_MAXBLOCK * SA_MAXRATIO) + 16)
 
 /* Fills table ((SA_PHASES + 1) * SA_TAPS) with Kaiser-windowed sinc kernels, cutoff relative to
  * the input's Nyquist, each phase normalised to unity gain at DC. */
 void sa_sinc_table(float* table, double cutoff, double beta);
 
+/* ---------------------------------------------------------------- output stage */
+
+/* The output's last step, the passthrough's and a source's alike: the gain smoothed over about
+ * 10 ms (a gain change never steps), every sample made safe for the device (NaN to 0, clamped to
+ * +-1). */
+typedef struct sa_out {
+    float gain_s; /* the smoothed gain (< 0: the next frame starts at the gain as it is) */
+    float k;      /* the smoothing per frame */
+} sa_out;
+
+void sa_out_init(sa_out* o, double fs);
+
+/* The gain for the next frame: one step of the smoothing towards `gain`. */
+static inline float sa_out_gain(sa_out* o, float gain) {
+    if (o->gain_s < 0) o->gain_s = gain;
+    o->gain_s += o->k * (gain - o->gain_s);
+    return o->gain_s;
+}
+
+/* A sample the device may play: NaN is 0, the rest within +-1. */
+static inline float sa_safe(float x) { return x > 1 ? 1 : (x < -1 ? -1 : (x == x ? x : 0)); }
+
+/* A source's n stereo frames in place: the smoothed gain, made safe. Returns their peak. */
+float sa_out_block(sa_out* o, float* out, uint32_t n, float gain);
+
 /* ---------------------------------------------------------------- passthrough */
 typedef struct sa_pass {
     ioq_ring ring;
     /* producer side (capture thread) */
-    volatile uint32_t stamp_us;   /* when the last input block arrived */
     volatile uint32_t overruns;
     volatile uint32_t pushes;
     volatile uint32_t in_late;    /* input bursts later than they should be */
     volatile uint32_t st_in_gap;  /* float: the largest input interval of the last half minute, input frames */
     volatile uint32_t st_in_burst;/* float: the largest input burst of the last half minute, frames */
     volatile uint32_t last_in_gap_us; /* the interval before the latest input burst */
+    uint32_t overrun_ev_us; /* when the last overrun event went (one a second at most) */
     ioq_timing tin;
     ioq_evq ev_in;
+    /* what sa_pass_push publishes for the output side, as one: a seqlock (odd while a push writes;
+       the reader tries again until it read the same even number before and after) */
+    volatile uint32_t seq;
+    volatile uint32_t stamp_us;       /* when the last input block arrived */
+    volatile uint32_t pub_nominal[2]; /* the input's typical interval (tin.nominal_us, a double) */
+    volatile uint32_t pub_bursts;     /* its bursts so far (tin.bursts) */
 
     /* consumer side (playback thread) */
     double fs_in, fs_out, ratio_nom;
@@ -61,7 +93,7 @@ typedef struct sa_pass {
     int running;        /* 0: priming (silence until the ring reaches the target) */
     int started;        /* has run once (the servo state is kept across underruns) */
     float fade;         /* 0..1 */
-    float gain_s;       /* smoothed gain */
+    sa_out out;         /* the gain, smoothed */
     double integ, fill_s, target, margin;
     double in_hint;     /* the input device's buffer (frames): the smallest interval to plan for */
     double out_hint;    /* the output device's buffer (output frames): the smallest burst to plan for */

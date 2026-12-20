@@ -9,7 +9,9 @@
  * caller (Striso Live's Rust) only sets the wanted state and reads the status; no call blocks
  * on a device except sa_init and sa_shutdown.
  *
- * Every string is UTF-8. Every function is safe to call from any thread.
+ * Every string is UTF-8. Threads: sa_init and sa_shutdown start and end the library; the caller
+ * makes them on one thread and never at once with any other call (they own the library's state).
+ * Between them every other function is safe to call from any thread.
  */
 #ifndef STRISO_AUDIO_H
 #define STRISO_AUDIO_H

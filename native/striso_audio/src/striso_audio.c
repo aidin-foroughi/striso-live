@@ -90,7 +90,8 @@ static struct {
     int32_t rt_control, timer_1ms, power_off;
     int32_t rec_bits_choice;
     sa_pass* pass_owned;
-    ioq_ring rec_ring;
+    ioq_ring* rec_ring; /* the recording's own, on the heap: one a stuck capture thread still holds is
+                           left to it, never reused */
     int rec_open;
     sa_wav wav;
     int32_t rec_state, rec_error, rec_bits;
@@ -109,6 +110,11 @@ static struct {
     volatile uint32_t cb_enter, cb_exit;
     volatile uint32_t cap_callbacks, play_callbacks;
     volatile uint32_t gain_bits, lvl_l, lvl_r, rec_dropped;
+    /* the output callback's, while it plays a source: its gain stage, at its rate, and its meter */
+    sa_out src_out;
+    int32_t src_out_rate;
+    float src_peak;
+    volatile uint32_t src_level; /* float: src_peak, for the status */
 #ifdef SA_TESTING
     volatile uint32_t vol_test_bits; /* sa_test_output_volume, float; < 0 off */
     float vol_test_applied;          /* control thread: the test volume the output has (< 0 none) */
@@ -228,8 +234,13 @@ static int contains_ci(const char* hay, const char* needle) {
     return 0;
 }
 
-/* waits until a capture callback that may hold an old pointer has returned */
+/* waits until a capture callback that may hold an old pointer has returned. The caller has just
+   stored NULL into the pointer (G.pass, G.rec); the callback counts itself in (cb_enter), then
+   loads it. Both sides fence between their store and their load (a store-load order, which
+   release/acquire alone does not give): either the callback's load sees NULL, or this load sees
+   its count and waits for its exit. */
 static int quiesce_capture(void) {
+    ioq_fence();
     uint32_t e = ioq_ld(&G.cb_enter);
     for (int i = 0; i < 500; i++) {
         if ((int32_t)(ioq_ld(&G.cb_exit) - e) >= 0) return 1;
@@ -353,6 +364,7 @@ static void probe_cb_mark(sa_markq* q, int kind, int32_t session, int64_t frame,
 static void capture_cb(void* user, float* x, const ioq_block* b) {
     (void)user;
     ioq_inc(&G.cb_enter);
+    ioq_fence(); /* counted in before G.pass and G.rec are loaded (quiesce_capture) */
     const int probing = (int)ioq_ld(&P.on);
     const uint64_t t0 = probing ? (uint64_t)ioq_clock_us() : 0;
     const uint32_t n = (uint32_t)b->frames;
@@ -397,14 +409,22 @@ static void playback_cb(void* user, float* out, const ioq_block* b) {
         ioq_fence();
         sa_source_fn src = (sa_source_fn)ioq_ldp(&G.src_fn);
         int32_t got = 0;
+        float peak = 0;
         if (src && ch == 2) {
             got = src(ioq_ldp(&G.src_user), out, (int32_t)n, b->rate);
             got = got < 0 ? 0 : (got > (int32_t)n ? (int32_t)n : got);
-            const float g = ioq_ldf(&G.gain_bits);
-            for (int32_t i = 0; i < 2 * got; i++) out[i] *= g;
+            if (G.src_out_rate != b->rate) {
+                sa_out_init(&G.src_out, (double)b->rate);
+                G.src_out_rate = b->rate;
+            }
+            /* the passthrough's last stage: the gain smoothed, the samples made safe */
+            peak = sa_out_block(&G.src_out, out, (uint32_t)got, ioq_ldf(&G.gain_bits));
         }
         ioq_addu(&G.src_busy, 0xFFFFFFFFu); /* -1 */
         memset(out + (size_t)got * ch, 0, (size_t)(n - (uint32_t)got) * ch * sizeof(float));
+        const float decay = b->rate > 0 ? (float)exp(-(double)n / (0.3 * b->rate)) : 0;
+        G.src_peak = peak > G.src_peak * decay ? peak : G.src_peak * decay;
+        ioq_stf(&G.src_level, G.src_peak);
     }
     if (ioq_ld(&P.guard)) {
         /* digital silence, whatever the passthrough made (measurements on a real output; ioquay's
@@ -507,7 +527,7 @@ static int32_t err_of(int32_t ioq_err, int capture) {
 static void rec_drain_all(void) {
     static float buf[4096 * 2];
     uint32_t n;
-    while ((n = ioq_ring_read(&G.rec_ring, buf, 4096)) > 0) {
+    while ((n = ioq_ring_read(G.rec_ring, buf, 4096)) > 0) {
         if (sa_wav_write(&G.wav, buf, n) != SA_OK) {
             /* keep draining so the ring empties; the error is reported once stopped */
             continue;
@@ -519,7 +539,9 @@ static void rec_stop(int32_t state, int32_t err) {
     if (!G.rec_open) return;
     ioq_stp(&G.rec, NULL);
     if (!quiesce_capture()) {
-        /* the capture thread is stuck: leave the ring to it rather than free it under it */
+        /* the capture thread is stuck: the ring is left to it (leaked) rather than freed or used
+           again under it */
+        G.rec_ring = NULL;
         G.rec_open = 0;
         sa_wav_end(&G.wav);
         G.rec_state = SA_REC_STOPPED;
@@ -529,7 +551,9 @@ static void rec_stop(int32_t state, int32_t err) {
     rec_drain_all();
     int werr = G.wav.error;
     int rc = sa_wav_end(&G.wav);
-    ioq_ring_free(&G.rec_ring);
+    ioq_ring_free(G.rec_ring);
+    free(G.rec_ring);
+    G.rec_ring = NULL;
     G.rec_open = 0;
     G.rec_state = state;
     G.rec_error = err != SA_OK ? err : (werr ? werr : (rc != SA_OK ? rc : SA_OK));
@@ -550,7 +574,12 @@ static void rec_start(const char* path) {
         return;
     }
     int32_t bits = G.rec_bits_choice;
-    if (sa_wav_begin(&G.wav, f, (uint32_t)G.cap_rate, 2, bits) != SA_OK || ioq_ring_init(&G.rec_ring, (uint32_t)G.cap_rate * 3) != 0) {
+    ioq_ring* ring = (ioq_ring*)calloc(1, sizeof *ring);
+    if (!ring || sa_wav_begin(&G.wav, f, (uint32_t)G.cap_rate, 2, bits) != SA_OK || ioq_ring_init(ring, (uint32_t)G.cap_rate * 3) != 0) {
+        if (ring) {
+            ioq_ring_free(ring);
+            free(ring);
+        }
         if (G.wav.f) sa_wav_end(&G.wav);
         else fclose(f);
         G.rec_state = SA_REC_STOPPED;
@@ -563,14 +592,15 @@ static void rec_start(const char* path) {
     G.rec_state = SA_REC_ON;
     G.rec_error = SA_OK;
     G.rec_header_us = ioq_now_us32();
-    ioq_stp(&G.rec, &G.rec_ring);
+    G.rec_ring = ring;
+    ioq_stp(&G.rec, ring);
 }
 
 static void rec_service(void) {
     if (!G.rec_open) return;
     static float buf[4096 * 2];
     uint32_t n;
-    while ((n = ioq_ring_read(&G.rec_ring, buf, 4096)) > 0) {
+    while ((n = ioq_ring_read(G.rec_ring, buf, 4096)) > 0) {
         int rc = sa_wav_write(&G.wav, buf, n);
         if (rc != SA_OK) {
             rec_stop(SA_REC_STOPPED, rc);
@@ -936,6 +966,7 @@ static void publish(void) {
     }
     s.playback_callbacks = ioq_ld(&G.play_callbacks);
     s.gain = ioq_ldf(&G.gain_bits);
+    s.level_out = ioq_ldf(&G.src_level); /* a source's; the passthrough's below while it runs */
     sa_pass* p = G.pass_owned;
     if (p && G.cap_open && G.play_open) {
         double fs = p->fs_in;

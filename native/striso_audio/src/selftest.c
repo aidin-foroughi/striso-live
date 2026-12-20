@@ -94,7 +94,7 @@ static void digest_pull(const sa_pass* p, const float* out, uint32_t frames) {
     digest(servo, sizeof(servo));
     digest(&p->have, sizeof(p->have));
     digest(&p->fade, sizeof(p->fade));
-    digest(&p->gain_s, sizeof(p->gain_s));
+    digest(&p->out.gain_s, sizeof(p->out.gain_s));
 }
 
 static void digest_event(const ioq_evq_item* it) {
@@ -982,6 +982,47 @@ static void test_midi(void) {
     g_fail += fails;
 }
 
+/* An input that stops for 0.4 s (a replug, a hub reset): the passthrough plays again soon after
+ * it is back. (It waited about 30 s once: the stall's interval, kept for half a minute, put the
+ * target beyond what the ring holds.) Run after the digest: its pulls are not in it. */
+static void test_stall(void) {
+    const sim_cfg c = {"input stall", 0, 128, 128, 48000, 0, 0, 0, 0, 5, 0.4, 12, 440, 0};
+    sim_res r;
+    memset(&r, 0, sizeof r);
+    simulate(&c, &r);
+    char what[200];
+    snprintf(what, sizeof(what), "an input stall of 0.4 s at 5 s: playing again at 12 s (%u underruns, %u overruns)", r.underruns, r.overruns);
+    check(r.streaming == 1, what);
+}
+
+/* More input frames per output frame than the resampler holds: refused, never played at the wrong
+ * pitch. 192 kHz to 48 kHz plays. */
+static void test_ratio(void) {
+    sa_pass p;
+    const int ok = sa_pass_init(&p, 192000, 48000, 128) == 0 && p.ratio_nom == 4.0;
+    if (ok) sa_pass_free(&p);
+    check(ok, "192 kHz in, 48 kHz out: a ratio of 4, as it is");
+    check(sa_pass_init(&p, 384000, 44100, 128) != 0, "384 kHz in, 44.1 kHz out: refused");
+}
+
+/* The output's last stage (a source's, as the passthrough's): NaN plays as 0, nothing beyond full
+ * scale, a gain change ramps (no step), and a steady gain is exact. */
+static void test_out_stage(void) {
+    sa_out o;
+    sa_out_init(&o, 48000);
+    float b[2 * 480];
+    for (int i = 0; i < 2 * 480; i++) b[i] = 0.25f;
+    b[10] = NAN;
+    b[11] = 9.0f;
+    float peak = sa_out_block(&o, b, 480, 2.0f);
+    check(b[10] == 0.0f && b[11] == 1.0f && b[12] == 0.5f && peak == 1.0f, "a source's NaN plays as 0, 9 x 2 as full scale, a steady gain exact");
+    for (int i = 0; i < 2 * 480; i++) b[i] = 0.25f;
+    sa_out_block(&o, b, 480, 0.25f);
+    char what[200];
+    snprintf(what, sizeof(what), "a gain step 2 -> 0.25 ramps: %.4f at the first frame, %.4f after 10 ms", b[0], b[2 * 479]);
+    check(b[0] > 0.45f && b[2 * 479] < 0.25f && b[2 * 479] > 0.0625f, what);
+}
+
 SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     g_rep = report;
     g_rep_size = report_size;
@@ -1003,6 +1044,9 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     test_sweep();
     test_device_min();
     say("passthrough digest %016llx (the simulated runs above, bit for bit)\n", (unsigned long long)g_digest);
+    test_stall();
+    test_ratio();
+    test_out_stage();
     test_session(d);
     test_session_jitter();
     test_source_guard();
