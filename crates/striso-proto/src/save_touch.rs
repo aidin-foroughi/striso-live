@@ -146,6 +146,20 @@ fn stamp(t: SystemTime) -> String {
 	format!("{:04}-{:02}-{:02}_{:02}{:02}{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second)
 }
 
+/// Writes NEWCFG.UF2 to the update drive and waits until the drive has every block (`sync_all`): the
+/// bootloader reads blocks as they reach the drive, and on macOS and Linux they would reach it only
+/// at the page cache's write-back. The bootloader restarts the board once it has the last block,
+/// which can take the drive away under the sync: a failed sync with the drive gone is the board
+/// having taken the file (the restart is waited for next, and the values are read back after it).
+fn write_to_drive(root: &str, config: &[u8]) -> std::io::Result<()> {
+	let mut f = std::fs::File::create(Path::new(root).join("NEWCFG.UF2"))?;
+	f.write_all(config)?;
+	match f.sync_all() {
+		Err(e) if is_striso_drive(root) => Err(e),
+		_ => Ok(()),
+	}
+}
+
 /// A step of the save, for the user.
 pub type SaveProgress = Box<dyn Fn(&str)>;
 
@@ -235,9 +249,7 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 		if !is_striso_drive(r) {
 			return Err(ConfigError::new("the update drive changed: nothing written"));
 		}
-		let mut f = std::fs::File::create(Path::new(r).join("NEWCFG.UF2")).map_err(io)?;
-		f.write_all(config).map_err(io)?;
-		f.flush().map_err(io)?;
+		write_to_drive(r, config).map_err(io)?;
 	}
 	say("Waiting for the Striso to restart\u{2026}");
 	if let Some(r) = &root {
