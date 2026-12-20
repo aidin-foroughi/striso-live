@@ -10,13 +10,8 @@ use regex::Regex;
 
 use crate::protocol::FormatError;
 
-/// `a` mod `n`, never negative.
-pub fn modulo(a: i32, n: i32) -> i32 {
-	a.rem_euclid(n)
-}
-
 pub fn pc_of(tpc: i32) -> i32 {
-	modulo(tpc * 7, 12)
+	(tpc * 7).rem_euclid(12)
 }
 
 const LETTERS: &[u8; 7] = b"FCGDAEB";
@@ -66,7 +61,7 @@ pub fn tpc_name(tpc: i32) -> String {
 
 pub fn tpc_name_ascii(tpc: i32, ascii: bool) -> String {
 	let acc = ((tpc + 1) as f64 / 7.0).floor() as i32;
-	format!("{}{}", LETTERS[modulo(tpc + 1, 7) as usize] as char, accidental_text(acc, ascii))
+	format!("{}{}", LETTERS[(tpc + 1).rem_euclid(7) as usize] as char, accidental_text(acc, ascii))
 }
 
 /// A spelled note: tpc and (optional) MIDI number.
@@ -494,7 +489,7 @@ pub fn scale_order() -> Vec<&'static str> {
 pub fn scale_formula(id: &str) -> String {
 	let Some(f) = scale_def(id).and_then(|s| s.fifths.as_ref()) else { return String::new() };
 	let minor = f.contains(&-3);
-	let deg_of = |x: i32| modulo(x * 4, 7);
+	let deg_of = |x: i32| (x * 4).rem_euclid(7);
 	let degs: Vec<i32> = f.iter().map(|&x| deg_of(x)).collect();
 	f.iter()
 		.map(|&x| {
@@ -523,7 +518,7 @@ pub fn scale_formula(id: &str) -> String {
 /// The tonic spelling with the smaller key signature (Bb major, not A# major); flats on a tie.
 pub fn spell_tonic(pc: i32, scale_type: &str) -> i32 {
 	let sig = scale_def(scale_type).map_or(0, |s| s.sig);
-	let t0 = modulo(pc * 7, 12);
+	let t0 = (pc * 7).rem_euclid(12);
 	let mut cands = [t0, t0 - 12];
 	cands.sort_by(|a, b| {
 		let c = (a + sig).abs() - (b + sig).abs();
@@ -574,7 +569,7 @@ pub fn make_key(pc: i32, scale_type: &str) -> Option<MusicKey> {
 		pool.insert(pc_of(tonic + f));
 	}
 	Some(MusicKey {
-		pc: modulo(pc, 12),
+		pc: pc.rem_euclid(12),
 		scale_type: scale_type.into(),
 		tonic,
 		reference: sc.reference,
@@ -624,9 +619,9 @@ pub fn barry_harris_text(key: Option<&MusicKey>) -> Option<String> {
 	let chord: Vec<i32> = all.iter().copied().filter(|t| ct.contains(t)).collect();
 	let dim: Vec<i32> = all.iter().copied().filter(|t| !ct.contains(t)).collect();
 	// the diminished chord, named from its tone a half step below the tonic (the leading tone)
-	let lead = dim.iter().copied().find(|&t| modulo(pc_of(t) - pc_of(key.tonic), 12) == 11).or_else(|| dim.first().copied())?;
+	let lead = dim.iter().copied().find(|&t| (pc_of(t) - pc_of(key.tonic)).rem_euclid(12) == 11).or_else(|| dim.first().copied())?;
 	let mut dim_order: Vec<i32> = std::iter::once(lead).chain(dim.iter().copied().filter(|&t| t != lead)).collect();
-	dim_order.sort_by_key(|&t| modulo(pc_of(t) - pc_of(lead), 12));
+	dim_order.sort_by_key(|&t| (pc_of(t) - pc_of(lead)).rem_euclid(12));
 	let names = |l: &[i32]| l.iter().map(|&t| tpc_name(t)).collect::<Vec<_>>().join(" ");
 	Some(format!(
 		"{}{} ({}) + {}{} ({})",
@@ -681,7 +676,7 @@ fn solfege_of(d: i32) -> Option<&'static str> {
 
 pub fn degree_label(key: &MusicKey, tpc: i32) -> String {
 	let d = tpc - key.tonic;
-	let deg = modulo(d * 4, 7) + 1;
+	let deg = (d * 4).rem_euclid(7) + 1;
 	let acc = (d - MAJOR[(deg - 1) as usize]) / 7;
 	format!("{}{deg}", accidental_text(acc, false))
 }
@@ -701,7 +696,7 @@ pub struct ScaleDegree {
 /// tonic: ♭3 and 3 are both degree 3.
 pub fn scale_degree(key: &MusicKey, tpc: i32) -> ScaleDegree {
 	let d = tpc - key.tonic;
-	let deg = modulo(d * 4, 7) + 1;
+	let deg = (d * 4).rem_euclid(7) + 1;
 	ScaleDegree { deg, acc: (d - MAJOR[(deg - 1) as usize]) / 7 }
 }
 
@@ -767,7 +762,7 @@ pub fn chord_role(chord: &Harmony, pc: i32) -> Option<ChordRole> {
 	}
 	let root = chord.root?;
 	let t = CHORD_TYPES.iter().find(|t| Some(t.id) == chord.chord_type.as_deref())?;
-	let semi = modulo(pc - pc_of(root), 12);
+	let semi = (pc - pc_of(root)).rem_euclid(12);
 	let tone = t.req.iter().chain(t.opt.iter()).copied().find(|t| t.0 == semi)?;
 	if semi == 0 {
 		return Some(ChordRole::Root);
@@ -1032,127 +1027,161 @@ impl Harmony {
 // ---------------------------------------------------------------------------------------------
 // analysis
 
-pub fn analyze(input: &[SNote], key: Option<&MusicKey>) -> Option<Harmony> {
-	if input.is_empty() {
+/// The notes held, as analyze reads them: lowest first (by MIDI note, else in the order given).
+struct Held {
+	sorted: Vec<SNote>,
+	bass: SNote,
+	/// one spelling per pitch class: the bass's, else the lowest (in the order first met)
+	by_pc: Vec<(i32, i32)>,
+	/// their pitch classes, in that order
+	pcs: Vec<i32>,
+	/// every spelling held
+	spelled: BTreeSet<i32>,
+	/// their names, each once, lowest first
+	note_names: Vec<String>,
+}
+
+impl Held {
+	fn new(input: &[SNote]) -> Option<Held> {
+		let mut indexed: Vec<(SNote, i32)> = input.iter().enumerate().map(|(i, n)| (*n, i as i32)).collect();
+		indexed.sort_by_key(|(n, i)| n.midi.unwrap_or(*i));
+		let sorted: Vec<SNote> = indexed.iter().map(|e| e.0).collect();
+		let bass = *sorted.first()?;
+		let mut by_pc: Vec<(i32, i32)> = Vec::new();
+		for n in &sorted {
+			if !by_pc.iter().any(|(pc, _)| *pc == pc_of(n.tpc)) {
+				by_pc.push((pc_of(n.tpc), n.tpc));
+			}
+		}
+		let mut note_names: Vec<String> = Vec::new();
+		for n in &sorted {
+			let s = tpc_name(n.tpc);
+			if !note_names.contains(&s) {
+				note_names.push(s);
+			}
+		}
+		Some(Held {
+			pcs: by_pc.iter().map(|(pc, _)| *pc).collect(),
+			spelled: sorted.iter().map(|n| n.tpc).collect(),
+			sorted,
+			bass,
+			by_pc,
+			note_names,
+		})
+	}
+}
+
+/// One note (or one pitch class in octaves): its name, and its degree in the key.
+fn note_of(h: Held, key: Option<&MusicKey>) -> Harmony {
+	let mut r = Harmony::new(HarmonyKind::Note, tpc_name(h.bass.tpc), h.note_names);
+	r.degree = key.map(|k| degree_label(k, h.bass.tpc));
+	r.solfege_name = key.map(|k| solfege(k, h.bass.tpc));
+	r
+}
+
+/// Two pitch classes: the interval over the bass (a fifth names its power chord).
+fn interval_of(h: Held) -> Option<Harmony> {
+	let bass = h.bass;
+	let hi = *h.sorted.iter().find(|n| pc_of(n.tpc) != pc_of(bass.tpc))?;
+	let mut d = hi.tpc - bass.tpc;
+	if interval(d).is_none() {
+		d = INTERVALS12[(pc_of(hi.tpc) - pc_of(bass.tpc)).rem_euclid(12) as usize];
+	}
+	let iv = interval(d)?;
+	let compound = matches!((bass.midi, hi.midi), (Some(b), Some(h)) if h - b > 12);
+	let name = if iv.0 == "P5" { format!("{}5", tpc_name(bass.tpc)) } else { iv.0.to_string() };
+	let mut r = Harmony::new(HarmonyKind::Interval, name, h.note_names);
+	r.interval = Some(iv.0.into());
+	r.long = format!("{}{}", iv.1, if compound { " (compound)" } else { "" });
+	Some(r)
+}
+
+/// What reading the held notes as chord type t on a root costs (lower reads better), or None when
+/// t cannot hold them. rel: each held pitch class's spelling by its semitones over the root.
+fn chord_cost(h: &Held, t: &ChordType, root: (i32, i32), rel: &BTreeMap<i32, i32>, key: Option<&MusicKey>) -> Option<f64> {
+	let (root_pc, root_tpc) = root;
+	let tones: Vec<Tone> = t.req.iter().chain(t.opt.iter()).copied().collect();
+	let semis: BTreeSet<i32> = tones.iter().map(|t| t.0).collect();
+	if !rel.keys().all(|k| semis.contains(k)) || !t.req.iter().all(|r| rel.contains_key(&r.0)) {
 		return None;
 	}
-	let mut indexed: Vec<(SNote, i32)> = input.iter().enumerate().map(|(i, n)| (*n, i as i32)).collect();
-	indexed.sort_by_key(|(n, i)| n.midi.unwrap_or(*i));
-	let sorted: Vec<SNote> = indexed.iter().map(|e| e.0).collect();
-	let bass = sorted[0];
-	// one spelling per pitch class: the bass's, else the lowest (in the order first met)
-	let mut by_pc: Vec<(i32, i32)> = Vec::new();
-	for n in &sorted {
-		if !by_pc.iter().any(|(pc, _)| *pc == pc_of(n.tpc)) {
-			by_pc.push((pc_of(n.tpc), n.tpc));
-		}
+	let mut cost = t.cost + 0.35 * t.opt.iter().filter(|o| !rel.contains_key(&o.0)).count() as f64;
+	if pc_of(h.bass.tpc) != root_pc {
+		cost += 1.0;
 	}
-	let spelled: BTreeSet<i32> = sorted.iter().map(|n| n.tpc).collect();
-	let mut note_names: Vec<String> = Vec::new();
-	for n in &sorted {
-		let s = tpc_name(n.tpc);
-		if !note_names.contains(&s) {
-			note_names.push(s);
+	// a spelling other than the chord's own
+	let spell_weight = if t.symmetric() { 1.2 } else { 0.12 };
+	let misspelled = rel.iter().filter(|(s, tpc)| tones.iter().find(|t| t.0 == **s).is_some_and(|tone| *tpc - root_tpc != tone.1)).count();
+	cost += spell_weight * misspelled as f64;
+	if let Some(key) = key {
+		// with a key, an added-sixth chord off the tonic reads better as a seventh chord in
+		// inversion (F A C D in C: ii6/5); on the tonic it stays a sixth chord (C6)
+		if (t.id == "6" || t.id == "m6") && root_pc != pc_of(key.tonic) {
+			cost += 0.6;
 		}
+		if !key.pool.contains(&root_pc) {
+			cost += 0.25;
+		}
+		cost += 0.08 * h.pcs.iter().filter(|pc| !key.pool.contains(pc)).count() as f64;
 	}
-	let pcs: Vec<i32> = by_pc.iter().map(|(pc, _)| *pc).collect();
+	Some(cost)
+}
 
-	if pcs.len() == 1 {
-		let mut h = Harmony::new(HarmonyKind::Note, tpc_name(bass.tpc), note_names);
-		h.degree = key.map(|k| degree_label(k, bass.tpc));
-		h.solfege_name = key.map(|k| solfege(k, bass.tpc));
-		return Some(h);
-	}
-	if pcs.len() == 2 {
-		let hi = *sorted.iter().find(|n| pc_of(n.tpc) != pc_of(bass.tpc))?;
-		let mut d = hi.tpc - bass.tpc;
-		if interval(d).is_none() {
-			d = INTERVALS12[modulo(pc_of(hi.tpc) - pc_of(bass.tpc), 12) as usize];
-		}
-		let iv = interval(d)?;
-		let compound = matches!((bass.midi, hi.midi), (Some(b), Some(h)) if h - b > 12);
-		let name = if iv.0 == "P5" { format!("{}5", tpc_name(bass.tpc)) } else { iv.0.to_string() };
-		let mut h = Harmony::new(HarmonyKind::Interval, name, note_names);
-		h.interval = Some(iv.0.into());
-		h.long = format!("{}{}", iv.1, if compound { " (compound)" } else { "" });
-		return Some(h);
-	}
-
-	// chord: every held pitch class as a candidate root, every chord type
-	let mut best: Option<(f64, &ChordType, i32, i32)> = None;
-	for &(root_pc, root_tpc) in &by_pc {
-		let rel: BTreeMap<i32, i32> = by_pc.iter().map(|(pc, tpc)| (modulo(pc - root_pc, 12), *tpc)).collect();
+/// The cheapest reading of the held notes as a chord: every held pitch class as a candidate root,
+/// every chord type (the first of equal costs). (type, root tpc, root pc)
+fn best_chord(h: &Held, key: Option<&MusicKey>) -> Option<(&'static ChordType, i32, i32)> {
+	let mut best: Option<(f64, &'static ChordType, i32, i32)> = None;
+	for &(root_pc, root_tpc) in &h.by_pc {
+		let rel: BTreeMap<i32, i32> = h.by_pc.iter().map(|(pc, tpc)| ((pc - root_pc).rem_euclid(12), *tpc)).collect();
 		for t in &CHORD_TYPES {
-			let tones: Vec<Tone> = t.req.iter().chain(t.opt.iter()).copied().collect();
-			let semis: BTreeSet<i32> = tones.iter().map(|t| t.0).collect();
-			if !rel.keys().all(|k| semis.contains(k)) {
-				continue;
-			}
-			if !t.req.iter().all(|r| rel.contains_key(&r.0)) {
-				continue;
-			}
-			let mut cost = t.cost + 0.35 * t.opt.iter().filter(|o| !rel.contains_key(&o.0)).count() as f64;
-			if pc_of(bass.tpc) != root_pc {
-				cost += 1.0;
-			}
-			let spell_weight = if t.symmetric() { 1.2 } else { 0.12 };
-			for (s, tpc) in &rel {
-				let Some(tone) = tones.iter().find(|t| t.0 == *s) else { continue };
-				if tpc - root_tpc != tone.1 {
-					cost += spell_weight;
-				}
-			}
-			if let Some(key) = key {
-				// with a key, an added-sixth chord off the tonic reads better as a seventh chord in
-				// inversion (F A C D in C: ii6/5); on the tonic it stays a sixth chord (C6)
-				if (t.id == "6" || t.id == "m6") && root_pc != pc_of(key.tonic) {
-					cost += 0.6;
-				}
-				if !key.pool.contains(&root_pc) {
-					cost += 0.25;
-				}
-				for pc in &pcs {
-					if !key.pool.contains(pc) {
-						cost += 0.08;
-					}
-				}
-			}
+			let Some(cost) = chord_cost(h, t, (root_pc, root_tpc), &rel, key) else { continue };
 			if best.is_none_or(|b| cost < b.0 - 1e-9) {
 				best = Some((cost, t, root_tpc, root_pc));
 			}
 		}
 	}
-	let Some((_, t, root_tpc, root_pc)) = best else {
-		let mut h = Harmony::new(HarmonyKind::Cluster, "?".into(), note_names);
-		h.long = "no common chord".into();
-		return Some(h);
-	};
+	best.map(|(_, t, tpc, pc)| (t, tpc, pc))
+}
 
-	let bass_rel = modulo(pc_of(bass.tpc) - root_pc, 12);
-	let mut inversion = 0;
-	if bass_rel != 0 {
-		inversion = -1;
-		if t.cls == ChordClass::Triad || t.cls == ChordClass::Seventh {
-			if bass_rel == 3 || bass_rel == 4 {
-				inversion = 1;
-			} else if (6..=8).contains(&bass_rel) {
-				inversion = 2;
-			} else if bass_rel >= 9 {
-				inversion = 3;
-			}
-		}
+/// The inversion of a chord whose bass is bass_rel semitones over its root: 0 root position, 1..3,
+/// -1 a bass that is no inversion (a triad or a seventh chord's other tones, or another class).
+fn inversion_of(t: &ChordType, bass_rel: i32) -> i32 {
+	match bass_rel {
+		0 => 0,
+		_ if t.cls != ChordClass::Triad && t.cls != ChordClass::Seventh => -1,
+		3 | 4 => 1,
+		6..=8 => 2,
+		9.. => 3,
+		_ => -1,
 	}
+}
+
+pub fn analyze(input: &[SNote], key: Option<&MusicKey>) -> Option<Harmony> {
+	let h = Held::new(input)?;
+	match h.pcs.len() {
+		1 => return Some(note_of(h, key)),
+		2 => return interval_of(h),
+		_ => {}
+	}
+	let Some((t, root_tpc, root_pc)) = best_chord(&h, key) else {
+		let mut r = Harmony::new(HarmonyKind::Cluster, "?".into(), h.note_names);
+		r.long = "no common chord".into();
+		return Some(r);
+	};
+	let bass = h.bass;
+	let bass_rel = (pc_of(bass.tpc) - root_pc).rem_euclid(12);
+	let inversion = inversion_of(t, bass_rel);
 	let slash = if bass_rel != 0 { format!("/{}", tpc_name(bass.tpc)) } else { String::new() };
-	let mut chord = Harmony::new(HarmonyKind::Chord, format!("{}{}{slash}", tpc_name(root_tpc), t.sym), note_names);
+	let mut chord = Harmony::new(HarmonyKind::Chord, format!("{}{}{slash}", tpc_name(root_tpc), t.sym), h.note_names);
 	chord.root = Some(root_tpc);
 	chord.bass = Some(bass.tpc);
 	chord.chord_type = Some(t.id.into());
 	chord.inversion = inversion;
 	chord.long = if inversion >= 0 { INVERSION_TEXT[inversion as usize].to_string() } else { format!("over {}", tpc_name(bass.tpc)) };
-	chord.pcs = pcs;
+	chord.pcs = h.pcs;
 	chord.alt = if t.id == "m7b5" { Some(format!("{}ø7{slash}", tpc_name(root_tpc))) } else { None };
 	if let Some(key) = key {
-		harmonize(&mut chord, t, key, &spelled);
+		harmonize(&mut chord, t, key, &h.spelled);
 	}
 	Some(chord)
 }
@@ -1181,7 +1210,7 @@ fn degree_of(key: &MusicKey, tpc: i32) -> ScaleDegree {
 	let df = &key.degree_fifths;
 	let minor = key.reference == Some("minor");
 	let fix = |d: i32| {
-		let deg = modulo(d * 4, 7) + 1;
+		let deg = (d * 4).rem_euclid(7) + 1;
 		let mut acc = (d - df[(deg - 1) as usize]) / 7;
 		if minor && key.raise && deg == 7 && acc == 1 {
 			acc = 0; // leading tone: vii°, not #vii°
@@ -1197,7 +1226,7 @@ fn degree_of(key: &MusicKey, tpc: i32) -> ScaleDegree {
 	}
 	let mut r = fix(d);
 	if r.acc.abs() > 1 {
-		d = modulo(modulo(pc_of(tpc) - pc_of(key.tonic), 12) * 7, 12);
+		d = ((pc_of(tpc) - pc_of(key.tonic)).rem_euclid(12) * 7).rem_euclid(12);
 		if d > 6 {
 			d -= 12;
 		}
@@ -1214,7 +1243,7 @@ fn degree_of_in(df: &[i32], key: &MusicKey, tpc: i32) -> ScaleDegree {
 	if d < -9 {
 		d += 12;
 	}
-	let deg = modulo(d * 4, 7) + 1;
+	let deg = (d * 4).rem_euclid(7) + 1;
 	ScaleDegree { deg, acc: (d - df[(deg - 1) as usize]) / 7 }
 }
 
@@ -1224,8 +1253,8 @@ fn triad_quality_on(key: &MusicKey, deg: i32) -> &'static str {
 	if key.raise && deg == 5 {
 		return "maj"; // harmonic minor V
 	}
-	let third = modulo(p[(k + 2) % 7] - p[k], 12);
-	let fifth = modulo(p[(k + 4) % 7] - p[k], 12);
+	let third = (p[(k + 2) % 7] - p[k]).rem_euclid(12);
+	let fifth = (p[(k + 4) % 7] - p[k]).rem_euclid(12);
 	match (third, fifth) {
 		(4, 7) => "maj",
 		(3, 7) => "min",
@@ -1253,7 +1282,7 @@ fn degree_function(deg: i32) -> &'static str {
 
 fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTreeSet<i32>) {
 	let tonic_pc = pc_of(key.tonic);
-	let rel = |pc: i32| modulo(pc - tonic_pc, 12);
+	let rel = |pc: i32| (pc - tonic_pc).rem_euclid(12);
 	let rel_set: BTreeSet<i32> = chord.pcs.iter().map(|&pc| rel(pc)).collect();
 	let (Some(bass), Some(root)) = (chord.bass, chord.root) else { return };
 	let bass_rel = rel(pc_of(bass));
@@ -1338,7 +1367,7 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 	let mixture = |chord: &mut Harmony| -> bool {
 		let Some(reference) = key.reference else { return false };
 		let par: &[i32] = if reference == "major" { &NAT_MINOR } else { &MAJOR };
-		let parallel: BTreeSet<i32> = par.iter().map(|f| modulo(pc_of(key.tonic + f) - tonic_pc, 12)).collect();
+		let parallel: BTreeSet<i32> = par.iter().map(|f| (pc_of(key.tonic + f) - tonic_pc).rem_euclid(12)).collect();
 		if !rel_set.iter().all(|r| parallel.contains(r)) {
 			return false;
 		}
@@ -1368,7 +1397,7 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 		if rel(root_pc) == 7 && key.reference.is_some() {
 			return out(chord, plain(5, 0), Some("D"), None, None);
 		}
-		if let Some(tg) = target(modulo(root_pc - 7, 12)) {
+		if let Some(tg) = target((root_pc - 7).rem_euclid(12)) {
 			let roman = Roman {
 				numeral: "V".into(),
 				figs: figs.clone(),
@@ -1380,7 +1409,7 @@ fn harmonize(chord: &mut Harmony, t: &ChordType, key: &MusicKey, spelled: &BTree
 		}
 	}
 	if LEADING_TYPES.contains(&t.id)
-		&& let Some(tg) = target(modulo(root_pc + 1, 12))
+		&& let Some(tg) = target((root_pc + 1).rem_euclid(12))
 	{
 		let roman = Roman {
 			numeral: "vii".into(),
@@ -1449,7 +1478,7 @@ impl KeyFinder {
 			*h *= decay;
 		}
 		for &(pc, w) in weights {
-			self.hist[modulo(pc, 12) as usize] += w * dt;
+			self.hist[pc.rem_euclid(12) as usize] += w * dt;
 		}
 	}
 
@@ -1462,8 +1491,8 @@ impl KeyFinder {
 			return None;
 		}
 		let mut best: Option<(i32, &str, f64)> = None;
-		for pc in 0..12 {
-			let rot: Vec<f64> = (0..12).map(|k| self.hist[modulo(k + pc, 12) as usize]).collect();
+		for pc in 0..12_i32 {
+			let rot: Vec<f64> = (0..12).map(|k| self.hist[(k + pc).rem_euclid(12) as usize]).collect();
 			for (mode, prof) in [("major", &KK_MAJOR), ("minor", &KK_MINOR)] {
 				let r = correlation(&rot, prof);
 				if best.is_none_or(|b| r > b.2) {

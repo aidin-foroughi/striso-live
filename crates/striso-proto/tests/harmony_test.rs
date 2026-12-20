@@ -67,7 +67,7 @@ const QUALITIES: [(&str, &[i32]); 11] = [
 ];
 
 fn semi(f: i32) -> i32 {
-	modulo(f * 7, 12)
+	(f * 7).rem_euclid(12)
 }
 
 fn build(root_tpc: i32, fifths: &[i32], inversion: usize) -> Vec<SNote> {
@@ -445,7 +445,7 @@ fn scale_library_formulas_groups_and_every_scale_distinct_and_numbered() {
 	}
 	for id in &scale_order()[1..] {
 		let f = scale_def(id).unwrap().fifths.as_ref().unwrap();
-		let pcs: BTreeSet<i32> = f.iter().map(|x| modulo(x * 7, 12)).collect();
+		let pcs: BTreeSet<i32> = f.iter().map(|x| (x * 7).rem_euclid(12)).collect();
 		assert_eq!(pcs.len(), f.len(), "{id} has two notes on one pitch");
 		assert_eq!(f[0], 0, "{id}");
 		for pc in 0..12 {
