@@ -693,6 +693,7 @@ static int applied(const sa_status* s) { return (int32_t)(s->config_gen - g_gen)
 static int enumerated(const sa_status* s) { return s->devices_gen != g_dev_gen; }
 static int both_running(const sa_status* s) { return applied(s) && s->capture_state == SA_DEV_RUNNING && s->playback_state == SA_DEV_RUNNING; }
 static int streaming(const sa_status* s) { return s->streaming != 0 && s->playback_callbacks > 10; }
+static int out_glitched(const sa_status* s) { return s->out_glitches > 0; }
 static int rec_done(const sa_status* s) { return s->record_state != SA_REC_ON; }
 static int rec_on(const sa_status* s) { return s->record_state == SA_REC_ON; }
 static int rec_refused(const sa_status* s) { return s->record_state == SA_REC_STOPPED && s->record_error == SA_ERR_NOT_RUNNING; }
@@ -842,13 +843,16 @@ static void test_session_jitter(void) {
              s.cap_nominal_us / 1000.0, s.cap_max_gap_us / 1000.0, s.target_ms);
     check(s.in_late > 0 && has_event(ev, n, SA_EV_IN_LATE, -1) && s.cap_max_gap_us > s.cap_nominal_us + 5000 && s.underruns <= 3, what);
 
-    /* every 20th output callback 1-16 ms late: beyond one period, a dropout */
+    /* every 20th output callback 1-16 ms late: beyond one period, a dropout. The output sees a
+       burst late only when the delayed callback is its burst's first (a burst is several
+       callbacks), which depends on the phase the delays start at: they go on until one was
+       beyond a period, 10 s at most */
     g_gen = sa_configure(1, cap.name, "", 64, 1, 0);
     wait_for(both_running, 3000, &s);
     wait_for(streaming, 3000, &s);
     seq = s.event_seq;
     sa_test_jitter(16000, 20, 1);
-    ioq_sleep_ms(2500);
+    wait_for(out_glitched, 10000, &s);
     sa_test_jitter(0, 0, 0);
     ioq_sleep_ms(100);
     sa_get_status(&s);
