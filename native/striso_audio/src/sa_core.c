@@ -189,28 +189,31 @@ static double target_of(sa_pass* p, const input_view* in, double out_burst, uint
     return target;
 }
 
+/* the virtual fill: the ring, the resampler's backlog and what the input produced since its last block */
+static double virtual_fill(const sa_pass* p, const input_view* in) { return in->fill + backlog(p) + in->el; }
+
 /* Priming: once the virtual fill reaches the target (and the input's timing is known: a few bursts,
    so the target plans for its interval), the stream starts at the target. 1 when it plays from
    this block on. */
-static int start_stream(sa_pass* p, input_view* in, double* fv, double target, uint32_t n, uint32_t now_us) {
+static int start_stream(sa_pass* p, input_view* in, double target, uint32_t n, uint32_t now_us) {
+    double fv = virtual_fill(p, in);
     double need0 = ceil((n - 1) * p->ratio_nom) + SA_HALF + 2;
     int timed = p->fixed_ratio > 0 || *(volatile uint32_t*)&p->tin.bursts >= 4;
-    if (!(*fv >= target && in->fill >= need0 && timed)) return 0;
+    if (!(fv >= target && in->fill >= need0 && timed)) return 0;
     /* what came in while waiting would only wind up the servo (silence so far: nothing is heard of
        the cut) */
-    double extra = *fv - target;
+    double extra = fv - target;
     if (extra > in->fill - need0) extra = in->fill - need0;
     if (extra >= 1) {
         ioq_ring_skip(&p->ring, (uint32_t)extra);
         in->fill = ioq_ring_fill(&p->ring);
-        *fv = in->fill + backlog(p) + in->el;
     }
     rs_reset(p);
     p->stream_us = now_us;
     p->running = 1;
     p->fade = 0;
     if (!p->started) {
-        p->fill_s = *fv;
+        p->fill_s = virtual_fill(p, in);
         p->integ = 0;
         p->ring_s = in->fill + SA_HALF;
     }
@@ -484,12 +487,12 @@ static void publish(sa_pass* p, float peak, double dt, double target, double cor
 static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, float gain, double out_burst) {
     const double dt = n / p->fs_out;
     input_view in = look_at_input(p, now_us);
-    double fv = in.fill + backlog(p) + in.el; /* the virtual fill */
     double target = target_of(p, &in, out_burst, now_us);
-    if (!p->running && !start_stream(p, &in, &fv, target, n, now_us)) {
+    if (!p->running && !start_stream(p, &in, target, n, now_us)) {
         play_silence(p, out, n, dt, target);
         return;
     }
+    const double fv = virtual_fill(p, &in);
     const double a = 1 - exp(-dt / SA_FILL_TAU); /* this block's smoothing of the fill and the ring's delay */
     double corr = servo_step(p, fv, target, a, dt, now_us);
     double r = p->fixed_ratio > 0 ? p->fixed_ratio : p->ratio_nom * (1 + corr);
