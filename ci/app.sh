@@ -26,7 +26,7 @@
 root="$PWD"
 case "$os" in
 windows)
-  need cmake git python cargo rustup pwsh cygpath curl unzip msiexec
+  need cmake git python cargo rustup pwsh cygpath curl msiexec
   platform=windows-x64
   audio_lib="$root/build/striso_audio/Release/striso_audio.dll"
   exe="build/app/Striso Live/StrisoLive.exe"

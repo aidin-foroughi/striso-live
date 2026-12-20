@@ -49,7 +49,7 @@ artifact_signing_dlib() {
     curl -fsSL --retry 3 -o "$t/p.zip" "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$v/microsoft.artifactsigning.client.$v.nupkg"
     got="$(sha256sum "$t/p.zip" | cut -d' ' -f1)"
     [ "$got" = "$sum" ] || { echo "sign.sh: Microsoft.ArtifactSigning.Client $v: sha256 $got, expected $sum" >&2; exit 1; }
-    mkdir -p "$t/x" && (cd "$t/x" && unzip -q ../p.zip)
+    "$(command -v python3 || command -v python)" -I -m zipfile -e "$t/p.zip" "$t/x" # (no unzip on GitHub's Windows runners)
     mkdir -p "$(dirname "$d")" && rm -rf "$d" && mv "$t/x" "$d" && rm -rf "$t"
   fi
   echo "$d/bin/x64/Azure.CodeSigning.Dlib.dll"

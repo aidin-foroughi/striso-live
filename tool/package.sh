@@ -46,7 +46,7 @@ wix() {
     curl -fsSL --retry 3 -o "$t/wix.zip" "https://api.nuget.org/v3-flatcontainer/wix/$v/wix.$v.nupkg"
     got="$(sha256sum "$t/wix.zip" | cut -d' ' -f1)"
     [ "$got" = "$sum" ] || { echo "package.sh: WiX $v: sha256 $got, expected $sum" >&2; exit 1; }
-    mkdir -p "$t/x" && (cd "$t/x" && unzip -q ../wix.zip)
+    "$py" -I -m zipfile -e "$t/wix.zip" "$t/x" # (no unzip on GitHub's Windows runners)
     mkdir -p "$(dirname "$d")" && rm -rf "$d" && mv "$t/x" "$d" && rm -rf "$t"
   fi
   echo "$d/tools/net6.0/any/wix.exe"
