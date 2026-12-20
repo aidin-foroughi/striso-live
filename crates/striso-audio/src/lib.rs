@@ -28,6 +28,7 @@ pub use midi::*;
 pub use midi_inputs::*;
 pub use midi_native::*;
 pub use native::{
-	BACKEND_NULL, BACKEND_SYSTEM, MarkKind, NativeAudioBackend, ProbeAudio, ProbeMark, StrisoAudioLib, striso_audio_candidates,
+	BACKEND_NULL, BACKEND_SYSTEM, MarkKind, NativeAudioBackend, ProbeAudio, ProbeMark, StrisoAudioLib, StrisoAudioTesting,
+	striso_audio_candidates,
 };
 pub use through_pc::*;

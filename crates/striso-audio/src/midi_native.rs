@@ -1,6 +1,7 @@
 //! The binding of ioquay's MIDI input (ioquay_midi.h), which the striso_audio library exports.
 //! Uses the library StrisoAudioLib already loaded; a build without it (no ioq_midi_init) gives
-//! None.
+//! None. The tests' sinks and source (ioquay_test.h) are in the test build of the library only
+//! (striso_audio_testing): NativeMidiBackend::testing.
 use std::ffi::c_void;
 use std::rc::Rc;
 
@@ -8,7 +9,7 @@ use crate::midi::{MIDI_OK, MidiBackend, MidiDevice, MidiEvent};
 use crate::native::{StrisoAudioLib, c_str, c_string};
 
 /// ioquay_midi.h's IOQ_MIDI_API_VERSION this binding is written for.
-pub const MIDI_API_VERSION: i32 = 2;
+pub const MIDI_API_VERSION: i32 = 3;
 
 /// The name of this app's MIDI client (CoreMIDI, Windows MIDI Services, the ALSA sequencer).
 const CLIENT_NAME: &str = "Striso Live";
@@ -60,14 +61,20 @@ pub struct NativeMidiBackend {
 	events_lost_: unsafe extern "C" fn() -> u32,
 	sink_lost_: unsafe extern "C" fn() -> u32,
 	clock_: unsafe extern "C" fn() -> i64,
-	test_read_: unsafe extern "C" fn(*mut u8, i32) -> i32,
 	inject_ump_: unsafe extern "C" fn(Cs, *const u32, i32) -> i32,
 	midi2_status_: unsafe extern "C" fn(*mut u8, i32) -> i32,
-	test_ump_read_: unsafe extern "C" fn(*mut u32, i32) -> i32,
-	test_ump_source_: unsafe extern "C" fn(*mut u8, i32) -> i32,
-	test_ump_send_: unsafe extern "C" fn(*const u32, i32) -> i32,
-	test_sink_: usize,
-	test_ump_sink_: usize,
+}
+
+/// Tests: ioquay's recording MIDI sinks and its MIDI 2.0 test source (ioquay_test.h), in the test
+/// build of the library (striso_audio_testing).
+pub struct MidiTesting {
+	_l: Rc<StrisoAudioLib>,
+	sink_read_: unsafe extern "C" fn(*mut u8, i32) -> i32,
+	ump_sink_read_: unsafe extern "C" fn(*mut u32, i32) -> i32,
+	ump_source_: unsafe extern "C" fn(*mut u8, i32) -> i32,
+	ump_send_: unsafe extern "C" fn(*const u32, i32) -> i32,
+	sink_: usize,
+	ump_sink_: usize,
 }
 
 macro_rules! get {
@@ -92,8 +99,6 @@ impl NativeMidiBackend {
 		if v != MIDI_API_VERSION || d as usize != size_of::<SaMidiDevice>() || e as usize != size_of::<SaMidiEvent>() {
 			return None;
 		}
-		// SAFETY: data symbols: only their addresses are taken (sinks handed back to the library)
-		let addr = |n: &[u8]| unsafe { lib.get::<*mut c_void>(n) }.ok().map(|s| *s as usize);
 		Some(Self {
 			l: l.clone(),
 			init_: get!(lib, "ioq_midi_init"),
@@ -110,14 +115,31 @@ impl NativeMidiBackend {
 			events_lost_: get!(lib, "ioq_midi_events_lost"),
 			sink_lost_: get!(lib, "ioq_midi_sink_lost"),
 			clock_: get!(lib, "ioq_clock_us"),
-			test_read_: get!(lib, "ioq_midi_test_sink_read"),
 			inject_ump_: get!(lib, "ioq_midi_inject_ump"),
 			midi2_status_: get!(lib, "ioq_midi2_status"),
-			test_ump_read_: get!(lib, "ioq_midi_test_ump_sink_read"),
-			test_ump_source_: get!(lib, "ioq_midi_test_ump_source"),
-			test_ump_send_: get!(lib, "ioq_midi_test_ump_send"),
-			test_sink_: addr(b"ioq_midi_test_sink\0")?,
-			test_ump_sink_: addr(b"ioq_midi_test_ump_sink\0")?,
+		})
+	}
+
+	/// The tests' sinks and source: Err (naming what is missing) for the library the app ships.
+	pub fn testing(&self) -> Result<MidiTesting, String> {
+		let lib = self.l.library();
+		macro_rules! need {
+			($name:literal) => {
+				// SAFETY: the symbol by its C name, given ioquay_test.h's prototype; the library
+				// stays loaded as long as the StrisoAudioLib (held by MidiTesting)
+				*unsafe { lib.get(concat!($name, "\0").as_bytes()) }.map_err(|e| format!("{} (the test build has it): {e}", $name))?
+			};
+		}
+		// SAFETY: data symbols: only their addresses are taken (sinks handed back to the library)
+		let addr = |n: &str| unsafe { lib.get::<*mut c_void>(n.as_bytes()) }.map(|s| *s as usize).map_err(|e| format!("{n}: {e}"));
+		Ok(MidiTesting {
+			_l: self.l.clone(),
+			sink_read_: need!("ioq_test_midi_sink_read"),
+			ump_sink_read_: need!("ioq_test_ump_sink_read"),
+			ump_source_: need!("ioq_test_ump_source"),
+			ump_send_: need!("ioq_test_ump_send"),
+			sink_: addr("ioq_test_midi_sink\0")?,
+			ump_sink_: addr("ioq_test_ump_sink\0")?,
 		})
 	}
 
@@ -138,46 +160,51 @@ impl NativeMidiBackend {
 		// SAFETY: a plain C call
 		unsafe { (self.sink_lost_)() as i64 }
 	}
+}
 
-	/// The address of ioq_midi_test_sink: a sink that records what it gets (tests).
-	pub fn test_sink_address(&self) -> usize {
-		self.test_sink_
+impl MidiTesting {
+	/// The address of ioq_test_midi_sink: a sink that records what it gets (all or none, as a
+	/// board's receiver).
+	pub fn sink_address(&self) -> usize {
+		self.sink_
 	}
 
-	/// The address of ioq_midi_test_ump_sink (tests): records the words it gets.
-	pub fn test_ump_sink_address(&self) -> usize {
-		self.test_ump_sink_
+	/// The address of ioq_test_ump_sink: records the words it gets.
+	pub fn ump_sink_address(&self) -> usize {
+		self.ump_sink_
 	}
 
-	/// Takes what ioq_midi_test_sink recorded (the packets, 4 bytes each).
-	pub fn test_sink_read(&self) -> Vec<u8> {
+	/// Takes what ioq_test_midi_sink recorded (the packets, 4 bytes each).
+	pub fn sink_read(&self) -> Vec<u8> {
 		let mut b = vec![0u8; 65536];
 		// SAFETY: the buffer is as large as said
-		let n = unsafe { (self.test_read_)(b.as_mut_ptr(), b.len() as i32) };
+		let n = unsafe { (self.sink_read_)(b.as_mut_ptr(), b.len() as i32) };
 		b.truncate(n.max(0) as usize);
 		b
 	}
 
-	pub fn test_ump_sink_read(&self) -> Vec<u32> {
+	/// Takes what ioq_test_ump_sink recorded.
+	pub fn ump_sink_read(&self) -> Vec<u32> {
 		let mut b = vec![0u32; 16384];
 		// SAFETY: the buffer is as large as said
-		let n = unsafe { (self.test_ump_read_)(b.as_mut_ptr(), b.len() as i32) };
+		let n = unsafe { (self.ump_sink_read_)(b.as_mut_ptr(), b.len() as i32) };
 		b.truncate(n.max(0) as usize);
 		b
 	}
 
-	/// Tests: a MIDI 2.0 source of the system this process sends into (macOS a CoreMIDI virtual
-	/// source, Windows the Windows MIDI Services diagnostic loopback): the id of the input that
-	/// receives it, or None when the system has none.
-	pub fn test_ump_source(&self) -> Option<String> {
+	/// A MIDI 2.0 source of the system this process sends into (macOS a CoreMIDI virtual source,
+	/// Windows the Windows MIDI Services diagnostic loopback): the id of the input that receives
+	/// it, or None when the system has none.
+	pub fn ump_source(&self) -> Option<String> {
 		let mut b = vec![0u8; 512];
 		// SAFETY: the buffer is as large as said
-		(unsafe { (self.test_ump_source_)(b.as_mut_ptr(), b.len() as i32) } == 0).then(|| c_str(&b))
+		(unsafe { (self.ump_source_)(b.as_mut_ptr(), b.len() as i32) } == 0).then(|| c_str(&b))
 	}
 
-	pub fn test_ump_send(&self, words: &[u32]) -> i32 {
+	/// Sends whole UMP words through ump_source's source.
+	pub fn ump_send(&self, words: &[u32]) -> i32 {
 		// SAFETY: words.len() words
-		unsafe { (self.test_ump_send_)(words.as_ptr(), words.len() as i32) }
+		unsafe { (self.ump_send_)(words.as_ptr(), words.len() as i32) }
 	}
 }
 

@@ -299,25 +299,6 @@ SA_API int32_t sa_documents_dir(char* out, int32_t size);
  * status.mic_permission. Elsewhere does nothing. */
 SA_API void sa_request_mic(void);
 
-/* Tests on the null backend only: every_n-th input callback (and, with output 1, output callback)
- * comes up to max_late_us late (the callback sleeps). 0 turns it off. Ignored on the system backend. */
-SA_API void sa_test_jitter(int32_t max_late_us, int32_t every_n, int32_t output);
-
-/* Tests on the null backend only: the input delivers a sine of hz at amplitude (both channels)
- * instead of the null capture device's silence, so the passthrough carries a known signal. hz 0:
- * silence again. Ignored on the system backend. */
-SA_API void sa_test_input(float hz, float amplitude);
-
-/* Tests on the null backend only: an output asked exclusive behaves as an exclusive output whose
- * system volume is volume (linear, 0..1; the library applies it, as it does a real one's). < 0
- * (the default): off, the output plays at 1. */
-SA_API void sa_test_output_volume(float volume);
-
-/* Self-tests of the passthrough math, the resampler, the drift servo, the WAV writer and a
- * session on the null backend. Writes a report (UTF-8 lines) into report and its scratch files
- * into dir. Returns the number of failures. Must not run while the app uses the library. */
-SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size);
-
 /* ---- API 3: measurements (the bench; the app never calls these) ---- */
 
 /* The library's clock in microseconds: QueryPerformanceCounter (Windows), mach_absolute_time

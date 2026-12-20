@@ -3,8 +3,8 @@
  * no real device. */
 #include "sa_core.h"
 #include "sa_platform.h"
-#include "striso_audio.h"
-#include "ioquay_midi.h"
+#include "striso_audio_test.h"
+#include "ioquay_test.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -693,7 +693,6 @@ static int applied(const sa_status* s) { return (int32_t)(s->config_gen - g_gen)
 static int enumerated(const sa_status* s) { return s->devices_gen != g_dev_gen; }
 static int both_running(const sa_status* s) { return applied(s) && s->capture_state == SA_DEV_RUNNING && s->playback_state == SA_DEV_RUNNING; }
 static int streaming(const sa_status* s) { return s->streaming != 0 && s->playback_callbacks > 10; }
-static int out_glitched(const sa_status* s) { return s->out_glitches > 0; }
 static int rec_done(const sa_status* s) { return s->record_state != SA_REC_ON; }
 static int rec_on(const sa_status* s) { return s->record_state == SA_REC_ON; }
 static int rec_refused(const sa_status* s) { return s->record_state == SA_REC_STOPPED && s->record_error == SA_ERR_NOT_RUNNING; }
@@ -832,10 +831,10 @@ static void test_session_jitter(void) {
     check(ok && n >= 3 && has_event(ev, n, SA_EV_OPEN, 1) && has_event(ev, n, SA_EV_OPEN, 0) && has_event(ev, n, SA_EV_STREAM, -1) && ordered && cap.id[0], what);
     uint32_t seq = s.event_seq;
 
-    /* every 20th input callback 1-16 ms late (the null backend wakes every 10 ms) */
-    sa_test_jitter(16000, 20, 0);
+    /* every 20th input buffer 16 ms late (the null backend wakes every 10 ms) */
+    sa_test_late_buffers(16000, 20, 0);
     ioq_sleep_ms(2500);
-    sa_test_jitter(0, 0, 0);
+    sa_test_late_buffers(0, 0, 0);
     ioq_sleep_ms(100);
     sa_get_status(&s);
     n = sa_get_events(seq, ev, 512);
@@ -843,23 +842,23 @@ static void test_session_jitter(void) {
              s.cap_nominal_us / 1000.0, s.cap_max_gap_us / 1000.0, s.target_ms);
     check(s.in_late > 0 && has_event(ev, n, SA_EV_IN_LATE, -1) && s.cap_max_gap_us > s.cap_nominal_us + 5000 && s.underruns <= 3, what);
 
-    /* every 20th output callback 1-16 ms late: beyond one period, a dropout. The output sees a
-       burst late only when the delayed callback is its burst's first (a burst is several
-       callbacks), which depends on the phase the delays start at: they go on until one was
-       beyond a period, 10 s at most */
+    /* every 10th output buffer 25 ms late for 1 s (the whole buffer, as a late wake-up): beyond
+       what the device bridges (a period: the null device wakes every 10 ms), so each one is a
+       dropout; at least 3 of them in that second, whatever the phase */
     g_gen = sa_configure(1, cap.name, "", 64, 1, 0);
     wait_for(both_running, 3000, &s);
     wait_for(streaming, 3000, &s);
     seq = s.event_seq;
-    sa_test_jitter(16000, 20, 1);
-    wait_for(out_glitched, 10000, &s);
-    sa_test_jitter(0, 0, 0);
+    const uint32_t g0 = s.out_glitches;
+    sa_test_late_buffers(25000, 10, 1);
+    ioq_sleep_ms(1000);
+    sa_test_late_buffers(0, 0, 0);
     ioq_sleep_ms(100);
     sa_get_status(&s);
     n = sa_get_events(seq, ev, 512);
     snprintf(what, sizeof(what), "late output counted: %u late, %u beyond a period, output every %.2f ms (max %.2f ms), latency %.1f ms (in %.1f, ring %.1f, out %.1f)",
-             s.out_late, s.out_glitches, s.play_nominal_us / 1000.0, s.play_max_gap_us / 1000.0, s.latency_ms, s.in_ms, s.ring_ms, s.out_ms);
-    check(s.out_late > 0 && s.out_glitches > 0 && has_event(ev, n, SA_EV_OUT_LATE, -1) && s.latency_ms > 0 && fabsf(s.latency_ms - (s.in_ms + s.ring_ms + s.out_ms)) < 0.01f, what);
+             s.out_late, s.out_glitches - g0, s.play_nominal_us / 1000.0, s.play_max_gap_us / 1000.0, s.latency_ms, s.in_ms, s.ring_ms, s.out_ms);
+    check(s.out_glitches - g0 >= 3 && has_event(ev, n, SA_EV_OUT_LATE, -1) && s.latency_ms > 0 && fabsf(s.latency_ms - (s.in_ms + s.ring_ms + s.out_ms)) < 0.01f, what);
     g_gen = sa_configure(0, "", "", 64, 0, 0);
     wait_for(applied, 2000, &s);
     timer_1ms(0);

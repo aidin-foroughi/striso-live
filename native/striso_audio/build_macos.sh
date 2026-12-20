@@ -1,9 +1,11 @@
 #!/bin/sh
-# Build libstriso_audio.dylib for macOS: universal (arm64 + x86_64), macOS 10.15+, signed ad hoc.
+# Build libstriso_audio.dylib and libstriso_audio_testing.dylib for macOS (CMakeLists.txt):
+# universal (arm64 + x86_64), macOS 11+, signed ad hoc.
 #   sh native/striso_audio/build_macos.sh [OUT_DIR] [--selftest]
-# OUT_DIR defaults to native/striso_audio/build/macos (where the app looks in development;
-# tool/package_macos.sh passes the app bundle's Contents/Frameworks). --selftest also builds
-# striso_audio_check next to it and runs the self-test (ioquay's null backend: no real device).
+# OUT_DIR defaults to native/striso_audio/build/macos (where the app and the tests look in
+# development; tool/package.sh passes the app bundle's Contents/Frameworks, which gets the shipped
+# library only). --selftest also puts striso_audio_check next to them and runs the self-test
+# (ioquay's null backend: no real device).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="$HERE/build/macos"
@@ -14,22 +16,25 @@ for a in "$@"; do
     *) OUT="$a" ;;
   esac
 done
+BUILD="$HERE/build/macos-cmake"
+cmake -S "$HERE" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 > /dev/null
+if [ "$SELFTEST" = 1 ] || [ "$OUT" = "$HERE/build/macos" ]; then
+  cmake --build "$BUILD" -j "${JOBS:-4}" --target striso_audio striso_audio_testing striso_audio_check
+  libs="libstriso_audio.dylib libstriso_audio_testing.dylib"
+else
+  cmake --build "$BUILD" -j "${JOBS:-4}" --target striso_audio
+  libs="libstriso_audio.dylib"
+fi
 mkdir -p "$OUT"
-LIB="$OUT/libstriso_audio.dylib"
-FLAGS="-O2 -std=gnu11 -fblocks -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -Wall -Wno-deprecated-declarations -Wno-unused-function"
-IOQ="$HERE/third_party/ioquay" # (ioquay: the devices and MIDI, its functions exported too)
-clang $FLAGS -fvisibility=hidden -DSA_BUILD_DLL -DIOQ_EXPORT -I"$HERE/include" -I"$IOQ/include" -I"$IOQ/src" -I"$IOQ/third_party/miniaudio" \
-  -dynamiclib -install_name @rpath/libstriso_audio.dylib -o "$LIB" \
-  "$HERE/src/striso_audio.c" "$HERE/src/sa_core.c" "$HERE/src/sa_platform.c" "$HERE/src/selftest.c" \
-  "$IOQ/src/device.c" "$IOQ/src/platform.c" "$IOQ/src/policy.c" "$IOQ/src/util.c" "$IOQ/src/selftest.c" \
-  "$IOQ/src/midi.c" "$IOQ/src/selftest_midi.c" \
-  -framework CoreFoundation -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework CoreMIDI -lobjc
-codesign --force --sign - "$LIB"
-echo "striso_audio: $(lipo -archs "$LIB")  $LIB"
+for l in $libs; do
+  cp "$BUILD/$l" "$OUT/$l"
+  codesign --force --sign - "$OUT/$l"
+  echo "$l: $(lipo -archs "$OUT/$l")  $OUT/$l"
+done
 
 if [ "$SELFTEST" = 1 ]; then
-  clang $FLAGS -I"$HERE/include" -I"$IOQ/include" -o "$OUT/striso_audio_check" "$HERE/tools/striso_audio_check.c" \
-    -L"$OUT" -lstriso_audio -Wl,-rpath,"$OUT"
+  cp "$BUILD/striso_audio_check" "$OUT/striso_audio_check"
+  install_name_tool -add_rpath "$OUT" "$OUT/striso_audio_check" 2> /dev/null || true
   codesign --force --sign - "$OUT/striso_audio_check"
   scratch=$(mktemp -d)
   "$OUT/striso_audio_check" --selftest "$scratch"

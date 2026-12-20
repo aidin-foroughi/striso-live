@@ -33,10 +33,21 @@ fn native_self_test_passes() {
 	let Some(lib) = support::lib() else { return };
 	let l = StrisoAudioLib::load(Some(&lib)).expect("the library");
 	let dir = support::scratch("striso_audio_selftest");
-	let (fails, report) = l.run_selftest(&dir.to_string_lossy());
+	let (fails, report) = l.testing().expect("the test build of the library").run_selftest(&dir.to_string_lossy());
 	println!("{report}");
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(fails, 0, "{report}");
+}
+
+#[test]
+fn the_library_the_app_ships_loads_with_its_midi_and_has_nothing_of_the_test_build() {
+	let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+	let Some(lib) = support::shipped_lib() else { return eprintln!("skipped: no striso_audio beside the test build") };
+	let l = std::rc::Rc::new(StrisoAudioLib::load(Some(&lib)).expect("the shipped library"));
+	let e = l.testing().err().expect("no test functions in the shipped library");
+	assert!(e.contains("sa_test_late_buffers"), "{e}");
+	let m = NativeMidiBackend::of(&l).expect("its MIDI");
+	assert!(m.testing().is_err(), "no MIDI test sinks in the shipped library");
 }
 
 #[test]
@@ -98,11 +109,11 @@ fn exclusive_output_the_library_applies_the_system_volume_shared_windows_does() 
 	let Some(lib) = support::lib() else { return };
 	let b = NativeAudioBackend::try_load(Some(&lib), BACKEND_NULL).expect("the library");
 	assert!(b.init());
-	b.test_output_volume(0.3);
+	b.library().testing().expect("the test build of the library").output_volume(0.3);
 	let mut gen_ = b.configure(&AudioConfig { run: true, exclusive_output: true, output_only: true, ..AudioConfig::default() });
 	let mut s = until(&b, |s| s.config_gen >= gen_ && s.playback == DevState::Running && s.playback_volume < 1.0);
 	assert!((s.playback_volume - 0.3).abs() < 1e-6);
-	b.test_output_volume(0.0);
+	b.library().testing().expect("the test build of the library").output_volume(0.0);
 	s = until(&b, |s| s.playback_volume == 0.0);
 	assert_eq!(s.playback_volume, 0.0, "muted, or the slider at 0");
 	gen_ = b.configure(&AudioConfig { run: true, output_only: true, ..AudioConfig::default() });
@@ -111,7 +122,7 @@ fn exclusive_output_the_library_applies_the_system_volume_shared_windows_does() 
 	gen_ = b.configure(&AudioConfig::off());
 	s = until(&b, |s| s.config_gen >= gen_);
 	assert_eq!(s.playback_volume, 1.0);
-	b.test_output_volume(-1.0);
+	b.library().testing().expect("the test build of the library").output_volume(-1.0);
 	b.shutdown();
 }
 
@@ -177,12 +188,13 @@ fn auto_on_the_null_backend_opens_at_the_remembered_size_backs_off_on_the_librar
 		.collect();
 	assert_eq!(sizes.first().map(String::as_str), Some("64"), "{}", logs.borrow().join("\n"));
 
-	// every 5th output wake-up 1-25 ms late: more than the 10 ms the null device bridges
-	b.test_jitter(25000, 5, true);
+	// every 5th output buffer 25 ms late: more than the 10 ms the null device bridges
+	let testing = b.library().testing().expect("the test build of the library");
+	testing.late_buffers(25000, 5, true);
 	let failed =
 		|saved: &Rc<RefCell<Option<AudioPrefs>>>| saved.borrow().as_ref().and_then(|p| p.auto_memory.get(&key).and_then(|m| m.failed));
 	until_pc(&pc, "Auto to back off", &logs, &|pc| pc.period() > 64 && failed(&saved).is_some());
-	b.test_jitter(0, 0, false);
+	testing.late_buffers(0, 0, false);
 	let all = logs.borrow().join("\n");
 	println!("{all}");
 	assert!(all.contains("dropout: output late"), "the library's dropout, logged with its cause\n{all}");

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Job "app" of .github/workflows/striso-live.yml (Windows x64, macOS universal, Linux x64): Striso
 # Live in Rust on GPUI.
-#   1. The native audio library (native/striso_audio: C on ioquay) and its self-test (ioquay's null
-#      backend: no device is opened).
+#   1. The native audio library (native/striso_audio: C on ioquay; the tests run on its test build,
+#      striso_audio_testing: STRISO_AUDIO_LIB) and its self-test (ioquay's null backend: no device
+#      is opened).
 #   2. The Rust (the pinned toolchain of rust-toolchain.toml): rustfmt, clippy, the tests: live-gen's
 #      (the tokens and icons are current); striso-proto's (the protocol, with the firmware's
 #      transcripts and the recorded fixtures); striso-usb's (no device); striso-audio's (the native
@@ -28,14 +29,14 @@ case "$os" in
 windows)
   need cmake git python cargo rustup pwsh cygpath curl msiexec
   platform=windows-x64
-  audio_lib="$root/build/striso_audio/Release/striso_audio.dll"
+  audio_lib="$root/build/striso_audio/Release/striso_audio_testing.dll"
   exe="build/app/Striso Live/StrisoLive.exe"
   ;;
 macos)
   export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-  need git python3 cargo rustup clang lipo ditto codesign sips iconutil hdiutil curl file
+  need cmake git python3 cargo rustup clang lipo ditto codesign sips iconutil hdiutil curl file
   platform=macos-universal
-  audio_lib="$root/native/striso_audio/build/macos/libstriso_audio.dylib"
+  audio_lib="$root/native/striso_audio/build/macos/libstriso_audio_testing.dylib"
   exe="build/app/Striso Live.app/Contents/MacOS/Striso Live"
   export MACOSX_DEPLOYMENT_TARGET=11.0
   ;;
@@ -43,7 +44,7 @@ macos)
   need cmake ninja clang git python3 cargo rustup pkg-config curl
   common_check # (once, on Linux: the ci/ files shared with the other repositories, ioquay's)
   platform=linux-x64
-  audio_lib="$root/build/striso_audio/libstriso_audio.so"
+  audio_lib="$root/build/striso_audio/libstriso_audio_testing.so"
   exe="build/app/striso-live/StrisoLive"
   ;;
 esac
@@ -137,7 +138,7 @@ rm -rf "$home"
 # touched); on GitHub's runners it is, and must load from beside the app
 smoke=(--no-usb --hidden --virtual --smoke=3)
 [ -n "${GITHUB_ACTIONS:-}" ] || smoke+=(--no-audio)
-STRISO_LIVE_HOME="$home" "$exe" "${smoke[@]}"
+STRISO_LIVE_HOME="$home" env -u STRISO_AUDIO_LIB "$exe" "${smoke[@]}"
 cat "$home/logs/striso-live.log"
 grep -q 'smoke: ok' "$home/logs/striso-live.log" || { echo "no 'smoke: ok' in the log: it quit early" >&2; exit 1; }
 if [ -n "${GITHUB_ACTIONS:-}" ]; then

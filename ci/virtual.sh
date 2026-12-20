@@ -60,16 +60,16 @@ if [ "$os" = windows ]; then lib="$(cygpath -m "$lib")"; fi
 export STRISO_VIRTUAL_LIB="$lib"
 firmware_source "$(jq -r .commit "$manifest")"
 [ -n "${STRISO_FW_DIR:-}" ] || { echo "ci: no firmware source at the zip's commit" >&2; exit 1; }
-# the native audio library (Virtual's sound tests play into its null backend)
+# the native audio library's test build (Virtual's sound tests play into its null backend)
 case "$os" in
 windows)
   cmake -S native/striso_audio -B build/striso_audio
   cmake --build build/striso_audio --config Release -j "$jobs"
-  export STRISO_AUDIO_LIB="$PWD/build/striso_audio/Release/striso_audio.dll"
+  export STRISO_AUDIO_LIB="$PWD/build/striso_audio/Release/striso_audio_testing.dll"
   ;;
 macos)
   sh native/striso_audio/build_macos.sh
-  export STRISO_AUDIO_LIB="$PWD/native/striso_audio/build/macos/libstriso_audio.dylib"
+  export STRISO_AUDIO_LIB="$PWD/native/striso_audio/build/macos/libstriso_audio_testing.dylib"
   ;;
 esac
 rustup toolchain install # (the pinned one, rust-toolchain.toml)

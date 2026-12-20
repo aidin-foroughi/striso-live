@@ -353,9 +353,10 @@ fn native_init_and_list_the_system_inputs_opens_nothing() {
 #[test]
 fn native_a_sink_that_takes_nothing_waits_then_goes_once_it_drains_past_the_wait_lost_never_cut() {
 	let Some((_g, m)) = native() else { return };
+	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(m.test_sink_address(), 0, 0);
-	m.test_sink_read();
+	m.set_sinks(mt.sink_address(), 0, 0);
+	mt.sink_read();
 	// the test sink holds 64 KB, all or none: fill it
 	let note = [0x90, 60, 100];
 	for _ in 0..16384 {
@@ -373,28 +374,30 @@ fn native_a_sink_that_takes_nothing_waits_then_goes_once_it_drains_past_the_wait
 	let drain = std::thread::spawn(move || {
 		let l = StrisoAudioLib::load(Some(&path)).expect("the library");
 		let m2 = NativeMidiBackend::of(&Rc::new(l)).expect("MIDI");
+		let t2 = m2.testing().expect("the test build");
 		tx.send(()).expect("ready");
 		std::thread::sleep(Duration::from_millis(50));
-		m2.test_sink_read();
+		t2.sink_read();
 	});
 	rx.recv().expect("ready");
 	m.inject("rust-full", &[0x80, 60, 0]);
 	assert_eq!(m.sink_lost(), lost0 + 1, "taken once the board had room");
 	drain.join().expect("the drain");
-	assert_eq!(m.test_sink_read(), [0x08, 0x80, 60, 0]);
+	assert_eq!(mt.sink_read(), [0x08, 0x80, 60, 0]);
 	m.set_sinks(0, 0, 0);
 }
 
 #[test]
 fn native_inject_without_a_device_exact_packets_to_the_sink_the_monitor_the_virtual_device() {
 	let Some((_g, m)) = native() else { return };
+	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(m.test_sink_address(), 0, 0);
-	m.test_sink_read();
+	m.set_sinks(mt.sink_address(), 0, 0);
+	mt.sink_read();
 	m.events();
 	let n = m.inject("rust-test", &[0x90, 60, 100, 0xF8, 62, 0, 0xF0, 1, 2, 0xF7, 0xC3, 5, 0xFE]);
 	assert_eq!(n, 3);
-	assert_eq!(m.test_sink_read(), [0x09, 0x90, 60, 100, 0x09, 0x90, 62, 0, 0x0C, 0xC3, 5, 0]);
+	assert_eq!(mt.sink_read(), [0x09, 0x90, 60, 100, 0x09, 0x90, 62, 0, 0x0C, 0xC3, 5, 0]);
 	let d = m.devices().into_iter().find(|d| d.id == "rust-test").expect("the virtual device");
 	assert!(d.is_virtual);
 	assert!(d.open);
@@ -415,7 +418,7 @@ fn native_inject_without_a_device_exact_packets_to_the_sink_the_monitor_the_virt
 	// with no sink: not delivered
 	m.set_sinks(0, 0, 0);
 	m.inject("rust-test", &[0xB0, 1, 2]);
-	assert!(m.test_sink_read().is_empty());
+	assert!(mt.sink_read().is_empty());
 	m.close("rust-test");
 	assert!(!m.devices().iter().any(|d| d.id == "rust-test"));
 }
@@ -423,14 +426,15 @@ fn native_inject_without_a_device_exact_packets_to_the_sink_the_monitor_the_virt
 #[test]
 fn native_midi_2_0_ump_words_untouched_to_the_ump_sink_the_input_is_midi_2_0_bytes_stay_on_the_byte_sink() {
 	let Some((_g, m)) = native() else { return };
+	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(m.test_sink_address(), m.test_ump_sink_address(), 0);
-	m.test_sink_read();
-	m.test_ump_sink_read();
+	m.set_sinks(mt.sink_address(), mt.ump_sink_address(), 0);
+	mt.sink_read();
+	mt.ump_sink_read();
 	const WORDS: [u32; 7] = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x00000000, 0x40813E00, 0x50000000];
 	assert_eq!(m.inject_ump("rust-ump", &WORDS), 4, "4 packets");
-	assert_eq!(m.test_ump_sink_read(), WORDS);
-	assert!(m.test_sink_read().is_empty(), "no translation to MIDI 1.0");
+	assert_eq!(mt.ump_sink_read(), WORDS);
+	assert!(mt.sink_read().is_empty(), "no translation to MIDI 1.0");
 	let d = m.devices().into_iter().find(|d| d.id == "rust-ump").expect("the device");
 	assert!(d.midi2());
 	assert_eq!(d.messages, 4);
@@ -440,8 +444,8 @@ fn native_midi_2_0_ump_words_untouched_to_the_ump_sink_the_input_is_midi_2_0_byt
 	assert!(inputs.status("rust-ump").unwrap().midi2);
 	inputs.stop();
 	m.inject("rust-bytes", &[0x90, 60, 100]);
-	assert!(m.test_ump_sink_read().is_empty());
-	assert_eq!(m.test_sink_read(), [0x09, 0x90, 60, 100]);
+	assert!(mt.ump_sink_read().is_empty());
+	assert_eq!(mt.sink_read(), [0x09, 0x90, 60, 100]);
 	m.close("rust-ump");
 	m.close("rust-bytes");
 	m.set_sinks(0, 0, 0);
@@ -450,23 +454,24 @@ fn native_midi_2_0_ump_words_untouched_to_the_ump_sink_the_input_is_midi_2_0_byt
 #[test]
 fn native_midi_2_0_through_the_system_words_untouched() {
 	let Some((_g, m)) = native() else { return };
+	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	let Some(id) = m.test_ump_source() else {
+	let Some(id) = mt.ump_source() else {
 		println!("skipped: no MIDI 2.0 source on this system: {}", m.midi2_status());
 		return;
 	};
 	m.refresh();
 	let d = m.devices().into_iter().find(|d| d.id == id).expect("the source's input");
 	assert!(d.midi2(), "{d}");
-	m.set_sinks(0, m.test_ump_sink_address(), 0);
-	m.test_ump_sink_read();
+	m.set_sinks(0, mt.ump_sink_address(), 0);
+	mt.ump_sink_read();
 	assert_eq!(m.open(&id), MIDI_OK);
 	const WORDS: [u32; 6] = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x40813E00, 0x50000000];
-	assert_eq!(m.test_ump_send(&WORDS), 0);
+	assert_eq!(mt.ump_send(&WORDS), 0);
 	let mut got = Vec::new();
 	let t = Instant::now();
 	while got.len() < WORDS.len() && t.elapsed() < Duration::from_secs(2) {
-		got.extend(m.test_ump_sink_read());
+		got.extend(mt.ump_sink_read());
 	}
 	println!("MIDI 2.0 through {}: {} words in {} ms", d.name, got.len(), t.elapsed().as_millis());
 	assert_eq!(got, WORDS);
@@ -477,9 +482,10 @@ fn native_midi_2_0_through_the_system_words_untouched() {
 #[test]
 fn native_the_fake_parser_equals_the_native_one_on_20000_random_bytes() {
 	let Some((_g, m)) = native() else { return };
+	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(m.test_sink_address(), 0, 0);
-	m.test_sink_read();
+	m.set_sinks(mt.sink_address(), 0, 0);
+	mt.sink_read();
 	// a small fixed generator (xorshift): mostly data, some statuses of every kind, real time and sysex
 	let mut x: u32 = 7;
 	let mut next = |n: u32| {
@@ -500,7 +506,7 @@ fn native_the_fake_parser_equals_the_native_one_on_20000_random_bytes() {
 	let mut got = Vec::new();
 	for c in bytes.chunks(500) {
 		m.inject("rust-cross", c);
-		got.extend(m.test_sink_read());
+		got.extend(mt.sink_read());
 	}
 	assert!(want.len() > 1000);
 	assert_eq!(got, want);

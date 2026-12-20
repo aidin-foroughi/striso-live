@@ -228,7 +228,7 @@ Tools are enough: no Xcode). From the repository root:
 ```
 cmake -S native/striso_audio -B build/striso_audio            # Windows; macOS: sh native/striso_audio/build_macos.sh --selftest
 cmake --build build/striso_audio --config Release -j 4
-cargo test --workspace --release -j 4                         # the crates, the controller, the screens (STRISO_AUDIO_LIB: the native library)
+cargo test --workspace --release -j 4                         # the crates, the controller, the screens (STRISO_AUDIO_LIB: the native library's test build)
 cargo build --release -p striso-live                          # target/release/StrisoLive(.exe)
 tool/notices.sh                                               # target/THIRD-PARTY-NOTICES.txt (the bundle's; below)
 tool/package.sh windows-x64                                   # build/app/Striso Live/, dist/StrisoLive-<version>-windows-x64.zip and .msi
@@ -291,8 +291,10 @@ would), a smoke run. The workspace:
   time through its C API).
 - `crates/striso-audio`: Through PC, Record, Virtual's output and the MIDI inputs, over the native
   library `native/striso_audio` (C: the passthrough with its drift servo and resampler, the WAV
-  writer, the `sa_*` API, the self-test) on ioquay (`native/striso_audio/third_party/ioquay`:
-  Sorbet AI's native audio and MIDI library, a submodule pinned by commit). A native library
+  writer, the `sa_*` API) on ioquay (`native/striso_audio/third_party/ioquay`: Sorbet AI's native
+  audio and MIDI library, a submodule pinned by commit). The app ships `striso_audio`; the tests,
+  `striso_audio_check` and the install gate use its test build, `striso_audio_testing` (the same
+  with the self-test and what tests drive, `include/striso_audio_test.h`, on ioquay's test build). A native library
   because no Rust crate does WASAPI exclusive and Core Audio duplex today, and the audio stays off
   the UI thread.
 - `crates/striso-bench`: the bench (below). `crates/live-gen`: the design tokens

@@ -7,7 +7,9 @@ backend (no device is opened). Run before installing any build:
 
 The reference is the last build the user approved by ear (the release); both need the device tap
 (sa_probe tap 2: every gain applied, before the conversion to the device's format) and
-sa_test_input. Each build runs in its own process, once per scenario:
+sa_test_input: a build's test library, striso_audio_testing (the shipped striso_audio has no test
+functions; builds before that split had them in striso_audio itself). Each build runs in its own
+process, once per scenario:
 
 (The 1.3.0 official build has no sa_test_input, so it cannot be the reference. The reference is
 the installed fdf0dca build, which passed this gate against 1.3.0 itself: the chain of trust from

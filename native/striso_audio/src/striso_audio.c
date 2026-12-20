@@ -14,9 +14,16 @@
  * The callbacks never lock, allocate, log or touch the disk: they use atomics and lock-free
  * single-producer queues only. The caller's threads only take the request lock for a few
  * copies, which the callbacks never take.
+ *
+ * The test build (striso_audio_testing, SA_TESTING, on ioquay's test build) adds
+ * striso_audio_test.h: its parts here are the #ifdef SA_TESTING blocks.
  */
 #include "striso_audio.h"
 #include "ioquay.h"
+#ifdef SA_TESTING
+#include "ioquay_test.h"
+#include "striso_audio_test.h"
+#endif
 #include "sa_core.h"
 #include "sa_platform.h"
 
@@ -102,7 +109,10 @@ static struct {
     volatile uint32_t cb_enter, cb_exit;
     volatile uint32_t cap_callbacks, play_callbacks;
     volatile uint32_t gain_bits, lvl_l, lvl_r, rec_dropped;
+#ifdef SA_TESTING
     volatile uint32_t vol_test_bits; /* sa_test_output_volume, float; < 0 off */
+    float vol_test_applied;          /* control thread: the test volume the output has (< 0 none) */
+#endif
     float peak_l, peak_r;            /* capture callback's meter state */
 
     /* published (under lock) */
@@ -687,6 +697,15 @@ static void open_capture(void) {
     G.cap_error = SA_OK;
 }
 
+#ifdef SA_TESTING
+/* the test system volume the output plays at: sa_test_output_volume's, on the null backend, for an
+ * output asked exclusive; < 0 none */
+static float test_volume(void) {
+    const float tv = ioq_ldf(&G.vol_test_bits);
+    return G.backend == SA_BACKEND_NULL && (G.cur.exclusive & SA_EXCLUSIVE_OUTPUT) && tv >= 0 ? tv : -1.0f;
+}
+#endif
+
 static void open_playback(void) {
     ioq_device d;
     memset(&d, 0, sizeof(d));
@@ -711,13 +730,17 @@ static void open_playback(void) {
     c.channels = 2;
     c.whole_buffers = 1;
     c.paused = 1; /* (the passthrough is set up before the first callback: it sees the output's pre-roll) */
-    const float tv = ioq_ldf(&G.vol_test_bits);
-    if (G.backend == SA_BACKEND_NULL && (G.cur.exclusive & SA_EXCLUSIVE_OUTPUT) && tv >= 0) {
-        c.test_volume_on = 1;
-        c.test_volume = tv;
-    }
     ioq_callbacks cb = {playback_cb, playback_post, NULL, NULL};
+#ifdef SA_TESTING
+    ioq_test_stream t;
+    memset(&t, 0, sizeof(t));
+    G.vol_test_applied = test_volume();
+    t.volume_on = G.vol_test_applied >= 0;
+    t.volume = G.vol_test_applied;
+    ioq_stream* s = ioq_test_stream_open(&c, &cb, &t);
+#else
     ioq_stream* s = ioq_stream_open(&c, &cb);
+#endif
     ioq_stream_status st;
     memset(&st, 0, sizeof(st));
     if (s) ioq_stream_status_get(s, &st);
@@ -1046,11 +1069,16 @@ static void control_main(void* arg) {
         }
         rec_service();
         if (G.play) ioq_stream_measure(G.play, (int32_t)ioq_ld(&P.on));
-        if (G.play && G.backend == SA_BACKEND_NULL && (G.cur.exclusive & SA_EXCLUSIVE_OUTPUT)) {
-            /* tests: an output asked exclusive plays at sa_test_output_volume's system volume */
-            const float tv = ioq_ldf(&G.vol_test_bits);
-            ioq_stream_test_volume(G.play, tv >= 0, tv);
+#ifdef SA_TESTING
+        if (G.play) {
+            /* an output asked exclusive plays at sa_test_output_volume's system volume: told when it changes */
+            const float tv = test_volume();
+            if (tv != G.vol_test_applied) {
+                ioq_test_stream_volume(G.play, tv >= 0, tv);
+                G.vol_test_applied = tv;
+            }
         }
+#endif
         drain_events();
         publish();
         ioq_sleep_ms(G.cap_open ? 10 : 25);
@@ -1071,10 +1099,14 @@ SA_API int32_t sa_sizeof_event(void) { return (int32_t)sizeof(sa_event); }
 
 SA_API int32_t sa_init(int32_t backend) {
     if (G.inited) return SA_OK;
+#ifdef SA_TESTING
     const uint32_t vol_test = G.vol_test_bits;
+#endif
     memset(&G, 0, sizeof(G));
+#ifdef SA_TESTING
     G.vol_test_bits = vol_test;
     if (G.vol_test_bits == 0) ioq_stf(&G.vol_test_bits, -1.0f);
+#endif
     G.backend = backend == SA_BACKEND_NULL ? SA_BACKEND_NULL : SA_BACKEND_SYSTEM;
     G.t0_us = (uint64_t)ioq_clock_us();
     ioq_stf(&G.gain_bits, 0.5f);
@@ -1088,7 +1120,9 @@ SA_API int32_t sa_init(int32_t backend) {
         ioq_st(&G.quit, 1);
         sa_thread_join(G.thread);
         memset(&G, 0, sizeof(G));
+#ifdef SA_TESTING
         ioq_stf(&G.vol_test_bits, -1.0f);
+#endif
         return SA_ERR_NO_CONTEXT;
     }
     G.inited = 1;
@@ -1204,12 +1238,6 @@ SA_API int32_t sa_get_events(uint32_t after_seq, sa_event* out, int32_t max) {
     return n;
 }
 
-SA_API void sa_test_jitter(int32_t max_late_us, int32_t every_n, int32_t output) { ioq_test_jitter(max_late_us, every_n, output); }
-
-SA_API void sa_test_output_volume(float volume) { ioq_stf(&G.vol_test_bits, volume); }
-
-SA_API void sa_test_input(float hz, float amplitude) { ioq_test_input(hz > 0 ? hz : 0.0f, amplitude); }
-
 SA_API int32_t sa_documents_dir(char* out, int32_t size) {
     if (!out || size <= 0) return 0;
     return sa_documents_dir_impl(out, size);
@@ -1299,3 +1327,13 @@ SA_API int32_t sa_output_busy(const char* output) {
 
 /* the self-test reaches into the state above (null-backend session) */
 int sa_internal_inited(void) { return G.inited; }
+
+/* ------------------------------------------------------------------------ the test build */
+
+#ifdef SA_TESTING
+SA_API void sa_test_late_buffers(int32_t late_us, int32_t every_n, int32_t output) { ioq_test_late_buffers(late_us, every_n, output); }
+
+SA_API void sa_test_output_volume(float volume) { ioq_stf(&G.vol_test_bits, volume); }
+
+SA_API void sa_test_input(float hz, float amplitude) { ioq_test_input(hz > 0 ? hz : 0.0f, amplitude); }
+#endif

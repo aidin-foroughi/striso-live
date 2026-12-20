@@ -10,7 +10,7 @@
  *                                               reaches the sink (channel messages only)
  * Exit code: number of self-test failures, or 1 when a check fails.
  */
-#include "striso_audio.h"
+#include "striso_audio_test.h"
 #include "ioquay_midi.h"
 
 #include <math.h>

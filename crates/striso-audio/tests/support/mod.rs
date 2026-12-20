@@ -15,23 +15,37 @@ pub fn root() -> PathBuf {
 	Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository")
 }
 
-/// Where a development build of the library is.
+/// The library's file name: the one the app ships (striso_audio), or its test build
+/// (striso_audio_testing)
+pub fn file_name(stem: &str) -> String {
+	if cfg!(windows) {
+		format!("{stem}.dll")
+	} else if cfg!(target_os = "macos") {
+		format!("lib{stem}.dylib")
+	} else {
+		format!("lib{stem}.so")
+	}
+}
+
+/// Where a development build of the library's test build is.
 fn built() -> Vec<PathBuf> {
 	let r = root();
-	if cfg!(windows) {
-		vec![r.join("build/striso_audio/Release/striso_audio.dll")]
+	let dir = if cfg!(windows) {
+		r.join("build/striso_audio/Release")
 	} else if cfg!(target_os = "macos") {
-		vec![r.join("native/striso_audio/build/macos/libstriso_audio.dylib")]
+		r.join("native/striso_audio/build/macos")
 	} else {
-		vec![r.join("build/striso_audio/libstriso_audio.so")]
-	}
+		r.join("build/striso_audio")
+	};
+	vec![dir.join(file_name("striso_audio_testing"))]
 }
 
 static BUILD: Mutex<()> = Mutex::new(());
 
-/// The native library: STRISO_AUDIO_LIB, else a development build, else built now (cmake at
-/// -j 4; macOS: native/striso_audio/build_macos.sh). None (the test skips, saying why) when it
-/// cannot be had. It runs on miniaudio's null backend in the tests: no real device is opened.
+/// The native library's test build (striso_audio_testing): STRISO_AUDIO_LIB, else a development
+/// build, else built now (cmake at -j 4; macOS: native/striso_audio/build_macos.sh). None (the test
+/// skips, saying why) when it cannot be had. It runs on miniaudio's null backend in the tests: no
+/// real device is opened. The library the app ships is beside it (shipped_lib).
 pub fn lib() -> Option<String> {
 	if let Ok(p) = std::env::var("STRISO_AUDIO_LIB")
 		&& !p.is_empty()
@@ -62,6 +76,14 @@ pub fn lib() -> Option<String> {
 		return None;
 	}
 	built().into_iter().find(|p| p.exists()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The library the app ships (striso_audio), beside the test build lib() found; None when it is not
+/// there.
+pub fn shipped_lib() -> Option<String> {
+	let t = PathBuf::from(lib()?);
+	let p = t.parent()?.join(file_name("striso_audio"));
+	p.exists().then(|| p.to_string_lossy().into_owned())
 }
 
 /// A fresh scratch folder (removed by the caller).

@@ -237,8 +237,6 @@ pub struct StrisoAudioLib {
 	pub silence_guard: unsafe extern "C" fn(i32),
 	pub output_busy: unsafe extern "C" fn(*const c_char) -> i32,
 	pub get_events: unsafe extern "C" fn(u32, *mut SaEvent, i32) -> i32,
-	pub test_jitter: unsafe extern "C" fn(i32, i32, i32),
-	pub test_output_volume: unsafe extern "C" fn(f32),
 	pub init: unsafe extern "C" fn(i32) -> i32,
 	pub shutdown: unsafe extern "C" fn(),
 	pub enumerate: unsafe extern "C" fn(),
@@ -253,7 +251,17 @@ pub struct StrisoAudioLib {
 	pub request_mic: unsafe extern "C" fn(),
 	/// sa_set_source: 0, or SA_ERR_BUSY (the output callback still in the previous source).
 	pub set_source: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
-	pub selftest: unsafe extern "C" fn(*const c_char, *mut c_char, i32) -> i32,
+}
+
+/// Tests: the test build of the library (striso_audio_testing: striso_audio_test.h), what the tests
+/// drive and the self-test. The library the app ships has none of it (StrisoAudioLib::testing is
+/// Err).
+pub struct StrisoAudioTesting<'a> {
+	_lib: &'a StrisoAudioLib,
+	late_buffers: unsafe extern "C" fn(i32, i32, i32),
+	output_volume: unsafe extern "C" fn(f32),
+	input: unsafe extern "C" fn(f32, f32),
+	selftest: unsafe extern "C" fn(*const c_char, *mut c_char, i32) -> i32,
 }
 
 impl StrisoAudioLib {
@@ -276,8 +284,6 @@ impl StrisoAudioLib {
 			silence_guard: sym!(lib, "sa_silence_guard"),
 			output_busy: sym!(lib, "sa_output_busy"),
 			get_events: sym!(lib, "sa_get_events"),
-			test_jitter: sym!(lib, "sa_test_jitter"),
-			test_output_volume: sym!(lib, "sa_test_output_volume"),
 			init: sym!(lib, "sa_init"),
 			shutdown: sym!(lib, "sa_shutdown"),
 			enumerate: sym!(lib, "sa_enumerate"),
@@ -291,7 +297,6 @@ impl StrisoAudioLib {
 			documents_dir: sym!(lib, "sa_documents_dir"),
 			request_mic: sym!(lib, "sa_request_mic"),
 			set_source: sym!(lib, "sa_set_source"),
-			selftest: sym!(lib, "sa_selftest"),
 			lib,
 		})
 	}
@@ -336,6 +341,23 @@ impl StrisoAudioLib {
 		unsafe { CStr::from_ptr((self.miniaudio_version)()) }.to_string_lossy().into_owned()
 	}
 
+	/// What the tests drive: Err (naming what is missing) for the library the app ships.
+	pub fn testing(&self) -> Result<StrisoAudioTesting<'_>, String> {
+		let lib = &self.lib;
+		let t = || -> Result<StrisoAudioTesting<'_>, String> {
+			Ok(StrisoAudioTesting {
+				_lib: self,
+				late_buffers: sym!(lib, "sa_test_late_buffers"),
+				output_volume: sym!(lib, "sa_test_output_volume"),
+				input: sym!(lib, "sa_test_input"),
+				selftest: sym!(lib, "sa_selftest"),
+			})
+		};
+		t().map_err(|e| format!("{e} (the library's test build, striso_audio_testing, has it)"))
+	}
+}
+
+impl StrisoAudioTesting<'_> {
 	/// Runs the native self-test (null backend; no real device). Returns (failures, report).
 	pub fn run_selftest(&self, dir: &str) -> (i32, String) {
 		let d = c_string(dir);
@@ -343,6 +365,26 @@ impl StrisoAudioLib {
 		// SAFETY: dir is NUL-terminated; the report buffer is as large as said
 		let n = unsafe { (self.selftest)(d.as_ptr(), buf.as_mut_ptr().cast(), buf.len() as i32) };
 		(n, c_str(&buf))
+	}
+
+	/// The null backend: every every_n-th buffer of the input (and with output, of the output)
+	/// late_us late, the whole buffer (sa_test_late_buffers); 0 off.
+	pub fn late_buffers(&self, late_us: i32, every_n: i32, output: bool) {
+		// SAFETY: a plain C call
+		unsafe { (self.late_buffers)(late_us, every_n, output as i32) }
+	}
+
+	/// The null backend: an output asked exclusive plays as an exclusive one whose system volume
+	/// is `volume` (sa_test_output_volume); negative: off.
+	pub fn output_volume(&self, volume: f64) {
+		// SAFETY: a plain C call
+		unsafe { (self.output_volume)(volume as f32) }
+	}
+
+	/// The null backend: the input a sine of hz at amplitude (sa_test_input); hz 0: silence.
+	pub fn input(&self, hz: f32, amplitude: f32) {
+		// SAFETY: a plain C call
+		unsafe { (self.input)(hz, amplitude) }
 	}
 }
 
@@ -486,19 +528,6 @@ impl NativeAudioBackend {
 			}
 		}
 		out
-	}
-
-	/// Tests on the null backend: late callbacks (see sa_test_jitter).
-	pub fn test_jitter(&self, max_late_us: i32, every_n: i32, output: bool) {
-		// SAFETY: a plain C call
-		unsafe { (self.l.test_jitter)(max_late_us, every_n, output as i32) }
-	}
-
-	/// Tests on the null backend: an output asked exclusive plays as an exclusive one whose system
-	/// volume is `volume` (see sa_test_output_volume); negative: off.
-	pub fn test_output_volume(&self, volume: f64) {
-		// SAFETY: a plain C call
-		unsafe { (self.l.test_output_volume)(volume as f32) }
 	}
 }
 
