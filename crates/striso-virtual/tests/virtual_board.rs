@@ -19,6 +19,7 @@ use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
 use striso_proto::rt::Rt;
 use striso_proto::save_touch::{SaveTouchOptions, save_touch};
 use striso_proto::tuning::{TuningInfo, quarter_tone_label};
+use striso_proto::voice_keys::VoiceKeyState;
 use striso_proto::{Transport, UsbErrorCode, WRITE_TIMEOUT, client::StrisoClient};
 use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport, VirtualPlayer};
 use support::{TempDir, boot, connect, run, sleep, until10};
@@ -465,7 +466,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		assert_eq!(a.engine.as_deref(), Some(id.as_str()));
 		sleep(&rt, 30).await;
 		let vk = c.get_voice_keys().await.expect("the voice keys");
-		assert_eq!(vk.get(14).expect("key 14").state, "ok");
+		assert_eq!(vk.get(14).expect("key 14").state, VoiceKeyState::Ok);
 		assert!(vk.get(14).expect("key 14").colour.is_some_and(|c| c != 0), "its own colour, from its descriptor");
 		let short: String = id.chars().take(8).collect();
 		assert!(vk.edits.iter().any(|e| e.to_string() == format!("a set sGv14a {short}")));
@@ -484,14 +485,14 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		let c = connect(&rt, &b).await;
 		let after = c.get_voice_keys().await.expect("the voice keys");
 		assert_eq!(after.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
-		assert_eq!(after.get(14).expect("key 14").state, "ok");
+		assert_eq!(after.get(14).expect("key 14").state, VoiceKeyState::Ok);
 		assert!(after.saved(), "nothing left to write");
 		c.disconnect().await;
 		// the same settings, without the module (empty slots): the key is missing (no other engine on it)
 		let b2 = realtime(BoardOptions { flash: Some(b.flash()), empty_slots: true, ..Default::default() });
 		let c2 = connect(&rt, &b2).await;
 		let bare = c2.get_voice_keys().await.expect("the voice keys");
-		assert_eq!(bare.get(14).expect("key 14").state, "missing");
+		assert_eq!(bare.get(14).expect("key 14").state, VoiceKeyState::Missing);
 		assert_eq!(bare.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
 		assert!(c2.get_settings_layout().await.expect("the layout").get(14).is_none());
 		assert!(c2.press_settings_key(14).await.is_some_and(|r| !r.ok));

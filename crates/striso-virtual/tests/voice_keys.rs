@@ -32,7 +32,7 @@ fn voice_keys_on_the_virtual_board_put_on_a_key_clear_it_its_factory_engine_refu
 		let vk1 = c.get_voice_keys().await.expect("the voice keys");
 		assert_eq!(vk1.get(free).expect("the key").engine.as_deref(), Some("modal"));
 		assert!(vk1.get(free).expect("the key").plays());
-		let edits: Vec<String> = vk1.edits.iter().map(|e| e.key.clone()).collect();
+		let edits: Vec<String> = vk1.edits.iter().map(|e| e.key().to_string()).collect();
 		for k in [format!("sGv{free}a"), format!("sGv{free}p")] {
 			assert!(edits.contains(&k), "{k} in {edits:?}");
 		}

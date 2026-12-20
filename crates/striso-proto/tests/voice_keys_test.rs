@@ -31,7 +31,7 @@ fn stca_as_the_firmware_writes_it_the_keys_their_states_the_edits() {
 	let vk = parse_voice_keys(&FIRMWARE_STCA).unwrap();
 	assert_eq!(vk.slots.len(), 12);
 	let k12 = vk.get(12).unwrap();
-	assert_eq!(k12.state, "ok");
+	assert_eq!(k12.state, VoiceKeyState::Ok);
 	assert!(k12.plays());
 	assert_eq!(k12.colour, Some(0x400000));
 	assert_eq!(k12.engine.as_deref(), Some("bowed"));

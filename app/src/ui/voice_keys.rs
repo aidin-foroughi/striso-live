@@ -5,7 +5,7 @@
 //!   - "Put on key…": an engine's right click in Play: the voice keys, free ones first.
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Pixels, Point, Window, anchored, deferred, div, px};
-use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY, VoiceKeySlot, VoiceKeys};
+use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY, VoiceKeySlot, VoiceKeyState, VoiceKeys};
 
 use super::controls::{BtnKind, MenuItem, micro, shadow};
 use super::{Screen, act};
@@ -20,10 +20,10 @@ fn label(engine: &str) -> String {
 /// One line about what a voice key does now.
 pub fn voice_key_status(s: &VoiceKeySlot) -> String {
 	let e = || label(s.engine.as_deref().unwrap_or(""));
-	match s.state.as_str() {
-		"ok" => format!("Plays {}{}.", e(), s.preset.as_ref().map_or(String::new(), |p| format!(", from {p}"))),
-		"preset" => format!("{} has no preset {}: the key starts on its first.", e(), s.preset.clone().unwrap_or_default()),
-		"missing" => format!("{} isn’t loaded. The key stays dark until it is.", e()),
+	match s.state {
+		VoiceKeyState::Ok => format!("Plays {}{}.", e(), s.preset.as_ref().map_or(String::new(), |p| format!(", from {p}"))),
+		VoiceKeyState::Preset => format!("{} has no preset {}: the key starts on its first.", e(), s.preset.clone().unwrap_or_default()),
+		VoiceKeyState::Missing => format!("{} isn’t loaded. The key stays dark until it is.", e()),
 		// a factory key whose engine module isn't installed: the board names the engine, plays none
 		_ if s.engine.is_some() => format!("{} isn’t installed on the Striso. The key stays dark until it is.", e()),
 		_ => "No voice on this key.".into(),

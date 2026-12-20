@@ -604,7 +604,7 @@ fn voice_keys_a_free_key_gets_an_engine_and_a_preset_a_key_back_to_its_factory_e
 	let c = ctl.clone();
 	assert!(r.run(5000, async move { c.put_on_key(free, second.index).await }));
 	assert_eq!(ctl.st().voice_keys.get(free).unwrap().preset, second.preset);
-	let edits: Vec<String> = ctl.st().voice_keys.edits.iter().map(|e| e.key.clone()).collect();
+	let edits: Vec<String> = ctl.st().voice_keys.edits.iter().map(|e| e.key().to_string()).collect();
 	for k in [format!("sGv{free}a"), format!("sGv{free}p")] {
 		assert!(edits.contains(&k), "{k} in {edits:?}");
 	}
