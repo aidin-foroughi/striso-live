@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use crate::backend::{AudioBackend, AudioConfig, AudioDevice, AudioEvent, AudioStatus, AudioTransport, DevState, RecState};
 
-const API_VERSION: i32 = 3;
+const API_VERSION: i32 = 4;
 
 /// sa_device
 #[repr(C)]
@@ -37,7 +37,6 @@ pub struct SaEvent {
 	pub a: i32,
 	pub b: i32,
 	pub c: i32,
-	pub reserved: i32,
 }
 
 /// sa_status
@@ -49,6 +48,10 @@ pub struct SaStatus {
 	pub backend: i32,
 	pub config_gen: u32,
 	pub devices_gen: u32,
+	pub now_lo: u32,
+	pub now_hi: u32,
+	pub event_seq: u32,
+	pub events_lost: u32,
 
 	pub capture_state: i32,
 	pub capture_error: i32,
@@ -56,9 +59,22 @@ pub struct SaStatus {
 	pub capture_rate: i32,
 	pub capture_channels: i32,
 	pub capture_period: i32,
+	pub capture_buffer: i32,
 	pub capture_exclusive: i32,
+	pub capture_excl_result: i32,
 	pub capture_bits: i32,
+	pub capture_dev_min: i32,
+	pub capture_dev_default: i32,
+	pub capture_stream_latency: i32,
 	pub capture_callbacks: u32,
+	pub cap_nominal_us: u32,
+	pub cap_max_gap_us: u32,
+	pub cap_recent_gap_us: u32,
+	pub cap_burst: u32,
+	pub cap_burst_max: u32,
+	pub cap_discontinuities: u32,
+	pub rt_capture: i32,
+	pub mic_permission: i32,
 
 	pub playback_state: i32,
 	pub playback_error: i32,
@@ -66,21 +82,44 @@ pub struct SaStatus {
 	pub playback_rate: i32,
 	pub playback_period: i32,
 	pub playback_periods: i32,
+	pub playback_buffer: i32,
+	pub playback_exclusive: i32,
+	pub playback_excl_result: i32,
+	pub playback_dev_min: i32,
+	pub playback_dev_default: i32,
+	pub playback_stream_latency: i32,
+	pub playback_transport: i32,
+	pub playback_clock: i32,
+	pub playback_volume: f32,
 	pub playback_callbacks: u32,
+	pub play_nominal_us: u32,
+	pub play_max_gap_us: u32,
+	pub play_recent_gap_us: u32,
+	pub play_burst: u32,
+	pub play_burst_max: u32,
+	pub rt_playback: i32,
 
 	pub level_l: f32,
 	pub level_r: f32,
 	pub level_out: f32,
 	pub gain: f32,
-
+	pub streaming: i32,
 	pub latency_ms: f32,
+	pub in_ms: f32,
 	pub ring_ms: f32,
+	pub out_ms: f32,
 	pub target_ms: f32,
+	pub margin_ms: f32,
 	pub drift_ppm: f32,
+
 	pub underruns: u32,
 	pub overruns: u32,
 	pub resyncs: u32,
-	pub streaming: i32,
+	pub in_late: u32,
+	pub out_late: u32,
+	pub out_glitches: u32,
+	pub servo_limits: u32,
+	pub retargets: u32,
 
 	pub record_state: i32,
 	pub record_error: i32,
@@ -88,67 +127,21 @@ pub struct SaStatus {
 	pub record_frames: u32,
 	pub record_dropped: u32,
 
-	pub mic_permission: i32,
-	pub playback_exclusive: i32,
-	pub reserved: [u32; 3],
-
-	// API 2
-	pub capture_buffer: i32,
-	pub capture_dev_min: i32,
-	pub capture_dev_default: i32,
-	pub capture_stream_latency: i32,
-	pub capture_excl_result: i32,
-	pub playback_buffer: i32,
-	pub playback_dev_min: i32,
-	pub playback_dev_default: i32,
-	pub playback_stream_latency: i32,
-	pub playback_excl_result: i32,
-	pub playback_transport: i32,
-	pub in_ms: f32,
-	pub out_ms: f32,
-	pub margin_ms: f32,
-	pub in_late: u32,
-	pub out_late: u32,
-	pub out_glitches: u32,
-	pub servo_limits: u32,
-	pub retargets: u32,
-	pub events_lost: u32,
-	pub cap_nominal_us: u32,
-	pub cap_max_gap_us: u32,
-	pub cap_recent_gap_us: u32,
-	pub cap_burst: u32,
-	pub cap_burst_max: u32,
-	pub play_nominal_us: u32,
-	pub play_max_gap_us: u32,
-	pub play_recent_gap_us: u32,
-	pub play_burst: u32,
-	pub play_burst_max: u32,
-	pub now_lo: u32,
-	pub now_hi: u32,
-	pub event_seq: u32,
-	pub rt_capture: i32,
-	pub rt_playback: i32,
 	pub rt_control: i32,
 	pub timer_1ms: i32,
 	pub power_throttling_off: i32,
-	pub reserved2: [u32; 4],
 
-	// API 3
-	pub cap_discontinuities: u32,
-	pub silence_violations: u32,
-	pub probe_lost: u32,
 	pub probe_on: i32,
+	pub probe_lost: u32,
+	pub silence_guard: i32,
+	pub silence_violations: u32,
 	pub cpu_capture_us: u32,
 	pub cpu_playback_us: u32,
 	pub busy_capture_us: u32,
 	pub busy_playback_us: u32,
-	pub playback_clock: i32,
-	pub silence_guard: i32,
-	pub playback_volume: f32,
-	pub reserved3: [u32; 1],
 }
 
-/// sa_mark (API 3): a timing mark of a device callback (see striso_audio.h).
+/// sa_mark: a timing mark of a device callback (see striso_audio.h).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct SaMark {
@@ -161,7 +154,7 @@ pub struct SaMark {
 	pub dev_pos: i64,
 	pub dev_us: i64,
 	pub busy_us: i32,
-	pub reserved: i32,
+	pub pad: i32,
 }
 
 /// The directory of this executable.
@@ -449,7 +442,7 @@ impl NativeAudioBackend {
 		&self.l
 	}
 
-	// ---- measurements (API 3; the bench, never the app) ----
+	// ---- measurements (the bench, never the app) ----
 
 	/// The library's clock (us): QueryPerformanceCounter on Windows, mach_absolute_time on macOS.
 	pub fn clock_us(&self) -> i64 {

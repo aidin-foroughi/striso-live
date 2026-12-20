@@ -126,7 +126,7 @@ static struct {
     uint64_t ev_last_t;
 } G;
 
-/* ======================================================================== measurements (API 3)
+/* ======================================================================== measurements
  *
  * sa_probe: the callbacks record timing marks (one queue per device thread) and copy the input as
  * it arrives, the output before its gain and the output as the device gets it (every gain applied,
@@ -261,7 +261,6 @@ static void log_event(int32_t type, uint64_t t_us, int32_t a, int32_t b, int32_t
     e->a = a;
     e->b = b;
     e->c = c;
-    e->reserved = 0;
     mx_unlock(&G.lock);
 }
 
@@ -1245,7 +1244,7 @@ SA_API int32_t sa_documents_dir(char* out, int32_t size) {
 
 SA_API void sa_request_mic(void) { ioq_mic_request(); }
 
-/* ------------------------------------------------------------------------ measurements (API 3) */
+/* ------------------------------------------------------------------------ measurements */
 
 SA_API int64_t sa_clock_us(void) { return ioq_clock_us(); }
 SA_API int32_t sa_sizeof_mark(void) { return (int32_t)sizeof(sa_mark); }

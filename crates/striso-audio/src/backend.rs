@@ -134,7 +134,7 @@ pub struct AudioConfig {
 	pub exclusive: bool,
 	/// Windows: try the output in exclusive mode first (other programs cannot play to it meanwhile).
 	pub exclusive_output: bool,
-	/// The output alone, no input: it plays silence (measurements of the output; native API 3).
+	/// The output alone, no input: it plays silence (measurements of the output).
 	pub output_only: bool,
 }
 
@@ -311,7 +311,7 @@ pub struct AudioStatus {
 	pub record_dropped: i64,
 	pub mic_permission: i64,
 
-	// API 2: device-reported buffers and latencies, the breakdown, dropouts by cause, timing
+	// device-reported buffers and latencies, the breakdown, dropouts by cause, timing
 	pub capture_buffer: i64,
 	pub capture_dev_min: i64,
 	pub capture_dev_default: i64,
@@ -354,7 +354,7 @@ pub struct AudioStatus {
 	pub timer_1ms: bool,
 	pub power_throttling_off: bool,
 
-	// API 3: measurements (NativeAudioBackend::probe)
+	// measurements (NativeAudioBackend::probe)
 	/// Input buffers the system flagged as discontinuous (WASAPI): input-side glitches.
 	pub cap_discontinuities: i64,
 	/// Silence guard on: output samples that were not 0 (each was forced to 0).

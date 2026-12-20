@@ -741,7 +741,7 @@ static void test_session(const char* dir) {
         return;
     }
     sa_status s;
-    check(sa_sizeof_status() == (int32_t)sizeof(sa_status) && sizeof(sa_status) % 4 == 0 && sizeof(sa_device) == 512 + 8 * 4 && sa_sizeof_event() == (int32_t)sizeof(sa_event) && sizeof(sa_event) == 32, "struct sizes");
+    check(sa_sizeof_status() == (int32_t)sizeof(sa_status) && sizeof(sa_status) % 4 == 0 && sizeof(sa_device) == 512 + 8 * 4 && sa_sizeof_event() == (int32_t)sizeof(sa_event) && sizeof(sa_event) == 7 * 4, "struct sizes");
     if (sa_init(SA_BACKEND_NULL) != SA_OK) {
         check(0, "session: null backend init");
         return;

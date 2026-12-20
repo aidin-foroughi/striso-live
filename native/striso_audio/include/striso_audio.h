@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 /* Bumped whenever a struct or a function below changes. */
-#define SA_API_VERSION 3
+#define SA_API_VERSION 4
 
 /* sa_init backends */
 #define SA_BACKEND_SYSTEM 0 /* WASAPI on Windows, Core Audio on macOS */
@@ -66,7 +66,7 @@ extern "C" {
 /* sa_configure exclusive flags (Windows; ignored elsewhere) */
 #define SA_EXCLUSIVE_INPUT 1  /* the input alone: its own format, short periods */
 #define SA_EXCLUSIVE_OUTPUT 2 /* the output alone: lowest latency; other programs cannot play to it meanwhile */
-#define SA_OUTPUT_ONLY 4      /* API 3: the output alone, no input (it plays silence): measurements of the output */
+#define SA_OUTPUT_ONLY 4      /* the output alone, no input (it plays silence): measurements of the output */
 
 /* macOS microphone permission (sa_status.mic_permission); -1 elsewhere */
 #define SA_MIC_NA -1
@@ -121,7 +121,6 @@ typedef struct sa_event {
     int32_t type;            /* SA_EV_* */
     uint32_t t_lo, t_hi;     /* microseconds since sa_init */
     int32_t a, b, c;
-    int32_t reserved;
 } sa_event;
 
 /* Status, read with sa_get_status. Every field 4 bytes wide (no padding). */
@@ -134,89 +133,93 @@ typedef struct sa_status {
     int32_t backend;          /* SA_BACKEND_* */
     uint32_t config_gen;      /* generation of the last sa_configure the control thread applied */
     uint32_t devices_gen;     /* bumped after every enumeration */
+    uint32_t now_lo, now_hi;  /* the library's clock (us since sa_init), for the events' times */
+    uint32_t event_seq;       /* the newest event */
+    uint32_t events_lost;
 
+    /* the input */
     int32_t capture_state;    /* SA_DEV_* */
     int32_t capture_error;    /* SA_ERR_* */
     int32_t capture_result;   /* miniaudio's ma_result of the failure, for the log */
     int32_t capture_rate;     /* Hz */
     int32_t capture_channels;
     int32_t capture_period;   /* frames per device period */
+    int32_t capture_buffer;   /* frames the device delivers per wake-up (its buffer) */
     int32_t capture_exclusive;/* Windows: opened in exclusive mode */
+    int32_t capture_excl_result;    /* the ma_result of a failed exclusive attempt (0: none) */
     int32_t capture_bits;     /* what the device delivers: 16, 24, 32, -32 (float) */
+    int32_t capture_dev_min;  /* Windows: the device's minimum and default period (frames); 0 unknown */
+    int32_t capture_dev_default;
+    int32_t capture_stream_latency; /* frames the system reports on top of the buffer (WASAPI stream latency; Core Audio device + stream latency + safety offset) */
     uint32_t capture_callbacks;
+    uint32_t cap_nominal_us, cap_max_gap_us, cap_recent_gap_us, cap_burst, cap_burst_max; /* its bursts' timing */
+    uint32_t cap_discontinuities; /* buffers the system flagged as discontinuous (WASAPI DATA_DISCONTINUITY): input-side glitches */
+    int32_t rt_capture;       /* SA_RT_* */
+    int32_t mic_permission;   /* SA_MIC_* */
 
+    /* the output */
     int32_t playback_state;
     int32_t playback_error;
     int32_t playback_result;
     int32_t playback_rate;
     int32_t playback_period;
     int32_t playback_periods;
+    int32_t playback_buffer;
+    int32_t playback_exclusive; /* Windows: opened in exclusive mode */
+    int32_t playback_excl_result;   /* MA_BUSY (-17): another program holds the output; SA_EXCL_NO_VOLUME: its
+                                       system volume could not be read (exclusive would bypass it) */
+    int32_t playback_dev_min;
+    int32_t playback_dev_default;
+    int32_t playback_stream_latency;
+    int32_t playback_transport;     /* SA_TRANSPORT_* of the open output */
+    int32_t playback_clock;   /* 1: the output reports where it plays (Windows IAudioClock; Core Audio presentation times) */
+    float playback_volume;    /* the output volume this library applies: an exclusive output's system volume
+                                 (Windows applies it to a shared output only), 0 muted; 1 otherwise */
     uint32_t playback_callbacks;
+    uint32_t play_nominal_us, play_max_gap_us, play_recent_gap_us, play_burst, play_burst_max; /* its bursts' timing */
+    int32_t rt_playback;      /* SA_RT_* */
 
+    /* the levels and the passthrough */
     float level_l;            /* input peak, 0..1 (decaying, about 300 ms) */
     float level_r;
     float level_out;          /* output peak after the gain */
     float gain;               /* linear output gain in use */
-
-    float latency_ms;         /* buffering through the computer: input period + ring + output buffer */
-    float ring_ms;            /* the passthrough ring alone (smoothed) */
+    int32_t streaming;        /* the output is playing the input (not priming) */
+    float latency_ms;         /* buffering through the computer: in_ms + ring_ms + out_ms */
+    float in_ms;              /* the input: its buffer + what the system reports */
+    float ring_ms;            /* the passthrough ring (smoothed) */
+    float out_ms;             /* the output: its buffer + what the system reports */
     float target_ms;          /* what the ring aims at */
+    float margin_ms;          /* the target's extra margin after underruns */
     float drift_ppm;          /* rate correction the drift servo applies (input vs output clock) */
-    uint32_t underruns;       /* output ran dry (counts since the output opened) */
+    /* dropouts by cause (counts since the output opened), and what came close */
+    uint32_t underruns;       /* the output found the ring empty */
     uint32_t overruns;        /* input dropped because the ring was full */
     uint32_t resyncs;         /* the ring was too full and was cut back */
-    int32_t streaming;        /* the output is playing the input (not priming) */
+    uint32_t in_late, out_late, out_glitches, servo_limits, retargets;
 
+    /* the recording */
     int32_t record_state;     /* SA_REC_* */
     int32_t record_error;
     int32_t record_bits;      /* 16, 24 or -32 (float) */
     uint32_t record_frames;   /* frames written so far */
     uint32_t record_dropped;  /* frames lost because the disk was too slow */
 
-    int32_t mic_permission;   /* SA_MIC_* */
-    int32_t playback_exclusive; /* Windows: the output opened in exclusive mode */
-    uint32_t reserved[3];
-
-    /* API 2: what the devices report, the latency breakdown, dropouts by cause, callback timing */
-    int32_t capture_buffer;   /* frames the input device delivers per wake-up (its buffer) */
-    int32_t capture_dev_min;  /* Windows: the device's minimum and default period (frames); 0 unknown */
-    int32_t capture_dev_default;
-    int32_t capture_stream_latency; /* frames the system reports on top of the buffer (WASAPI stream latency; Core Audio device + stream latency + safety offset) */
-    int32_t capture_excl_result;    /* the ma_result of a failed exclusive attempt (0: none) */
-    int32_t playback_buffer;
-    int32_t playback_dev_min;
-    int32_t playback_dev_default;
-    int32_t playback_stream_latency;
-    int32_t playback_excl_result;   /* MA_BUSY (-17): another program holds the output; SA_EXCL_NO_VOLUME: its
-                                       system volume could not be read (exclusive would bypass it) */
-    int32_t playback_transport;     /* SA_TRANSPORT_* of the open output */
-    float in_ms, out_ms;      /* latency breakdown: input (buffer + reported), output (buffer + reported); ring_ms above */
-    float margin_ms;          /* the ring target's extra margin after underruns */
-    uint32_t in_late, out_late, out_glitches, servo_limits, retargets, events_lost;
-    uint32_t cap_nominal_us, cap_max_gap_us, cap_recent_gap_us, cap_burst, cap_burst_max;
-    uint32_t play_nominal_us, play_max_gap_us, play_recent_gap_us, play_burst, play_burst_max;
-    uint32_t now_lo, now_hi;  /* the library's clock (us since sa_init), for the events' times */
-    uint32_t event_seq;       /* the newest event */
-    int32_t rt_capture, rt_playback, rt_control; /* SA_RT_* */
+    /* this process */
+    int32_t rt_control;       /* SA_RT_* */
     int32_t timer_1ms;        /* Windows: timeBeginPeriod(1) is held */
     int32_t power_throttling_off; /* Windows: the process asked not to be throttled */
-    uint32_t reserved2[4];
 
-    /* API 3: for measurements (sa_probe) */
-    uint32_t cap_discontinuities; /* input buffers the system flagged as discontinuous (WASAPI DATA_DISCONTINUITY): input-side glitches */
-    uint32_t silence_violations;  /* sa_silence_guard on: output samples that were not 0 (each was forced to 0) */
-    uint32_t probe_lost;          /* tap frames and marks dropped because they were not read in time */
+    /* the measurements (sa_probe) */
     int32_t probe_on;
+    uint32_t probe_lost;      /* tap frames and marks dropped because they were not read in time */
+    int32_t silence_guard;
+    uint32_t silence_violations;  /* sa_silence_guard on: output samples that were not 0 (each was forced to 0) */
     uint32_t cpu_capture_us, cpu_playback_us;   /* while probing: CPU time of the device threads so far (wraps) */
     uint32_t busy_capture_us, busy_playback_us; /* while probing: time spent in this library's callbacks (wraps) */
-    int32_t playback_clock;       /* 1: the output reports where it plays (Windows IAudioClock; Core Audio presentation times) */
-    int32_t silence_guard;
-    float playback_volume;        /* the output volume this library applies: an exclusive output's system volume
-                                     (Windows applies it to a shared output only), 0 muted; 1 otherwise */
-    uint32_t reserved3[1];
 } sa_status;
 
-/* API 3: measurements. Timing marks of the device callbacks, for a host-side latency and glitch
+/* Measurements. Timing marks of the device callbacks, for a host-side latency and glitch
  * analysis (the bench, crates/striso-bench). Times are on sa_clock_us. */
 #define SA_MARK_CAP_PACKET 1 /* a buffer the input device delivered. frame: its first frame (frames since the input opened); n;
                                 dev_pos: the device's own position of that frame; dev_us: when the device captured it (0: not reported);
@@ -236,7 +239,7 @@ typedef struct sa_mark {
     int64_t dev_pos;
     int64_t dev_us;
     int32_t busy_us;
-    int32_t reserved;
+    int32_t pad;     /* (the int64s' alignment) */
 } sa_mark;
 
 /* Version of this library (SA_API_VERSION) and of miniaudio (e.g. "0.11.25"). */
@@ -299,7 +302,7 @@ SA_API int32_t sa_documents_dir(char* out, int32_t size);
  * status.mic_permission. Elsewhere does nothing. */
 SA_API void sa_request_mic(void);
 
-/* ---- API 3: measurements (the bench; the app never calls these) ---- */
+/* ---- measurements (the bench; the app never calls these) ---- */
 
 /* The library's clock in microseconds: QueryPerformanceCounter (Windows), mach_absolute_time
  * (macOS), CLOCK_MONOTONIC elsewhere. The marks' times and the devices' own timestamps are on it. */
