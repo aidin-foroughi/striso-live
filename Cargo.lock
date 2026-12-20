@@ -3138,6 +3138,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "live-core"
+version = "1.3.0"
+dependencies = [
+ "futures",
+ "regex",
+ "serde_json",
+ "striso-proto",
+]
+
+[[package]]
 name = "live-gen"
 version = "1.3.0"
 dependencies = [
@@ -5166,6 +5176,7 @@ version = "1.3.0"
 dependencies = [
  "chrono",
  "futures",
+ "live-core",
  "regex",
  "serde_json",
  "striso-audio",
@@ -5182,6 +5193,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "live-core",
  "regex",
  "serde",
  "serde_json",

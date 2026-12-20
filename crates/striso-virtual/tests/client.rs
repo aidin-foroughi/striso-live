@@ -10,13 +10,14 @@ mod support;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::IntoFuture;
 use std::rc::Rc;
 use std::time::Duration;
 
-use striso_proto::WRITE_TIMEOUT;
-use striso_proto::client::{ParamList, Take};
+use striso_proto::client::{ClientError, ParamList, Take};
 use striso_proto::modules::{InstallStep, SlotState, module_install_head};
 use striso_proto::protocol::{Cmd, Kind, QErr, Src, Target, apply_words, conform_value, to_float32};
+use striso_proto::transport::WRITE_TIMEOUT;
 use striso_proto::tuning::TUNING_KEY_LINE;
 use support::{TempDir, boot, collect, run, sleep};
 
@@ -27,11 +28,11 @@ fn the_parameters_words_stcw_an_icon_a_label_and_a_hover_text_for_every_paramete
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let va = voices.iter().find(|x| x.name.starts_with("va:")).expect("a va voice");
 		assert!(c.select_voice(va.index).await.expect("selected").ok);
 		let mut ps = c.get_params(Target::Voice).await.expect("the voice's parameters");
-		let Some(w) = c.get_words().await else {
+		let Some(w) = c.get_words().await.ok() else {
 			eprintln!("skipped: this firmware has no Stcw");
 			return;
 		};
@@ -70,7 +71,7 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		assert!(v.line.starts_with(&b.firmware_version()));
 		c.start_stream(); // (the write goes out at once)
 
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		assert_eq!(voices.len() as i32, b.state().voices);
 		let current: Vec<_> = voices.iter().filter(|x| x.current).collect();
 		assert_eq!(current.len(), 1);
@@ -107,7 +108,7 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		assert_eq!(c.get_params(Target::Fx).await.unwrap().params[fp.index as usize].value, f_target);
 		assert!(c.sent_params() < 10);
 
-		let l = c.get_load().await;
+		let l = c.get_load().await.ok();
 		assert!(l.is_some_and(|l| l.budget > 0));
 
 		// a parameter past the voice's last: the board answers Q err
@@ -215,12 +216,16 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 		let s = boot(&rt, None).await;
 		let (b, c) = (&s.b, &s.c);
 		c.start_stream(); // (the write goes out at once)
-		let (voices, voice, load, fx) =
-			futures::join!(c.list_voices(), c.get_params(Target::Voice), c.get_load(), c.get_params(Target::Fx));
-		assert_eq!(voices.len() as i32, b.state().voices);
-		assert_eq!(voice.map(|p: ParamList| p.target), Some(Target::Voice));
+		let (voices, voice, load, fx) = futures::join!(
+			c.list_voices().into_future(),
+			c.get_params(Target::Voice).into_future(),
+			c.get_load().into_future(),
+			c.get_params(Target::Fx).into_future()
+		);
+		assert_eq!(voices.expect("the voices").len() as i32, b.state().voices);
+		assert_eq!(voice.map(|p: ParamList| p.target), Ok(Target::Voice));
 		assert!(load.expect("the load").blocks >= 0);
-		assert_eq!(fx.map(|p| p.target), Some(Target::Fx));
+		assert_eq!(fx.map(|p| p.target), Ok(Target::Fx));
 	});
 }
 
@@ -261,8 +266,7 @@ fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_inst
 		sleep(&rt, 3000).await;
 		let slots = c.list_module_slots().await.expect("the console answers again");
 		assert!(slots.iter().any(|s| s.holds_engine()), "installed");
-		let r = c.install_module(&pkg, None).await;
-		assert!(r.ok(), "{:?}", r.error);
+		c.install_module(&pkg, None).await.expect("installed");
 		drop(s);
 	});
 }
@@ -284,13 +288,12 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let slots = c.list_module_slots().await.expect("the slots");
 		assert!(!slots.is_empty());
 		assert!(slots.iter().all(|s| s.state == SlotState::Empty));
-		let own = c.list_voices().await.len();
+		let own = c.list_voices().await.expect("the voices").len();
 		let pkg = std::fs::read(&accordion).expect("the package");
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
 		let r = c.install_module(&pkg, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
-		assert!(r.ok(), "{:?}", r.error);
-		assert_eq!(r.error, None, "the progress crcs match what was sent");
+		let r = r.expect("installed");
 		assert!(r.tag.as_deref().is_some_and(|t| !t.is_empty()), "the board's image tag");
 		// the bytes it had, growing, every 4 KB before the last; then the slot it writes, once
 		let seen = seen.borrow().clone();
@@ -304,7 +307,7 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 			.collect();
 		assert_eq!(bytes.len(), (pkg.len() - 1) / 4096);
 		assert!(bytes.windows(2).all(|w| w[1] > w[0]));
-		let d = r.done.clone().expect("done");
+		let d = r.done.clone();
 		assert_eq!(*last, InstallStep::Writing { slot: d.slot });
 		assert_eq!(d.slot, slots[0].slot, "the first free slot");
 		let listed = c.list_module_slots().await.unwrap().into_iter().find(|s| s.slot == d.slot).expect("listed");
@@ -313,14 +316,13 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 			(SlotState::Ok, Some(d.id.clone()), Some(d.version.clone()), Some(d.abi))
 		);
 		assert!(listed.bytes.unwrap_or(0) > 0);
-		assert_eq!(c.list_voices().await.len(), own, "a new module loads at the next start");
+		assert_eq!(c.list_voices().await.expect("the voices").len(), own, "a new module loads at the next start");
 		// refused: bytes that are no package; a slot past the last
 		let junk = c.install_module(&[1, 2, 3], None).await;
-		assert!(!junk.ok());
-		assert!(junk.error.is_some_and(|e| !e.is_empty()));
+		assert!(matches!(&junk, Err(ClientError::Refused(why)) if !why.is_empty()), "{junk:?}");
 		let past = slots.last().unwrap().slot + 1;
-		assert!(c.erase_module_slot(past).await.is_some_and(|e| e.contains(&past.to_string())));
-		assert_eq!(c.erase_module_slot(d.slot).await, None);
+		assert!(matches!(c.erase_module_slot(past).await, Err(ClientError::Refused(why)) if why.contains(&past.to_string())));
+		assert_eq!(c.erase_module_slot(d.slot).await, Ok(()));
 		assert!(!c.list_module_slots().await.unwrap().iter().any(|s| s.holds_engine()));
 		drop(s);
 	});

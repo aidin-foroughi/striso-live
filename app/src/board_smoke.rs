@@ -63,7 +63,7 @@ pub async fn check(c: &Rc<AppController>, limit: f64, since_start: Duration, say
 	let mut ms = Vec::new();
 	for _ in 0..20 {
 		let t = rt.now();
-		if client.get_change_count().await.is_none() {
+		if client.get_change_count().await.ok().is_none() {
 			say("FAIL: the board did not answer Stcy");
 			return false;
 		}

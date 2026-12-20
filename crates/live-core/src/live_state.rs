@@ -1,8 +1,8 @@
 //! Live instrument state from the key stream: per key pressure, velocity and tilt, strikes and
 //! releases, peaks, control buttons, motion sensor and a best-effort transposition from the octave
 //! buttons.
-use crate::layout::KeyLayout;
-use crate::protocol::{ACC_PER_G, FULL_SCALE, GYRO_FULL, Src};
+use striso_proto::layout::KeyLayout;
+use striso_proto::protocol::{ACC_PER_G, FULL_SCALE, GYRO_FULL, Src};
 
 /// Pressure hysteresis for showing a key as pressed (full scale 1): the board also streams frames
 /// for untouched keys (hundreds per second), so noise near zero must not light a key.

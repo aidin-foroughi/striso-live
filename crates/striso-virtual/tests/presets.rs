@@ -14,9 +14,9 @@ fn save_as_list_read_back_open_delete() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let (b, c) = (&s.b, &s.c);
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let pad = voices.iter().find(|v| v.name == "va:pad").expect("va:pad");
-		c.select_voice(pad.index).await;
+		let _ = c.select_voice(pad.index).await;
 		let l = c.list_presets().await.expect("the presets");
 		assert!(l.store_on);
 		assert_eq!(l.presets.len(), voices.len(), "the factory presets are the voice entries");
@@ -35,7 +35,7 @@ fn save_as_list_read_back_open_delete() {
 		let text = c.preset_text(id).await.expect("its text").text.expect("a text");
 		assert_eq!(describe_preset_file(&text).title.as_deref(), Some("Warm pad"));
 		assert_eq!(describe_preset_file(&text).engine.as_deref(), Some("va"));
-		c.select_voice(0).await;
+		let _ = c.select_voice(0).await;
 		let o = c.open_preset(id).await.expect("opened");
 		assert!(o.ok);
 		assert!(o.exact);

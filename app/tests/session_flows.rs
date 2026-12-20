@@ -221,7 +221,7 @@ fn a_stale_virtual_attempt_s_failure_does_not_fail_the_newer_one() {
 	r.spawn_connect(Mode::Virtual);
 	r.m.advance_ms(10);
 	let s = r.s.clone();
-	r.m.run(async move { s.disconnect(IdleWhy::ModeSwitch).await });
+	r.m.block_on(async move { s.disconnect(IdleWhy::ModeSwitch).await });
 	*r.v.fail_open.borrow_mut() = None;
 	r.v.open_ms.set(1);
 	r.spawn_connect(Mode::Virtual);
@@ -264,11 +264,11 @@ fn virtual_back_from_a_reset_but_not_answering_fails_not_rebooting_for_ever() {
 fn a_striso_plugged_in_while_virtual_played_from_the_start_connects_once_virtual_stops() {
 	let r = Rig::new();
 	let s = r.s.clone();
-	r.m.run(async move { s.start(true).await });
+	r.m.block_on(async move { s.start(true).await });
 	assert_eq!(r.state(), SessionState::Live { mode: Mode::Virtual });
 	r.usb.present.set(true);
 	let s = r.s.clone();
-	r.m.run(async move { s.disconnect(IdleWhy::Stopped).await });
+	r.m.block_on(async move { s.disconnect(IdleWhy::Stopped).await });
 	r.m.advance_ms(1500);
 	assert!(matches!(r.state(), SessionState::Waiting { mode: Mode::Striso, .. }), "{:?}", r.state());
 }
@@ -280,7 +280,7 @@ fn a_striso_plugged_in_after_virtual_failed_connects() {
 	let r = Rig::new();
 	*r.v.fail_open.borrow_mut() = Some("No firmware build is chosen for Virtual.".into());
 	let s = r.s.clone();
-	r.m.run(async move { s.start(true).await });
+	r.m.block_on(async move { s.start(true).await });
 	assert!(matches!(r.state(), SessionState::Failed { mode: Mode::Virtual, .. }), "{:?}", r.state());
 	r.usb.present.set(true);
 	r.m.advance_ms(1500);
@@ -293,7 +293,7 @@ fn a_striso_plugged_in_after_virtual_failed_connects() {
 fn a_reboot_without_a_live_board_is_refused_and_changes_nothing() {
 	let r = Rig::new();
 	let s = r.s.clone();
-	let sent = r.m.run(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await });
+	let sent = r.m.block_on(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await });
 	assert!(!sent);
 	assert!(matches!(r.state(), SessionState::Idle { .. }), "{:?}", r.state());
 	r.spawn_connect(Mode::Virtual);
@@ -302,5 +302,5 @@ fn a_reboot_without_a_live_board_is_refused_and_changes_nothing() {
 	b.t.lost.complete(UsbError::unplugged());
 	r.m.advance_ms(1);
 	let s = r.s.clone();
-	assert!(!r.m.run(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await }), "its console closed");
+	assert!(!r.m.block_on(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await }), "its console closed");
 }

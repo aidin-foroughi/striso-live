@@ -1,7 +1,7 @@
 //! Harmony: scales, chord names, roman numerals and functions, key finding.
 use std::collections::BTreeSet;
 
-use striso_proto::*;
+use live_core::harmony::*;
 
 fn key(s: &str) -> MusicKey {
 	let (tonic, rest) = s.split_once(' ').unwrap();

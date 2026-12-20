@@ -10,8 +10,9 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
+use striso_proto::layout::{KeyLayout, parse_key_layout};
 use striso_proto::rt::Completer;
-use striso_proto::{KeyLayout, Transport, UsbError, parse_key_layout};
+use striso_proto::{Transport, UsbError};
 
 // ---------------------------------------------------------------------------------------------
 // the recorded replies: `#` header lines (the firmware they came from), then sections
@@ -31,7 +32,8 @@ impl Fixture {
 }
 
 pub fn read_fixture(file: &str) -> Fixture {
-	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(file);
+	// (from striso-proto's tests and live-core's, which share this module)
+	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../striso-proto/tests/fixtures").join(file);
 	let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 	let mut firmware = String::new();
 	let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();

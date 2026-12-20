@@ -4,15 +4,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, Hsla, SharedString, Stateful, Window, div, px};
-use striso_proto::harmony::{Harmony, HarmonyKind, MusicKey, Roman, barry_harris_text};
+use live_core::harmony::{Harmony, HarmonyKind, MusicKey, Roman, barry_harris_text};
+use live_core::settings_overlay::HOW_TO_SETTINGS;
+use live_core::tuning_text::{QT_DRAW_THRESHOLD, cents_text};
+use striso_proto::board_state::SettingsGroup;
 use striso_proto::layout::{ControlButton, ControlFunction};
-use striso_proto::settings_map::{HOW_TO_SETTINGS, SettingsGroup};
-use striso_proto::tuning::{QT_DRAW_THRESHOLD, cents_text};
 
 use super::controls::{BtnKind, micro, pip, tip};
 use super::{Screen, act};
 use crate::controller::{AppTab, Names};
 use crate::theme::{self, c, serif, text};
+use live_core::settings_overlay::describe;
 
 /// A roman numeral in the serif: the accidental and numeral, the quality mark, maj, the inversion
 /// figures stacked small, the suffix, the applied chord.
@@ -251,7 +253,7 @@ impl Screen {
 				return format!("Connect to see what each key does in settings mode (the Striso lists it) · key {id}");
 			}
 			if let Some(f) = f {
-				let mut parts = f.describe(id);
+				let mut parts = describe(f, id);
 				let on = ctl.caps().and_then(|c| c.tag.map(|_| c.name));
 				if (f.engine.is_some() || f.switchable) && !ctl.can_send() {
 					parts.push(ctl.send_hint().to_string());
@@ -393,13 +395,9 @@ impl Screen {
 			return col.child(text(div(), theme::BODY, theme::TEXT2).child(t)).into_any_element();
 		};
 		col = col
-			.child(text(div(), theme::TITLE, if f.danger { theme::ERROR } else { theme::TEXT1 }).child(format!(
-				"{}{}",
-				f.title,
-				if f.uncertain { " (?)" } else { "" }
-			)))
+			.child(text(div(), theme::TITLE, if f.danger { theme::ERROR } else { theme::TEXT1 }).child(f.title.clone()))
 			.child(div().h(px(theme::XS)));
-		for line in f.describe(id).into_iter().skip(1) {
+		for line in describe(&f, id).into_iter().skip(1) {
 			col = col.child(text(div(), theme::BODY, theme::TEXT2).child(line));
 		}
 		let acts = f.engine.is_some() || f.switchable;

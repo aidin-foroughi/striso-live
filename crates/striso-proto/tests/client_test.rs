@@ -4,6 +4,7 @@
 mod support;
 
 use std::cell::{Cell, RefCell};
+use std::future::IntoFuture;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use futures::FutureExt;
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use striso_proto::rt::{Completer, ManualRuntime, Rt, Task};
-use striso_proto::*;
+use striso_proto::{client::*, layout::*, modules::*, protocol::*, transport::*};
 use support::{SilentTransport, fixture_key_layout};
 
 /// The key at 0 0 (D4): the key the scripted board plays.
@@ -156,22 +157,22 @@ impl Transport for ScriptedBoard {
 	}
 }
 
-async fn connect_like_the_app(rt: &Rt, board: Rc<dyn Transport>, layout: KeyLayout) -> (Rc<StrisoClient>, Rc<RefCell<LiveState>>) {
-	let c = StrisoClient::new(board, rt.clone());
-	let live = Rc::new(RefCell::new(LiveState::new(Some(layout))));
-	let (l, r) = (live.clone(), rt.clone());
-	c.set_on_stream(Some(Rc::new(move |src, id, v: &[i32], n| l.borrow_mut().apply(src, id, v, n, r.now_ms() as f64 + 1.0))));
-	c.connect().await.expect("connected");
-	c.get_version().await;
-	c.list_voices().await;
-	c.get_params(Target::Voice).await;
-	c.get_params(Target::Fx).await;
-	c.start_stream();
-	(c, live)
-}
+/// The stream's messages as they came: source, id, values.
+type Messages = Rc<RefCell<Vec<(Src, i32, Vec<i32>)>>>;
 
-fn frame(live: &mut LiveState, id: i32, pres: i32, vpres: i32, x: i32, y: i32, t: f64) {
-	live.apply(Src::Dis, id, &[pres, vpres, x, y], 4, t);
+async fn connect_like_the_app(rt: &Rt, board: Rc<dyn Transport>) -> (Rc<StrisoClient>, Messages) {
+	let c = StrisoClient::new(board, rt.clone());
+	let got: Messages = Rc::default();
+	let g = got.clone();
+	c.set_on_stream(Some(Rc::new(move |src, id, v: &[i32], n| g.borrow_mut().push((src, id, v[..n].to_vec())))));
+	c.connect().await.expect("connected");
+	// (the scripted board answers what it was given: the rest times out, as an older firmware's)
+	let _ = c.get_version().await;
+	let _ = c.list_voices().await;
+	let _ = c.get_params(Target::Voice).await;
+	let _ = c.get_params(Target::Fx).await;
+	c.start_stream();
+	(c, got)
 }
 
 /// Calls `get_load` every `every`, as the app's load poll does.
@@ -180,7 +181,7 @@ fn poll_load(rt: &Rt, c: &Rc<StrisoClient>, every: u64) -> Task<()> {
 	rt.periodic(Duration::from_millis(every), move || {
 		let c = c.clone();
 		r.spawn(async move {
-			c.get_load().await;
+			let _ = c.get_load().await;
 		})
 		.detach();
 	})
@@ -230,12 +231,15 @@ fn without_a_board_module_lines_the_slot_list_install_and_erase_replies_crc32() 
 }
 
 #[test]
-fn without_a_board_a_firmware_without_engine_slots_the_stock_one_does_not_answer_stco() {
+fn without_a_board_a_request_not_answered_times_out_within_its_own_timeout() {
 	let m = ManualRuntime::new();
-	let c = StrisoClient::new(Rc::new(SilentTransport::default()), m.rt());
-	m.run(async move {
+	let rt = m.rt();
+	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());
+	m.block_on(async move {
 		c.connect().await.unwrap();
-		assert!(c.list_module_slots_within(Duration::from_millis(150)).await.is_none());
+		let t0 = rt.now();
+		assert_eq!(c.list_module_slots().within(Duration::from_millis(150)).await, Err(ClientError::TimedOut));
+		assert_eq!(rt.now() - t0, Duration::from_millis(150));
 		c.disconnect().await;
 	});
 }
@@ -246,13 +250,13 @@ fn without_a_board_unplug_is_reported_and_pending_commands_resolve() {
 	let rt = m.rt();
 	let t = Rc::new(SilentTransport::default());
 	let c = StrisoClient::new(t.clone(), rt.clone());
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		let reason: Rc<RefCell<Option<UsbError>>> = Rc::default();
 		let r2 = reason.clone();
 		c.closed.listen(move |e| *r2.borrow_mut() = e.clone()).detach();
 		let c2 = c.clone();
-		let pending = rt.spawn(async move { c2.get_params(Target::Voice).await });
+		let pending = rt.spawn(async move { c2.get_params(Target::Voice).await.ok() });
 		rt.sleep(Duration::from_millis(1)).await;
 		t.unplug();
 		let r = pending.await;
@@ -273,7 +277,7 @@ fn without_a_board_disconnect_after_an_unplug_closes_the_transport_once() {
 	let t = Rc::new(SilentTransport::default());
 	let c = StrisoClient::new(t.clone(), rt.clone());
 	let t2 = t.clone();
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		t2.unplug();
 		rt.sleep(Duration::from_millis(1)).await;
@@ -330,7 +334,7 @@ fn without_a_board_a_disconnect_given_up_by_its_caller_still_closes_the_transpor
 	let t = Rc::new(SlowTransport { rt: rt.clone(), write_ms: 3000, inner: SilentTransport::default() });
 	let c = StrisoClient::new(t.clone(), rt.clone());
 	let r = rt.clone();
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		drop(c.send(b"Stcy".to_vec())); // queued now, nobody waits for it
 		rt.sleep(Duration::from_millis(1)).await;
@@ -348,11 +352,11 @@ fn without_a_board_a_request_after_disconnect_ends_at_once() {
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		c.disconnect().await;
 		let t0 = rt.now();
-		assert!(rt.timeout(Duration::from_secs(5), c.get_state()).await.expect("it ends").is_none());
+		assert_eq!(rt.timeout(Duration::from_secs(5), c.get_state().into_future()).await.expect("it ends"), Err(ClientError::Closed));
 		assert_eq!(rt.now(), t0);
 	});
 }
@@ -364,7 +368,7 @@ fn without_a_board_a_write_after_an_unplug_fails() {
 	let rt = m.rt();
 	let t = Rc::new(SilentTransport::default());
 	let c = StrisoClient::new(t.clone(), rt.clone());
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		assert!(c.send(b"Stcy".to_vec()).await.is_ok());
 		t.unplug();
@@ -414,22 +418,22 @@ fn board_byte_pattern_headers_0x9f_and_0x84_l_reply_split_by_frames_64_byte_pack
 }
 
 #[test]
-fn board_byte_pattern_the_app_connect_sequence_gets_the_stream_through_to_the_live_state() {
+fn board_byte_pattern_the_app_connect_sequence_gets_the_stream_through_whole() {
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let layout = fixture_key_layout();
 	let board = ScriptedBoard::new(rt.clone(), d_key(&layout), false);
-	m.run(async move {
-		let (c, live) = connect_like_the_app(&rt, board, layout).await;
+	let d = d_key(&layout);
+	m.block_on(async move {
+		let (c, got) = connect_like_the_app(&rt, board).await;
 		let poll = poll_load(&rt, &c, 200);
 		rt.sleep(Duration::from_millis(800)).await;
 		drop(poll);
 		{
-			let live = live.borrow();
-			assert!(live.messages > 40);
-			assert!(live.motion.t > 0.0);
-			assert!((live.motion.az - 1021.0 / 1024.0).abs() < 1e-9);
-			assert_eq!(live.active_count(), 1);
+			let got = got.borrow();
+			assert!(got.len() > 40);
+			assert!(got.iter().any(|(src, _, v)| *src == Src::Accel && v[2] == 1021), "the motion, whole");
+			assert!(got.iter().any(|(src, id, v)| *src == Src::Dis && *id == d && v[0] >= 2000), "the held key, whole");
 		}
 		assert_eq!(c.diagnostics().parser.truncated, 0);
 		c.disconnect().await;
@@ -444,7 +448,7 @@ fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() 
 	let rt = m.rt();
 	let layout = fixture_key_layout();
 	let board = ScriptedBoard::new(rt.clone(), d_key(&layout), false);
-	m.run(async move {
+	m.block_on(async move {
 		let c = StrisoClient::new(board, rt.clone());
 		c.connect().await.expect("connected");
 		// written before the request: the list has it
@@ -453,7 +457,7 @@ fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() 
 		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<u8>::new());
 		// written while the request waits for its reply: the list is older for it
 		let c2 = c.clone();
-		let list = rt.spawn(async move { c2.get_params(Target::Voice).await });
+		let list = rt.spawn(async move { c2.get_params(Target::Voice).await.ok() });
 		rt.sleep(Duration::from_millis(1)).await;
 		c.set_param(Target::Voice, 0, 2.0);
 		rt.sleep(Duration::from_millis(17)).await;
@@ -479,8 +483,8 @@ fn board_byte_pattern_the_watchdog_sends_s_again_when_only_text_arrives_for_3_s(
 	let layout = fixture_key_layout();
 	let board = ScriptedBoard::new(rt.clone(), d_key(&layout), true);
 	let b2 = board.clone();
-	m.run(async move {
-		let (c, live) = connect_like_the_app(&rt, b2, layout).await;
+	m.block_on(async move {
+		let (c, got) = connect_like_the_app(&rt, b2).await;
 		let events: Rc<RefCell<Vec<i64>>> = Rc::default();
 		let e2 = events.clone();
 		c.restreams.listen(move |q| e2.borrow_mut().push(*q)).detach();
@@ -489,96 +493,11 @@ fn board_byte_pattern_the_watchdog_sends_s_again_when_only_text_arrives_for_3_s(
 		drop(poll);
 		assert_eq!(board.s_count.get(), 2, "S sent a second time");
 		assert_eq!(events.borrow().len(), 1);
-		assert!(live.borrow().messages > 20);
+		assert!(got.borrow().len() > 20);
 		assert_eq!(c.diagnostics().restarts, 1);
 		c.disconnect().await;
 		assert_eq!(Cmd::stream_on(), vec![0x53, 0x74, 0x63, 0x53]);
 	});
-}
-
-// live state --------------------------------------------------------------------------------------
-
-#[test]
-fn live_state_idle_frames_with_pressure_noise_never_light_a_key_or_throw_a_ring() {
-	let layout = fixture_key_layout();
-	let ids = layout.key_ids.clone();
-	let mut live = LiveState::new(Some(layout));
-	let mut s: i64 = 3;
-	let mut r = || {
-		s = (s * 16807) % 2147483647;
-		s as f64 / 2147483647.0
-	};
-	for k in 0..5000 {
-		let id = ids[(r() * ids.len() as f64).floor() as usize];
-		let pres = if r() < 0.3 { (r() * 31.0).floor() as i32 } else { 0 };
-		let (vp, x, y) =
-			(((r() - 0.5) * 400.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32, ((r() - 0.5) * 4000.0).floor() as i32);
-		frame(&mut live, id, pres, vp, x, y, k as f64 * 2.0);
-	}
-	assert_eq!(live.active_count(), 0);
-	assert!(live.pres.iter().all(|&p| p == 0.0));
-	assert!(live.x.iter().all(|&p| p == 0.0) && live.y.iter().all(|&p| p == 0.0));
-	assert!(live.strike_t.iter().all(|&t| t < 0.0));
-	assert!(live.release_t.iter().all(|&t| t < 0.0));
-	assert_eq!(live.messages, 5000);
-}
-
-#[test]
-fn live_state_a_press_turns_on_above_the_threshold_holds_through_small_dips_and_releases_at_zero() {
-	let layout = fixture_key_layout();
-	let d = d_key(&layout);
-	let mut live = LiveState::new(Some(layout));
-	let on = (ON_LEVEL * 8191.0).ceil() as i32;
-	frame(&mut live, d, on + 200, 3000, 100, -200, 10.0);
-	assert_eq!(live.active_count(), 1);
-	assert_eq!(live.strike_t[d as usize], 10.0);
-	frame(&mut live, d, 20, 0, 0, 0, 20.0);
-	assert_eq!(live.down[d as usize], 1);
-	assert_eq!(live.strike_t[d as usize], 10.0, "no second strike");
-	frame(&mut live, d, 0, -800, 0, 0, 30.0);
-	assert_eq!(live.down[d as usize], 0);
-	assert_eq!(live.release_t[d as usize], 30.0);
-	frame(&mut live, d, 3, 0, 0, 0, 40.0);
-	assert_eq!(live.down[d as usize], 0);
-}
-
-#[test]
-fn live_state_motion_frames_as_the_lsm6dsl_path_sends_them_1024_per_g_8192_is_500_dps() {
-	let (ax, ay, az, gx, gy, gz) = (1638i32, -3277i32, 16384i32, 6554i32, 0i32, -32768i32);
-	let sh = |v: i32| v >> 2;
-	let abs_g = (((ax * ax + ay * ay + az * az) as f64).sqrt()) / 16384.0;
-	let vals = [sh(ax / 4), sh(ay / 4), sh(az / 4), sh((abs_g * 32768.0 / 8.0).trunc() as i32), sh(gx), sh(gy), sh(gz)];
-	let live = Rc::new(RefCell::new(LiveState::new(Some(fixture_key_layout()))));
-	let bytes = encode_message_i(Src::Accel, 8, &vals);
-	assert_eq!((bytes[0] >> 3) & 0x0f, Src::Accel as u8);
-	let l = live.clone();
-	StreamParser::new(Box::new(move |src, id, v, n| l.borrow_mut().apply(src, id, v, n, 5.0)), Box::new(|_| {})).push(&bytes);
-	let m = live.borrow().motion;
-	assert!((m.az - 1.0).abs() < 0.002);
-	assert!((m.ax - 0.1).abs() < 0.002);
-	assert!((m.ay + 0.2).abs() < 0.002);
-	assert!((m.abs - abs_g).abs() < 0.002);
-	assert!((m.gx * 500.0 - 100.0).abs() < 0.2);
-	assert_eq!(m.gz, -1.0);
-	assert_eq!(ACC_PER_G, 1024);
-	assert_eq!(GYRO_FULL, 8192);
-}
-
-#[test]
-fn live_state_transposition_as_the_board_reports_it_no_guess_from_the_octave_buttons() {
-	let mut live = LiveState::new(Some(fixture_key_layout()));
-	let ctl = |live: &mut LiveState, id: i32, v: i32| live.apply(Src::Control, id, &[v], 1, 1.0);
-	ctl(&mut live, Idc::OCT_UP, 1);
-	ctl(&mut live, Idc::OCT_UP, 0);
-	assert_eq!(live.transpose, 0, "the buttons alone say nothing: the board reports it");
-	// the board's spelling as it says it (StcY spell): the app models none of it
-	live.set_transpose(1, -5);
-	assert_eq!((live.transpose, live.transpose_fifths), (1, -5));
-	let l = fixture_key_layout();
-	let d = l.keys.iter().find(|k| k.c0 == 0 && k.c1 == 0).unwrap().id;
-	assert_eq!(l.note_name(d, live.transpose, live.transpose_fifths).unwrap().full, "E♭4");
-	live.reset_transpose();
-	assert_eq!((live.transpose, live.transpose_fifths), (0, 0));
 }
 
 // an engine package's install ---------------------------------------------------------------------
@@ -702,11 +621,11 @@ fn an_install_sends_the_package_4_kb_at_a_time_its_upper_case_crc32s_checked() {
 	let c = StrisoClient::new(b.clone(), m.rt());
 	let pkg = package(70000);
 	let p2 = pkg.clone();
-	let r = m.run(async move {
+	let r = m.block_on(async move {
 		c.connect().await.unwrap();
 		c.install_module(&p2, None).await
 	});
-	assert_eq!((r.done.map(|d| d.slot), r.error), (Some(3), None));
+	assert_eq!(r.map(|r| r.done.slot), Ok(3));
 	let w = b.writes.borrow();
 	let pieces: Vec<usize> = w.iter().skip_while(|(_, x)| !x.starts_with(b"Stci")).skip(1).map(|(_, x)| x.len()).collect();
 	assert_eq!(pieces.len(), 70000_usize.div_ceil(4096), "{pieces:?}");
@@ -722,11 +641,11 @@ fn an_installs_pieces_wait_for_the_board_as_long_as_its_progress_the_command_1_s
 	let m = ManualRuntime::new();
 	let b = InstallBoard::new(m.rt(), None, false);
 	let c = StrisoClient::new(b.clone(), m.rt());
-	let r = m.run(async move {
+	let r = m.block_on(async move {
 		c.connect().await.unwrap();
-		c.install_module_with_stall(&package(20000), None, Duration::from_secs(20)).await
+		c.install_module(&package(20000), None).within(Duration::from_secs(20)).await
 	});
-	assert_eq!(r.error, None);
+	assert!(r.is_ok());
 	let (w, t) = (b.writes.borrow(), b.timeouts.borrow());
 	let at = w.iter().position(|(_, x)| x.starts_with(b"Stci")).unwrap();
 	assert_eq!(t[at], WRITE_TIMEOUT);
@@ -742,11 +661,11 @@ fn an_install_the_board_wrote_is_done_whatever_its_progress_lines_said() {
 	let b = InstallBoard::new(m.rt(), None, true);
 	let c = StrisoClient::new(b.clone(), m.rt());
 	let pkg = package(20000);
-	let r = m.run(async move {
+	let r = m.block_on(async move {
 		c.connect().await.unwrap();
 		c.install_module(&pkg, None).await
 	});
-	assert_eq!((r.done.map(|d| d.slot), r.error), (Some(3), None));
+	assert_eq!(r.map(|r| r.done.slot), Ok(3));
 }
 
 /// An install that ends part way without the board's error (its timeout: the board stopped
@@ -762,10 +681,10 @@ fn an_install_that_times_out_part_way_leaves_the_console_quiet_before_the_next_c
 	let rt2 = rt.clone();
 	let ended: Rc<Cell<Option<Duration>>> = Rc::default();
 	let e2 = ended.clone();
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
-		let r = c.install_module_with_stall(&package(70000), None, Duration::from_millis(10)).await;
-		assert!(r.error.is_some());
+		let r = c.install_module(&package(70000), None).within(Duration::from_millis(10)).await;
+		assert_eq!(r.map(|_| ()), Err(ClientError::TimedOut));
 		e2.set(Some(rt2.now()));
 		let _ = c.get_change_count().await;
 	});
@@ -788,14 +707,14 @@ fn an_install_stops_sending_at_the_boards_first_error_and_the_console_stays_quie
 		let t_err: Rc<Cell<Option<Duration>>> = Rc::default();
 		let t2 = t_err.clone();
 		let rt2 = rt.clone();
-		let r = m.run(async move {
+		let r = m.block_on(async move {
 			c.connect().await.unwrap();
 			let r = c.install_module(&pkg, None).await;
 			t2.set(Some(rt2.now()));
 			let _ = c.get_change_count().await;
 			r
 		});
-		assert_eq!(r.error.as_deref(), Some(why));
+		assert_eq!(r.map(|_| ()), Err(ClientError::Refused(why.into())));
 		let w = b.writes.borrow();
 		let at = w.iter().position(|(_, x)| x.starts_with(b"Stci")).unwrap();
 		let sent: usize = w[at + 1..].iter().filter(|(_, x)| !x.starts_with(b"Stc")).map(|(_, x)| x.len()).sum();

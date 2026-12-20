@@ -80,7 +80,7 @@ fn touch_sliders_and_the_key_equalizer() {
 	assert!(s.dialog().is_none());
 	let layout = s.ctl.key_layout().expect("the key layout");
 	let c = s.ctl.client().expect("a board");
-	let on_board = s.rt.block_on(async move { c.get_params(Target::Keys).await }).expect("the key factors").params;
+	let on_board = s.rt.block_on(async move { c.get_params(Target::Keys).await.ok() }).expect("the key factors").params;
 	let n = |id: i32| layout.key_number_of(id).expect("a key") as usize;
 	for id in [25, 27, 29, 31] {
 		assert!((on_board[n(id)].value - s.ctl.key_param(id).expect("a factor").value).abs() < 1e-6, "key {id}");

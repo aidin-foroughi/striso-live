@@ -1,5 +1,5 @@
 //! Stcw, the parameters' words: the command, the reply's lines, their place on the parameters.
-use striso_proto::*;
+use striso_proto::protocol::*;
 
 #[test]
 fn stcw_is_stcw() {

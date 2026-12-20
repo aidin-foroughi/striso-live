@@ -82,12 +82,12 @@ fn a_board_gone_false_a_board_that_never_reads_an_error_after_the_stall_nothing_
 	let rt = m.rt();
 	let (d, r) = (data.clone(), rt.clone());
 	assert_eq!(
-		m.run(async move { write_all(&r, |from| write_pieces(&d, from, |_, _| -1, 65536), d.len(), WRITE_STALL, WRITE_RETRY).await }),
+		m.block_on(async move { write_all(&r, |from| write_pieces(&d, from, |_, _| -1, 65536), d.len(), WRITE_STALL, WRITE_RETRY).await }),
 		Ok(false)
 	);
 	let refused = std::rc::Rc::new(Cell::new(0));
 	let (d, r, k) = (data.clone(), rt.clone(), refused.clone());
-	let stalled = m.run(async move {
+	let stalled = m.block_on(async move {
 		write_all(
 			&r,
 			|from| {

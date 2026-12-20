@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use striso_proto::rt::ManualRuntime;
-use striso_proto::*;
+use striso_proto::{client::*, layout::*};
 use support::{SilentTransport, read_fixture};
 
 fn reply() -> Vec<String> {
@@ -173,10 +173,10 @@ fn g_reply_parser_a_board_without_g_the_request_times_out_no_layout() {
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
 		let t0 = rt.now();
-		assert!(c.get_key_layout().await.is_none());
+		assert!(c.get_key_layout().await.is_err());
 		assert!(rt.now() - t0 < Duration::from_millis(2000));
 		c.disconnect().await;
 	});

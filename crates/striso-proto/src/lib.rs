@@ -1,54 +1,41 @@
-//! Striso Live's core: the console protocol, the stream parser, the client, the board's layouts
-//! and live state, harmony, parameters, touch math, the settings map, config/UF2, presets, the
-//! engine-module slots, tuning.
+//! The Striso's console protocol: the commands and their replies, the binary key stream, the
+//! client that runs them over a byte transport, and what the board reports (its key layout, settings
+//! keys, voices and parameters, presets, tuning, engine-module slots, voice keys, dials, its USB
+//! audio counters, its config for Save to Striso).
 //!
-//! It all runs on one thread: [`rt`] gives the time, timers and
-//! tasks (the app's runtime is GPUI's foreground executor; the tests' is [`rt::ManualRuntime`], fake
-//! time; the tools' is [`rt::RealRuntime`]). Bytes reach it through a [`transport::Transport`]:
-//! the USB console (striso-usb), the virtual board (striso-virtual), or a test double.
+//! The firmware is the source of truth: everything here parses what the board reports and keeps no
+//! copy of the firmware's tables. A reply is read as the firmware writes it, or not at all.
 //!
-//! The firmware is the source of truth: everything here parses what the board reports and keeps
-//! no copy of the firmware's tables.
+//! It all runs on one thread: [`rt`] gives the time, timers and tasks. The client runs on this
+//! crate's single-threaded runtime ([`Rt`]), never on another executor: a program on tokio (or any
+//! other) gives the board a thread of its own with a [`RealRuntime`] and talks to it through
+//! channels. Bytes reach the client through a [`Transport`]: the USB console (striso-usb), the
+//! virtual board (striso-virtual), or a test double.
 //!
-//! Everything public is also at the crate's root: `use striso_proto::*`.
-pub mod app_home;
+//! ```ignore
+//! let rt = RealRuntime::new();
+//! let client = StrisoClient::new(transport, rt.rt());
+//! let version = rt.block_on(async { client.connect().await?; client.get_version().await })?;
+//! ```
+//!
+//! The root has what every program needs; the rest is in its module.
 pub mod board_state;
 pub mod civil;
 pub mod client;
 pub mod dials;
-pub mod harmony;
 pub mod layout;
-pub mod live_state;
 pub mod modules;
-pub mod num_fmt;
-pub mod params;
 pub mod playable;
 pub mod presets;
 pub mod protocol;
 pub mod rt;
 pub mod save_touch;
-pub mod settings_map;
-pub mod touch;
 pub mod transport;
 pub mod tuning;
 pub mod usb_audio_stats;
 pub mod voice_keys;
 
-pub use board_state::*;
-pub use client::*;
-pub use dials::*;
-pub use harmony::*;
-pub use layout::*;
-pub use live_state::*;
-pub use modules::*;
-pub use params::*;
-pub use playable::*;
-pub use presets::*;
-pub use protocol::*;
-pub use save_touch::*;
-pub use settings_map::*;
-pub use touch::*;
-pub use transport::*;
-pub use tuning::*;
-pub use usb_audio_stats::*;
-pub use voice_keys::*;
+pub use client::StrisoClient;
+pub use protocol::{Kind, Param, Src, Target};
+pub use rt::{ManualRuntime, RealRuntime, Rt};
+pub use transport::{Transport, UsbError, UsbErrorCode};

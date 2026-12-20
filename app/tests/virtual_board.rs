@@ -43,7 +43,7 @@ fn names(v: Vec<striso_proto::protocol::Param>) -> Vec<String> {
 
 fn board_value(r: &Rig, t: Target, index: u8) -> f64 {
 	let c = r.ctl.client().expect("a console");
-	r.run(5000, async move { c.get_params(t).await }).expect("the list").params[index as usize].value
+	r.run(5000, async move { c.get_params(t).await.ok() }).expect("the list").params[index as usize].value
 }
 
 fn virtual_rig(lib: PathBuf, on_disk: bool) -> Rig {
@@ -323,7 +323,7 @@ fn presets_on_the_real_firmware_list_text_save_as_install_load_with_the_report_d
 	assert!(d.preset);
 	let strisy = ctl.factory_preset_of(voices.iter().find(|v| v.engine == "strisy").unwrap().index).unwrap().id;
 	let c2 = c.clone();
-	let s = r.run(5000, async move { c2.preset_text(strisy).await }).unwrap();
+	let s = r.run(5000, async move { c2.preset_text(strisy).await.ok() }).unwrap();
 	assert!(s.why.as_deref().unwrap().starts_with("no text "));
 	assert_eq!(AppController::preset_why(s.why.as_deref()), "this voice has no preset text");
 	// F kind 2: save as, with a title and a description; the board writes the preset
@@ -379,14 +379,14 @@ fn presets_on_the_real_firmware_list_text_save_as_install_load_with_the_report_d
 	let cc = ctl.clone();
 	assert!(r.run(5000, async move { cc.save_preset_as(&"x".repeat(64), "").await }).is_none(), "refused before it is sent");
 	let c2 = c.clone();
-	let long = r.run(5000, async move { c2.save_preset_as(&"x".repeat(64), "").await }).unwrap();
+	let long = r.run(5000, async move { c2.save_preset_as(&"x".repeat(64), "").await.ok() }).unwrap();
 	assert_eq!(long.why.as_deref(), Some("fields"));
 	// a byte above 0x80 is refused by the board too (the app refuses it before sending)
 	let c2 = c.clone();
 	let mut high = b"{\"title\": \"Caf".to_vec();
 	high.extend([0xc3, 0xa9]);
 	high.extend(b"\"}");
-	let h = r.run(5000, async move { c2.install_preset(&high).await }).unwrap();
+	let h = r.run(5000, async move { c2.install_preset(&high).await.ok() }).unwrap();
 	assert_eq!(h.why.as_deref(), Some("not ascii 14"));
 	assert!(AppController::preset_why(h.why.as_deref()).contains("beyond plain ASCII (at byte 14)"));
 	// x: delete; a factory preset stays
@@ -394,9 +394,9 @@ fn presets_on_the_real_firmware_list_text_save_as_install_load_with_the_report_d
 	assert!(r.run(5000, async move { cc.delete_board_preset(&sv).await }));
 	assert_eq!(ctl.st().board_presets.as_ref().unwrap().user().map(|p| p.title.clone()).collect::<Vec<_>>(), ["Older lead"]);
 	let (c2, id) = (c.clone(), saved.id);
-	assert_eq!(r.run(5000, async move { c2.delete_preset(id).await }).unwrap().why, Some(format!("no preset {}", saved.id)));
+	assert_eq!(r.run(5000, async move { c2.delete_preset(id).await.ok() }).unwrap().why, Some(format!("no preset {}", saved.id)));
 	let (c2, fid) = (c.clone(), ctl.factory_preset_of(pad).unwrap().id);
-	let factory = r.run(5000, async move { c2.delete_preset(fid).await }).unwrap();
+	let factory = r.run(5000, async move { c2.delete_preset(fid).await.ok() }).unwrap();
 	assert!(factory.why.as_deref().unwrap().starts_with("factory "));
 	assert_eq!(AppController::preset_why(factory.why.as_deref()), "factory presets stay");
 	r.finish();

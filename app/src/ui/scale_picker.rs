@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, Focusable, SharedString, Window, anchored, deferred, div, point, px};
-use striso_proto::harmony::{SCALE_GROUPS, scale_def, scale_formula};
+use live_core::harmony::{SCALE_GROUPS, scale_def, scale_formula};
 
 use super::Screen;
 use super::controls::{micro, shadow, tip};

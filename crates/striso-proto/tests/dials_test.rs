@@ -6,7 +6,7 @@ mod support;
 use std::rc::Rc;
 
 use striso_proto::rt::ManualRuntime;
-use striso_proto::*;
+use striso_proto::{client::*, dials::*};
 use support::SilentTransport;
 
 #[test]
@@ -44,9 +44,9 @@ fn the_replies_and_the_command() {
 fn a_firmware_without_stct_does_not_answer_no_dials() {
 	let m = ManualRuntime::new();
 	let c = StrisoClient::new(Rc::new(SilentTransport::default()), m.rt());
-	m.run(async move {
+	m.block_on(async move {
 		c.connect().await.unwrap();
-		assert!(c.list_dials().await.is_none());
+		assert!(c.list_dials().await.is_err());
 		c.disconnect().await;
 	});
 }

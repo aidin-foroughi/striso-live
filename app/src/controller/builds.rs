@@ -208,7 +208,7 @@ impl AppController {
 	}
 
 	pub(super) async fn read_slots(&self, c: &Rc<StrisoClient>) {
-		let s = c.list_module_slots().await;
+		let s = c.list_module_slots().await.ok();
 		if !self.is_client(c) {
 			return;
 		}
@@ -286,14 +286,14 @@ impl AppController {
 		if self.is_client(&c) {
 			self.read_slots(&c).await;
 		}
-		let Some(d) = r.done.clone() else {
-			self.module_say(&format!("{name} is not on {target}: {}", r.error.clone().unwrap_or_default()), true);
-			self.notify();
-			return false;
+		let d = match r {
+			Ok(r) => r.done,
+			Err(e) => {
+				self.module_say(&format!("{name} is not on {target}: {e}"), true);
+				self.notify();
+				return false;
+			}
 		};
-		if let Some(e) = &r.error {
-			self.log_kind(&format!("engines: {e}"), LogKind::Err);
-		}
 		let restarts = self.caps().is_some_and(|c| c.restarts);
 		if restarts && restart && self.is_client(&c) {
 			self.module_say(&format!("{} {} is in slot {}; {} started again with it", d.id, d.version, d.slot, self.slot_target()), false);
@@ -342,7 +342,7 @@ impl AppController {
 		if self.is_client(&c) {
 			self.read_slots(&c).await;
 		}
-		if let Some(why) = why {
+		if let Err(why) = why {
 			self.module_say(&format!("Slot {slot} is not erased: {why}"), true);
 			self.notify();
 			return false;

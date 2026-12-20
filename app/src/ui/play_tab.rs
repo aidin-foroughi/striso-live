@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, div, px};
-use striso_proto::params::Preset;
+use live_core::params::Preset;
 use striso_proto::protocol::{Kind, Param, Target};
 
 use super::board_view::{BoardAnim, MotionAnim, chord_colour, function_colour};
@@ -17,6 +17,7 @@ use super::icons::{self, Icon};
 use super::{Act, Screen, act};
 use crate::controller::{AppTab, EngineButton, KeyColour, Names, PitchRef, engine_info};
 use crate::theme::{self, c, text};
+use live_core::tuning_text::{reference_text, tuning_name};
 
 /// Play's own state.
 pub struct PlayUi {
@@ -697,7 +698,7 @@ impl Screen {
 	fn colour_legend(&mut self) -> AnyElement {
 		let colour = self.ctl.st().colour;
 		let chord = colour == KeyColour::Chord && super::board_view::held_chord(&self.ctl).is_some();
-		use striso_proto::harmony::{ChordRole, TonalFunction};
+		use live_core::harmony::{ChordRole, TonalFunction};
 		let items: Vec<(String, u32)> = match colour {
 			KeyColour::Function => [TonalFunction::Tonic, TonalFunction::Subdominant, TonalFunction::Dominant]
 				.iter()
@@ -779,8 +780,8 @@ impl Screen {
 		let (tuning, supported, pitch_ref, layout_tip) = {
 			let st = ctl.st();
 			let tip = st.tuning.as_ref().map(|t| {
-				let n = t.name_in(&st.settings_layout).name;
-				let reference = t.reference_text();
+				let n = tuning_name(t, &st.settings_layout).name;
+				let reference = reference_text(t);
 				format!(
 					"{n}: fifth {:.1} ¢, octave {:.1} ¢{}{}\nPitch labels are notated relative to this reference.",
 					t.fifth_cents(),
@@ -792,7 +793,7 @@ impl Screen {
 			(st.tuning.clone(), st.tuning_supported == Some(true), st.pitch_ref, tip)
 		};
 		let name = ctl.tuning_name();
-		let reference = tuning.as_ref().and_then(|t| t.reference_text());
+		let reference = tuning.as_ref().and_then(reference_text);
 		let tooltip = if !ctl.connected() {
 			"The tuning the board plays (read from it once connected)".to_string()
 		} else if supported {

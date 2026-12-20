@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use striso_proto::protocol::Target;
 
+use live_core::harmony::{ChordRole, chord_role};
+use live_core::params::Random;
 use serde_json::json;
 use striso_audio::{AudioConfig, AudioDevice, AudioPrefs, AudioRoute, AudioTransport, BLUETOOTH_NOTICE, FakeAudioBackend, gain_of};
 use striso_live::app_log::app_log;
@@ -20,12 +22,10 @@ use striso_live::session::board::BoardCapabilities;
 use striso_live::session::session::UsbIntent;
 use striso_live::session::{IdleWhy, Mode, SessionState};
 use striso_live::store::Store;
+use striso_proto::board_state::{KeyKind, SettingsGroup};
 use striso_proto::client::StrisoClient;
-use striso_proto::harmony::{ChordRole, chord_role};
-use striso_proto::params::Random;
 use striso_proto::protocol::{Idc, Kind, conform_value};
 use striso_proto::rt::RealRuntime;
-use striso_proto::settings_map::{KeyKind, SettingsGroup};
 use striso_virtual::{StrisoVirtualLib, VirtualBoardTransport};
 use support::*;
 
@@ -62,7 +62,7 @@ fn settings_key_on_board(r: &Rig, id: i32) {
 
 fn board_params(r: &Rig, t: Target) -> Vec<striso_proto::protocol::Param> {
 	let c = r.ctl.client().unwrap();
-	r.run(5000, async move { c.get_params(t).await }).unwrap().params
+	r.run(5000, async move { c.get_params(t).await.ok() }).unwrap().params
 }
 
 // --- audio_test ------------------------------------------------------------------------------------
@@ -451,7 +451,7 @@ fn tuning_virtual_reports_its_tuning_a_change_suggests_pitch_labels_once() {
 	r.until("dials", 3000, || ctl.st().dials.is_some());
 	let fine = ctl.st().dials.clone().unwrap().into_iter().find(|d| d.name == "fine").unwrap();
 	let c = ctl.client().unwrap();
-	assert_eq!(r.run(5000, async move { c.set_dial(fine.id, -31.25).await }), Some(-31.25));
+	assert_eq!(r.run(5000, async move { c.set_dial(fine.id, -31.25).await.ok() }), Some(-31.25));
 	r.until("the fine tune", 5000, || ctl.st().tuning.as_ref().is_some_and(|t| t.offset_cents() < -30.0));
 	// labels are notated relative to that reference: D4 reads exact (just D is +10.4 cents)
 	assert!((ctl.qt_label(25).unwrap().qt - 0.207).abs() < 0.001);
@@ -485,7 +485,7 @@ fn tuning_settings_overlay_without_a_board_does_nothing_virtual_acts_on_the_firm
 	assert!(ctl.settings_click(36));
 	r.until("tuning 1", 5000, || ctl.st().tuning.as_ref().is_some_and(|t| t.index == 1));
 	let c = ctl.client().unwrap();
-	assert_eq!(r.run(5000, async move { c.get_state().await }).unwrap().tuning(), Some(1), "the board switched");
+	assert_eq!(r.run(5000, async move { c.get_state().await.ok() }).unwrap().tuning(), Some(1), "the board switched");
 	assert_eq!(ctl.st().settings_selected, 36);
 	assert!(ctl.settings_click(34));
 	r.until("tuning 0", 5000, || ctl.st().tuning.as_ref().is_some_and(|t| t.index == 0));
@@ -539,7 +539,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	let c = ctl.clone();
 	assert!(r.run(5000, async move { c.press_settings_key(mono).await }));
 	let c = ctl.client().unwrap();
-	assert_eq!(r.run(5000, async move { c.get_state().await }).unwrap().midi(), Some("midimono"));
+	assert_eq!(r.run(5000, async move { c.get_state().await.ok() }).unwrap().midi(), Some("midimono"));
 	for (id, ok) in [(63, true), (67, false), (dial_key, false)] {
 		let c = ctl.clone();
 		assert_eq!(r.run(5000, async move { c.press_settings_key(id).await }), ok, "key {id}");
@@ -847,7 +847,7 @@ fn panels_the_scale_barry_harris() {
 	ctl.set_key(None, Some("phrygdom"));
 	assert_eq!(ctl.st().key_scale, "phrygdom");
 	ctl.set_key(Some(0), Some("bh6dim"));
-	let t = striso_proto::harmony::barry_harris_text(ctl.st().current_key.as_ref()).unwrap();
+	let t = live_core::harmony::barry_harris_text(ctl.st().current_key.as_ref()).unwrap();
 	assert!(t.contains("C6 (C E G A) + B°7"), "{t}");
 	r.finish();
 }

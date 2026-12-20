@@ -57,15 +57,15 @@ fn main() {
 			};
 			n.set(n.get() + 1);
 		})));
-		let v = c.get_version().await;
+		let v = c.get_version().await.ok();
 		println!("{}  version {}, +{} ms", ms(), v.map_or("(no reply)".into(), |v| v.fw), since());
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.unwrap_or_default();
 		let current: Vec<_> = voices.iter().filter(|x| x.current).map(|x| x.name.clone()).collect();
 		println!("{}  {} voices, current {}, +{} ms", ms(), voices.len(), current.join(""), since());
 		c.start_stream(); // (the write goes out at once)
 		println!("{}  LIVE (stream on) at +{} ms after connect", ms(), since());
-		let p0 = c.get_params(Target::Voice).await;
-		let p1 = c.get_params(Target::Fx).await;
+		let p0 = c.get_params(Target::Voice).await.ok();
+		let p1 = c.get_params(Target::Fx).await.ok();
 		println!("{}  params: {} voice, {} fx, +{} ms", ms(), p0.map_or(0, |p| p.params.len()), p1.map_or(0, |p| p.params.len()), since());
 		rt.sleep(Duration::from_secs_f64(seconds)).await;
 		let d = c.diagnostics();

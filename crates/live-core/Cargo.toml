@@ -1,0 +1,15 @@
+[package]
+name = "live-core"
+description = "Striso Live's own logic over the board's protocol: harmony, the sound's parameters (undo, morph, mutation, user presets), the touch maths, the live state, the settings overlay's words, a tuning for people, the app's folder"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+striso-proto.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# (striso-proto's test support, shared: its fixtures are the firmware's replies)
+futures.workspace = true

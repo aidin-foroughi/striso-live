@@ -11,7 +11,7 @@ use striso_proto::protocol::{Kind, Param};
 /// the board's value of parameter `index` of target `t` (Stcp), read now
 fn on_board(s: &mut ui::Shot, t: Target, index: u8) -> f64 {
 	let c = s.ctl.client().expect("a board plays");
-	let l = s.rt.block_on(async move { c.get_params(t).await }).expect("the board lists its parameters");
+	let l = s.rt.block_on(async move { c.get_params(t).await.ok() }).expect("the board lists its parameters");
 	l.params[index as usize].value
 }
 

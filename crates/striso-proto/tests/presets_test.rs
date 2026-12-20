@@ -1,6 +1,6 @@
 //! The board's sound presets on the console (doc/presets_console.md): the replies parsed as the
 //! spec writes them. The client against the board's presets: crates/striso-virtual's presets tests.
-use striso_proto::*;
+use striso_proto::presets::*;
 
 #[test]
 fn the_replies_j_factory_then_user_a_description_after_bar_unreadable_store_off() {

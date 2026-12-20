@@ -13,14 +13,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use striso_proto::client::{ClientError, StrisoClient};
 use striso_proto::modules::{InstallStep, ModuleDone, SlotState};
 use striso_proto::playable::PlayableBoard;
 use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
 use striso_proto::rt::Rt;
 use striso_proto::save_touch::{SaveTouchOptions, save_touch};
-use striso_proto::tuning::{TuningInfo, quarter_tone_label};
+use striso_proto::transport::WRITE_TIMEOUT;
+use striso_proto::tuning::TuningInfo;
 use striso_proto::voice_keys::VoiceKeyState;
-use striso_proto::{Transport, UsbErrorCode, WRITE_TIMEOUT, client::StrisoClient};
+use striso_proto::{Transport, UsbErrorCode};
 use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport, VirtualPlayer};
 use support::{TempDir, boot, connect, run, sleep, until10};
 
@@ -76,7 +78,7 @@ fn connect_the_version_the_voice_list_every_parameter_list() {
 		let v = c.get_version().await.expect("the version");
 		assert!(v.line.starts_with(&b.firmware_version()));
 		assert!(v.line.contains("virtual"));
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		assert_eq!(voices.len() as i32, b.state().voices);
 		assert_eq!(voices[0].name, "strisy");
 		let current: Vec<_> = voices.iter().filter(|x| x.current).map(|x| x.name.as_str()).collect();
@@ -89,7 +91,7 @@ fn connect_the_version_the_voice_list_every_parameter_list() {
 		let touch: Vec<String> = c.get_params(Target::Touch).await.unwrap().params.into_iter().map(|p| p.name).collect();
 		assert_eq!(touch, ["pressure", "velocity", "tilt", "bend", "threshold"]);
 		assert_eq!(c.get_params(Target::Keys).await.unwrap().params.len(), 61);
-		assert!(c.get_load().await.is_some());
+		assert!(c.get_load().await.is_ok());
 	});
 }
 
@@ -100,12 +102,12 @@ fn voice_switch_the_board_says_so_lists_it_as_current_its_parameters_follow() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let violin = voices.iter().find(|x| x.name == "bowed:violin").expect("bowed:violin");
 		let sel = c.select_voice(violin.index).await.expect("a reply");
 		assert!(sel.ok);
 		assert_eq!(sel.name.as_deref(), Some("bowed:violin"));
-		let current: Vec<_> = c.list_voices().await.into_iter().filter(|x| x.current).map(|x| x.name).collect();
+		let current: Vec<_> = c.list_voices().await.expect("the voices").into_iter().filter(|x| x.current).map(|x| x.name).collect();
 		assert_eq!(current, ["bowed:violin"]);
 		assert_eq!(c.get_params(Target::Voice).await.unwrap().name, "bowed:violin");
 		assert!(!c.select_voice(120).await.expect("a reply").ok);
@@ -179,8 +181,7 @@ fn stck_tunings_and_stcn_the_pitches_and_the_quarter_tone_labels_follow_the_tuni
 		let other = other.expect("a settings card tuning with a fifth other than 700 cents");
 		let keys = c.get_key_layout().await.expect("the key layout");
 		let n = keys.key_number_of(keys.key_ids[0]).expect("a key number");
-		let qt = quarter_tone_label(other.notes[&n], "C", None);
-		assert!(qt.cents_from12.abs() + qt.qt.abs() > 0.0);
+		assert_ne!(other.notes[&n], t12.notes[&n], "the key plays the other tuning's pitch");
 		// back to 12-TET
 		assert!(c.press_settings_key(34).await.expect("a reply").ok);
 		assert!(c.get_tuning().await.expect("the tuning").is_plain12());
@@ -202,7 +203,7 @@ fn settings_keys_the_whitelist_answers_ok_the_rest_is_refused() {
 		}
 		// the voice keys switch the engine (24: bowed)
 		assert!(c.press_settings_key(24).await.expect("a reply").ok);
-		let current: Vec<_> = c.list_voices().await.into_iter().filter(|x| x.current).map(|x| x.name).collect();
+		let current: Vec<_> = c.list_voices().await.expect("the voices").into_iter().filter(|x| x.current).map(|x| x.name).collect();
 		assert_eq!(current.len(), 1);
 		assert!(current[0].starts_with("bowed:"));
 	});
@@ -283,7 +284,7 @@ fn save_to_striso_stcc_stcb_the_update_drive_save_touch_the_restart_the_values_r
 		let keys = c.get_params(Target::Keys).await.unwrap().params;
 		c.set_param(Target::Touch, touch.iter().position(|p| p.name == "pressure").expect("pressure") as u8, 1.75);
 		c.set_param(Target::Keys, keys.iter().position(|p| p.name == "D_3").expect("D_3") as u8, 1.4);
-		c.get_params(Target::Keys).await; // the writes landed
+		c.get_params(Target::Keys).await.ok(); // the writes landed
 		// the firmware builds the config from what it plays now
 		assert_eq!(c.get_config_uf2().await.expect("the config").len() % 512, 0);
 		let backups = TempDir::new("sv_backup");
@@ -351,51 +352,48 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		let opts = || BoardOptions { module_store: Some(store.clone()), ..Default::default() };
 		let b = realtime(opts());
 		let c = connect(&rt, &b).await;
-		let Some(slots) = c.list_module_slots().await else {
+		let Some(slots) = c.list_module_slots().await.ok() else {
 			eprintln!("skipped: this build has no engine slots (Stco)");
 			b.dispose();
 			return;
 		};
 		assert!(slots.iter().all(|s| s.state == SlotState::Empty));
-		let own = c.list_voices().await;
+		let own = c.list_voices().await.expect("the voices");
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
 		let bytes = std::fs::read(&pc).expect("the package");
 		let r = c.install_module(&bytes, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
-		assert!(r.ok(), "{:?}", r.error);
-		assert_eq!(r.error, None, "every progress crc as sent");
-		let done = r.done.clone().expect("done");
+		let done = r.expect("installed").done;
 		// the slot is written once every byte came (and was checked)
 		assert_eq!(seen.borrow().last().copied(), Some(InstallStep::Writing { slot: done.slot }));
 		let listed: Vec<_> = c.list_module_slots().await.unwrap().into_iter().filter(|s| s.holds_engine()).collect();
 		assert_eq!(listed.len(), 1);
 		assert_eq!((listed[0].slot, listed[0].id.clone(), listed[0].state), (done.slot, Some(done.id.clone()), SlotState::Ok));
-		assert_eq!(c.list_voices().await.len(), own.len(), "loaded at the next start");
+		assert_eq!(c.list_voices().await.expect("the voices").len(), own.len(), "loaded at the next start");
 		if let Some(arm) = &arm_only {
 			let a = c.install_module(&std::fs::read(arm).expect("the package"), None).await;
-			assert!(!a.ok(), "a board-only package has no image for this PC");
-			assert!(a.error.is_some_and(|e| !e.is_empty()));
+			assert!(matches!(a, Err(ClientError::Refused(why)) if !why.is_empty()), "a board-only package has no image for this PC");
 		}
 		c.disconnect().await;
 		b.dispose();
 
 		let b = realtime(opts());
 		let c = connect(&rt, &b).await;
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let names: Vec<_> = voices.iter().take(own.len()).map(|v| v.name.clone()).collect();
 		assert_eq!(names, own.iter().map(|v| v.name.clone()).collect::<Vec<_>>(), "the built-in engines first");
 		let added = &voices[own.len()..];
 		assert!(!added.is_empty());
 		assert!(added.iter().all(|v| v.engine == done.id));
-		assert!(c.select_voice(added[0].index).await.is_some_and(|s| s.ok));
-		assert_eq!(c.erase_module_slot(listed[0].slot).await, None);
+		assert!(c.select_voice(added[0].index).await.is_ok_and(|s| s.ok));
+		assert_eq!(c.erase_module_slot(listed[0].slot).await, Ok(()));
 		assert!(!c.list_module_slots().await.unwrap().iter().any(|s| s.holds_engine()));
 		c.disconnect().await;
 		b.dispose();
 
 		let b = realtime(opts());
 		let c = connect(&rt, &b).await;
-		assert_eq!(c.list_voices().await.len(), own.len(), "erased: gone at the next start");
+		assert_eq!(c.list_voices().await.expect("the voices").len(), own.len(), "erased: gone at the next start");
 		c.disconnect().await;
 		b.dispose();
 	});
@@ -420,25 +418,26 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		let opts = || BoardOptions { module_store: Some(store.clone()), ..Default::default() };
 		let b = realtime(opts());
 		let c = connect(&rt, &b).await;
-		if c.list_module_slots().await.is_none() {
+		if c.list_module_slots().await.is_err() {
 			eprintln!("skipped: this build has no engine slots (Stco)");
 			c.disconnect().await;
 			b.dispose();
 			return;
 		}
-		let built_in: std::collections::BTreeSet<String> = c.list_voices().await.into_iter().map(|v| v.engine).collect();
+		let built_in: std::collections::BTreeSet<String> =
+			c.list_voices().await.expect("the voices").into_iter().map(|v| v.engine).collect();
 		let mut put: Option<ModuleDone> = None;
 		let mut refused = Vec::new();
 		for p in &candidates {
 			let r = c.install_module(&std::fs::read(p).expect("the package"), None).await;
-			if let Some(d) = r.done.clone().filter(|d| !built_in.contains(&d.id)) {
+			if let Some(d) = r.as_ref().ok().map(|r| r.done.clone()).filter(|d| !built_in.contains(&d.id)) {
 				put = Some(d);
 				break;
 			}
 			let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-			refused.push(format!("{name}: {}", r.error.clone().unwrap_or_else(|| "built in".into())));
-			if let Some(d) = &r.done {
-				assert_eq!(c.erase_module_slot(d.slot).await, None);
+			refused.push(format!("{name}: {}", r.as_ref().err().map_or_else(|| "built in".into(), |e| e.to_string())));
+			if let Ok(r) = &r {
+				assert_eq!(c.erase_module_slot(r.done.slot).await, Ok(()));
 			}
 		}
 		let Some(put) = put else {
@@ -452,7 +451,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		b.dispose();
 		let b = realtime(opts()); // a module loads at the next start
 		let c = connect(&rt, &b).await;
-		let Some(vk0) = c.get_voice_keys().await else {
+		let Some(vk0) = c.get_voice_keys().await.ok() else {
 			eprintln!("skipped: this build has no voice keys (Stca)");
 			c.disconnect().await;
 			b.dispose();
@@ -460,7 +459,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		};
 		assert!(vk0.get(14).expect("key 14").empty());
 		assert_eq!(vk0.get(26).expect("key 26").engine.as_deref(), Some("wind"));
-		let entry = c.list_voices().await.into_iter().find(|v| v.engine == id).expect("its voice").index;
+		let entry = c.list_voices().await.expect("the voices").into_iter().find(|v| v.engine == id).expect("its voice").index;
 		let a = c.assign_voice_key(14, entry).await.expect("a reply");
 		assert!(a.ok);
 		assert_eq!(a.engine.as_deref(), Some(id.as_str()));
@@ -474,7 +473,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		assert_eq!(layout.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
 		assert!(!layout.get(14).expect("key 14").short.is_empty());
 		// played from the key: Settings + key 14 selects it
-		assert!(c.press_settings_key(14).await.is_some_and(|r| r.ok));
+		assert!(c.press_settings_key(14).await.is_ok_and(|r| r.ok));
 		let b2 = b.clone();
 		until10(&rt, move || b2.state().voice == entry).await;
 		// Save to Striso: the board's edits, through the drive; the restart; the key holds the engine
@@ -495,7 +494,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		assert_eq!(bare.get(14).expect("key 14").state, VoiceKeyState::Missing);
 		assert_eq!(bare.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
 		assert!(c2.get_settings_layout().await.expect("the layout").get(14).is_none());
-		assert!(c2.press_settings_key(14).await.is_some_and(|r| !r.ok));
+		assert!(c2.press_settings_key(14).await.is_ok_and(|r| !r.ok));
 		c2.disconnect().await;
 		b2.dispose();
 		b.dispose();

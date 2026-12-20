@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use futures::FutureExt;
 use striso_audio::*;
-use striso_proto::UsbAudioStats;
 use striso_proto::rt::ManualRuntime;
+use striso_proto::usb_audio_stats::UsbAudioStats;
 
 #[test]
 fn the_baseline_then_the_counters_and_the_target() {
@@ -50,7 +50,7 @@ fn the_baseline_then_the_counters_and_the_target() {
 	assert_eq!(*targets.borrow(), vec![96, 112], "an underrun: Auto one step up, sent to the board");
 	alive.set(false);
 	m.advance_ms(2000);
-	m.run(task);
+	m.block_on(task);
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn a_board_without_stcu_is_not_asked_again() {
 		Box::new(move |s: &str| l.borrow_mut().push(s.to_string())),
 	));
 	let l2 = link.clone();
-	m.run(async move { l2.run().await });
+	m.block_on(async move { l2.run().await });
 	assert_eq!(asked.get(), 3, "three misses, then no more");
 	assert!(logs.borrow().iter().any(|l| l.contains("does not report its USB audio counters")));
 }

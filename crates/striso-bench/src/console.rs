@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, StreamExt};
 use regex::Regex;
+use striso_proto::protocol::{Cmd, select_voice_command};
 use striso_proto::rt::{Completer, Rt, Signal, Task};
-use striso_proto::{
-	Cmd, Transport, UsbAudioStats, UsbErrorCode, WRITE_TIMEOUT, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats,
-	parse_usb_audio_target, select_voice_command,
+use striso_proto::transport::WRITE_TIMEOUT;
+use striso_proto::usb_audio_stats::{
+	UsbAudioStats, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats, parse_usb_audio_target,
 };
+use striso_proto::{Transport, UsbErrorCode};
 use striso_usb::{UsbService, UsbTransport, now_micros};
 
 /// "usb audio marker 7: frame 1234 index 0 level 101 target 96, bus 2345 us after rx (rx frame

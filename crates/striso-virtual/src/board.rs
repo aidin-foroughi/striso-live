@@ -242,6 +242,7 @@ impl VirtualBoard {
 	// --- time and audio ------------------------------------------------------------------------------
 
 	/// Runs `frames` of virtual time; the USB audio (interleaved stereo, the board's samples / 2^31).
+	/// An error while the board runs in real time ([`VirtualBoard::start_realtime`]: stop it first).
 	pub fn render(&self, frames: usize) -> Result<Vec<f32>, String> {
 		let mut out = vec![0f32; frames * 2];
 		let mut done = 0;
@@ -447,8 +448,16 @@ impl VirtualBoard {
 
 	// --- injection --------------------------------------------------------------------------------------
 
-	/// A key message as the scanner sends it: id 0..67, values in 14 bit steps (8191 = 1.0; a hard
-	/// press goes past it: the synth gets it all, the stream saturates); pres 0 releases.
+	/// A key message as the key scanner sends it (the firmware's key_scanner: `{ID_DIS, button,
+	/// pres, velo, x, y}`), into the firmware's message queue as the scanner's would go:
+	/// - `id`: the button, 0..67 (the key layout's ids, StcG);
+	/// - `pres`: the pressure, 8191 = 1.0 (a hard press goes past it: the synth gets it all, the
+	///   stream saturates); 0 releases the key;
+	/// - `velo`: the pressure's rate of change, in the same steps (a strike is large and positive);
+	/// - `x`, `y`: where on the key the press is, across and along it, signed, 8191 = 1.0.
+	///
+	/// The board runs it at its next step: in real time ([`VirtualBoard::start_realtime`]) at once,
+	/// else in the next [`VirtualBoard::render`] or [`VirtualBoard::advance_ms`].
 	pub fn inject_key(&self, id: i32, pres: i32, velo: i32, x: i32, y: i32) {
 		self.inject_key_from(Src::Dis, id, pres, velo, x, y);
 	}

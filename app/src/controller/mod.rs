@@ -27,16 +27,16 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use live_core::harmony::{MusicKey, make_key, scale_def};
+use live_core::live_state::LiveState;
+use live_core::params::{Preset, Random, parse_preset_file};
 use serde_json::Value;
 use striso_audio::{AudioBackend, AudioPrefs, AudioRoute, MidiBackend, MidiInputs, MidiInputsOptions, ThroughPc, ThroughPcOptions};
 use striso_proto::board_state::{BoardState, HeroKnobs, SettingsLayout};
 use striso_proto::client::StrisoClient;
 use striso_proto::dials::DialInfo;
-use striso_proto::harmony::{MusicKey, make_key, scale_def};
 use striso_proto::layout::{KeyLayout, parse_key_layout};
-use striso_proto::live_state::LiveState;
 use striso_proto::modules::ModuleSlot;
-use striso_proto::params::{Preset, Random, parse_preset_file};
 use striso_proto::playable::PlayableBoard;
 use striso_proto::presets::{BoardPreset, OpenReport, PresetList};
 use striso_proto::protocol::{LoadReading, Target, VersionInfo, VoiceEntry};
@@ -58,7 +58,7 @@ use crate::session::sound_routing::SoundRouting;
 use crate::session::{FailKind, IdleWhy, Mode, SessionState};
 use crate::store::Store;
 use crate::virtual_support::{VirtualRuntimeHandle, VirtualStrisoRuntime};
-use striso_proto::app_home::app_support_dir;
+use live_core::app_home::app_support_dir;
 
 /// The engine slots' last word: what the last install or erase came to, and whether it went wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]

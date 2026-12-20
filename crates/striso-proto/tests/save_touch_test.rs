@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use striso_proto::rt::RealRuntime;
-use striso_proto::*;
+use striso_proto::save_touch::*;
 use support::read_fixture;
 
 fn reply() -> Vec<String> {

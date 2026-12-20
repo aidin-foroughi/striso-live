@@ -15,9 +15,9 @@ fn u_and_t_on_the_virtual_board_its_counters_and_the_ring_target_it_reports() {
 		assert_eq!(st.streaming, Some(false), "no host streams the virtual board's USB audio");
 		assert_eq!(st.drops(), 0);
 		let target = st.ring_target.expect("a ring target") as i32;
-		assert_eq!(c.set_usb_audio_target(0).await, Some(target), "0 only asks");
+		assert_eq!(c.set_usb_audio_target(0).await.ok(), Some(target), "0 only asks");
 		let other = if target == 80 { 96 } else { 80 };
-		assert_eq!(c.set_usb_audio_target(other).await, Some(other));
+		assert_eq!(c.set_usb_audio_target(other).await.ok(), Some(other));
 		assert_eq!(c.get_usb_audio_stats().await.expect("again").ring_target, Some(other as i64));
 	});
 }

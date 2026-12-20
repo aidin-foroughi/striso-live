@@ -21,7 +21,8 @@ use futures::future::LocalBoxFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
 use nusb::{ErrorKind, MaybeFuture};
 use striso_proto::protocol::{Cmd, Usb};
-use striso_proto::{Lost, LostWait, Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
+use striso_proto::transport::{Lost, LostWait, WRITE_TIMEOUT};
+use striso_proto::{Transport, UsbError, UsbErrorCode};
 
 /// Bulk IN transfers kept in flight while connected.
 const READS_IN_FLIGHT: usize = 16;

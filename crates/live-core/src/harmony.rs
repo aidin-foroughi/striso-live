@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::protocol::FormatError;
+use striso_proto::protocol::FormatError;
 
 pub fn pc_of(tpc: i32) -> i32 {
 	(tpc * 7).rem_euclid(12)

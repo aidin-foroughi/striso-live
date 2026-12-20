@@ -19,8 +19,8 @@ use striso_audio::{
 	AudioBackend, AudioConfig, AudioDevice, AudioPrefs, AudioStatus, AudioTransport, AutoBuffer, AutoMemory, BoardAudioLink, DevState,
 	DropSide, NativeAudioBackend, ThroughPc, ThroughPcOptions, ThroughState, gain_of,
 };
-use striso_proto::UsbAudioStats;
 use striso_proto::rt::{Rt, Task};
+use striso_proto::usb_audio_stats::UsbAudioStats;
 
 use crate::console::{BoardConsole, Exchange, MarkerReply};
 use crate::marker::{Find, MarkerHit, channel_of, find_marker};

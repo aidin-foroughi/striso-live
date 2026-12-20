@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Pixels, Task, Window, canvas, div, px};
+use live_core::touch::{PressureTrace, Suggestion};
+use striso_proto::board_state::SettingsGroup;
 use striso_proto::dials::DialInfo;
 use striso_proto::protocol::{Param, Target, conform_value};
-use striso_proto::settings_map::SettingsGroup;
-use striso_proto::touch::{PressureTrace, Suggestion};
 
 use super::chrome::Dialog;
 use super::controls::{BtnKind, MenuItem, empty_note, micro, tip};

@@ -243,7 +243,7 @@ impl Rig {
 		d.audio_backend = Some(audio.clone());
 		d.midi_backend = Some(midi.clone());
 		d.backup_dir = Some(tmp.path().join("backups"));
-		d.random = Some(striso_proto::params::Random::new(7));
+		d.random = Some(live_core::params::Random::new(7));
 		let ctl = AppController::new(d);
 		ctl.virtual_rt.factory.set(!o.empty_slots);
 		if o.through {

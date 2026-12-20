@@ -51,7 +51,7 @@ fn stch_follows_the_voice_each_engines_hero_knobs_are_parameters_of_its_voice_or
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let fx: BTreeSet<String> = c.get_params(Target::Fx).await.expect("fx").params.into_iter().map(|p| p.name).collect();
 		let mut firsts = BTreeMap::new();
 		for v in &voices {
@@ -59,7 +59,7 @@ fn stch_follows_the_voice_each_engines_hero_knobs_are_parameters_of_its_voice_or
 		}
 		assert!(firsts.len() > 3);
 		for v in firsts.values() {
-			assert!(c.select_voice(v.index).await.is_some_and(|s| s.ok), "{}", v.name);
+			assert!(c.select_voice(v.index).await.is_ok_and(|s| s.ok), "{}", v.name);
 			let h = c.get_heroes().await.expect("the heroes");
 			assert_eq!(h.voice, v.index, "{}", v.name);
 			let own: BTreeSet<String> = c.get_params(Target::Voice).await.expect("p").params.into_iter().map(|p| p.name).collect();
@@ -83,7 +83,7 @@ fn x_y_and_y_the_counter_goes_up_when_the_state_changes_not_between_idle_reads()
 		let layout = c.get_settings_layout().await.expect("the layout");
 		assert!(!layout.keys.is_empty());
 		let n0 = c.get_change_count().await.expect("the counter");
-		assert_eq!(c.get_change_count().await, Some(n0));
+		assert_eq!(c.get_change_count().await.ok(), Some(n0));
 		let s0 = c.get_state().await.expect("the state");
 		let (key, k) = layout
 			.keys

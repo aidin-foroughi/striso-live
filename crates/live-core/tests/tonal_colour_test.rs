@@ -2,7 +2,7 @@
 //! degree and scale, the role of each pitch class in a recognised chord.
 use std::collections::BTreeMap;
 
-use striso_proto::*;
+use live_core::harmony::*;
 
 const T: TonalFunction = TonalFunction::Tonic;
 const S: TonalFunction = TonalFunction::Subdominant;

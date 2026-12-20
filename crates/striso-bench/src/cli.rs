@@ -28,9 +28,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
+use live_core::app_home::{SETTINGS_FILE, app_support_dir};
 use serde_json::{Map, Value, json};
 use striso_audio::{AudioBackend, AudioPrefs, BACKEND_NULL, BACKEND_SYSTEM, NativeAudioBackend, pick_input};
-use striso_proto::app_home::{SETTINGS_FILE, app_support_dir};
 use striso_proto::rt::Rt;
 
 use crate::bench::{BenchEnv, run_out, run_through, run_usb_in};

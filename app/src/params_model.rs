@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
+use live_core::params::{History, Random, SOUND_TARGETS, mutate_values};
 use striso_proto::client::StrisoClient;
-use striso_proto::params::{History, Random, SOUND_TARGETS, mutate_values};
 use striso_proto::protocol::{Param, Target, conform_value};
 
 /// A value sent to the board, not read back yet.

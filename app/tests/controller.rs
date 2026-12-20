@@ -114,7 +114,7 @@ fn the_key_layout_is_the_boards_kept_as_it_sent_it_for_the_next_start() {
 	r.start();
 	live_on(&r);
 	let c = r.ctl.client().unwrap();
-	let board = r.run(5000, async move { c.get_key_layout().await }).expect("StcG");
+	let board = r.run(5000, async move { c.get_key_layout().await.ok() }).expect("StcG");
 	let l = r.ctl.key_layout().unwrap();
 	assert_eq!(l.lines, board.lines);
 	assert_eq!(l.keys.len(), board.keys.len());
@@ -315,7 +315,7 @@ fn presets_save_recall_onto_another_voice_export_and_import() {
 	assert_eq!(r.ctl.find_param(Target::Voice, &p.name).unwrap().value, want);
 	r.pass(200);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await.ok() }).unwrap();
 	assert!((got.params[p.index as usize].value - want).abs() < 1e-6, "on the board");
 	r.finish();
 }
@@ -347,7 +347,7 @@ fn the_edited_sound_comes_back_after_a_reconnect_with_a_restore_action() {
 	assert!(r.ctl.can_undo());
 	r.pass(200);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await.ok() }).unwrap();
 	assert!((got.params[p.index as usize].value - want).abs() < 1e-6, "restored on the board");
 	r.finish();
 }
@@ -366,7 +366,7 @@ fn an_edit_shows_pending_until_the_board_reads_it_back() {
 	r.until("confirmed by the board", 4000, || !r.ctl.sound().is_pending(Target::Voice, &p.name));
 	assert!((r.ctl.find_param(Target::Voice, &p.name).unwrap().value - v).abs() < 1e-6);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await.ok() }).unwrap();
 	assert!((got.params[p.index as usize].value - v).abs() < 1e-6);
 	r.finish();
 }

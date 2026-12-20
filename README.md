@@ -278,13 +278,18 @@ entitlements, so every build runs as a signed one will.
 bench's simulation, the licences, the build, its bundle, archives and installer (opened as the OS
 would), a smoke run. The workspace:
 
-- `crates/striso-proto`: the console protocol and stream parser, the client (request queue,
-  coalesced parameter writes, stream watchdog), the key layout (StcG), live key state, harmony,
-  parameters/presets/undo/morph, key equalizer math, the settings map, the save flow (the
-  firmware's Stcc to the update drive); and the single-threaded async runtime everything above
-  runs on (`rt`: real time, fake time for the tests, GPUI's executor in the app). Its tests read
-  the firmware's own replies (`tests/fixtures/`, recorded by
-  `crates/striso-virtual/examples/record_fixtures.rs`) and its transcripts.
+- `crates/striso-proto`: the board's protocol: the console commands and their replies, the
+  stream parser, the client (request queue, each request an error when it has no answer, coalesced
+  parameter writes, stream watchdog), what the board reports (its key layout, settings keys,
+  voices, presets, tuning, engine-module slots, voice keys, dials, USB audio counters), the save
+  flow (the firmware's Stcc to the update drive); and the single-threaded async runtime everything
+  above runs on (`rt`: real time, fake time for the tests, GPUI's executor in the app). The
+  firmware's board tool builds on it alone. Its tests read the firmware's own replies
+  (`tests/fixtures/`, recorded by `crates/striso-virtual/examples/record_fixtures.rs`) and its
+  transcripts.
+- `crates/live-core`: Striso Live's own logic over it: harmony, the sound's parameters (presets,
+  undo, morph, mutation), the key equalizer's maths, the live key state, the settings overlay's
+  words, a tuning for people (its name, the quarter-tone notation), the app's folder.
 - `crates/striso-usb`: the Striso's console on nusb: a reader thread with 16 bulk IN transfers in
   flight; the UI never waits on USB.
 - `crates/striso-virtual`: the firmware compiled for this computer (`striso_virtual`, loaded at run

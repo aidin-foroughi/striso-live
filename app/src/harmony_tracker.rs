@@ -1,8 +1,8 @@
 //! The chord readout behind the live view: held keys must be stable for 70 ms before they are
 //! named (no flicker in rolled chords) and for 160 ms before they join the progression; a key
 //! finder listens along. It reads the live state it is given; `changed` says the readout changed.
-use striso_proto::harmony::{Harmony, HarmonyKind, KeyEstimate, KeyFinder, MusicKey, SNote, analyze, pc_of};
-use striso_proto::live_state::LiveState;
+use live_core::harmony::{Harmony, HarmonyKind, KeyEstimate, KeyFinder, MusicKey, SNote, analyze, pc_of};
+use live_core::live_state::LiveState;
 
 #[derive(Clone, Debug)]
 pub struct ProgEntry {

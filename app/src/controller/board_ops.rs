@@ -4,10 +4,11 @@
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use live_core::settings_overlay::led_color;
 use regex::Regex;
+use striso_proto::board_state::SettingsGroup;
 use striso_proto::presets::{PRESET_MAX_DESCRIPTION, PRESET_MAX_TEXT, PRESET_MAX_TITLE};
 use striso_proto::protocol::{Param, command_char};
-use striso_proto::settings_map::{SettingsGroup, led_color};
 use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY};
 
 use super::*;
@@ -36,7 +37,7 @@ impl AppController {
 			}
 		};
 		let before = self.st().voice_keys.get(key).cloned();
-		let r = c.assign_voice_key(key, entry).await;
+		let r = c.assign_voice_key(key, entry).await.ok();
 		if !self.is_client(&c) {
 			return false;
 		}
@@ -65,12 +66,12 @@ impl AppController {
 		if !self.is_client(&c) {
 			return false;
 		}
-		let vk = c.get_voice_keys().await;
-		let layout = c.get_settings_layout().await;
+		let vk = c.get_voice_keys().await.ok();
+		let layout = c.get_settings_layout().await.ok();
 		if !self.is_client(&c) {
 			return false;
 		}
-		let count = c.get_change_count().await;
+		let count = c.get_change_count().await.ok();
 		{
 			let mut st = self.st_mut();
 			if let Some(vk) = vk {
@@ -209,7 +210,7 @@ impl AppController {
 		}
 		self.st_mut().led_pulse_t = self.clock_ms();
 		self.notify();
-		let r = c.press_settings_key(id).await;
+		let r = c.press_settings_key(id).await.ok();
 		if !self.is_client(&c) {
 			return false;
 		}
@@ -223,7 +224,7 @@ impl AppController {
 		}
 		self.log(&format!("K ok {id}: {}", f.title));
 		// what it changed, as the board reports it
-		let n = c.get_change_count().await;
+		let n = c.get_change_count().await.ok();
 		if !self.is_client(&c) {
 			return false;
 		}
@@ -248,7 +249,7 @@ impl AppController {
 
 	pub async fn refresh_dials(&self) {
 		let Some(c) = self.client() else { return };
-		let l = c.list_dials().await;
+		let l = c.list_dials().await.ok();
 		if !self.is_client(&c) {
 			return;
 		}
@@ -271,7 +272,7 @@ impl AppController {
 				return None;
 			}
 		};
-		let v = c.set_dial(d.id, value).await;
+		let v = c.set_dial(d.id, value).await.ok();
 		if !self.is_client(&c) {
 			return None;
 		}
@@ -282,7 +283,7 @@ impl AppController {
 			}
 			Some(v) => self.log(&format!("StcT {} {v}", d.name)),
 		}
-		let s = c.get_state().await;
+		let s = c.get_state().await.ok();
 		self.apply_state(s);
 		self.notify();
 		v
@@ -474,7 +475,7 @@ impl AppController {
 	}
 
 	pub(super) async fn read_heroes(&self, c: &Rc<StrisoClient>) {
-		let h = c.get_heroes().await;
+		let h = c.get_heroes().await.ok();
 		if !self.is_client(c) {
 			return;
 		}
@@ -516,7 +517,7 @@ impl AppController {
 
 	pub async fn refresh_board_presets(&self) {
 		let Some(c) = self.client() else { return };
-		let l = c.list_presets().await;
+		let l = c.list_presets().await.ok();
 		if !self.is_client(&c) {
 			return;
 		}
@@ -575,7 +576,7 @@ impl AppController {
 			return None;
 		}
 		let c = self.preset_begin()?;
-		let r = c.save_preset_as(title, description).await;
+		let r = c.save_preset_as(title, description).await.ok();
 		self.preset_end();
 		let r = r?;
 		if !r.ok {
@@ -596,7 +597,7 @@ impl AppController {
 	/// (what was clamped, skipped, missing), as the board said it.
 	pub async fn open_board_preset(&self, p: &BoardPreset) -> Option<OpenReport> {
 		let c = self.preset_begin()?;
-		let r = c.open_preset(p.id).await;
+		let r = c.open_preset(p.id).await.ok();
 		self.preset_end();
 		let Some(r) = r else {
 			if self.can_send() {
@@ -619,7 +620,7 @@ impl AppController {
 	/// Delete a user preset from the board.
 	pub async fn delete_board_preset(&self, p: &BoardPreset) -> bool {
 		let Some(c) = self.preset_begin() else { return false };
-		let r = c.delete_preset(p.id).await;
+		let r = c.delete_preset(p.id).await.ok();
 		self.preset_end();
 		let Some(r) = r else { return false };
 		if !r.ok {
@@ -640,7 +641,7 @@ impl AppController {
 	/// Share: the preset's text as the board has it (any preset), for a .json file.
 	pub async fn preset_file_text(&self, p: &BoardPreset) -> Option<String> {
 		let c = self.preset_begin()?;
-		let r = c.preset_text(p.id).await;
+		let r = c.preset_text(p.id).await.ok();
 		self.preset_end();
 		let r = r?;
 		if r.text.is_none() {
@@ -686,7 +687,7 @@ impl AppController {
 			return None;
 		}
 		let c = self.preset_begin()?;
-		let r = c.install_preset(&bytes).await;
+		let r = c.install_preset(&bytes).await.ok();
 		self.preset_end();
 		let r = r?;
 		if !r.ok {
@@ -916,7 +917,7 @@ impl AppController {
 				return;
 			};
 			self.log(&format!("> StcW {n}"));
-			let r = cl.select_voice(n as i32).await;
+			let r = cl.select_voice(n as i32).await.ok();
 			match &r {
 				None => self.log_kind("(no reply)", LogKind::Err),
 				Some(r) if r.ok => self.log_kind(&format!("voice {} {}", r.index, r.name.clone().unwrap_or_default()), LogKind::Out),

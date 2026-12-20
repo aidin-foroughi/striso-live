@@ -13,7 +13,7 @@ use gpui::{
 	AnyElement, App, Bounds, Context, CursorStyle, ElementId, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Role,
 	ScrollEvent, SharedString, Window, canvas, div, px,
 };
-use striso_proto::params::format_param;
+use live_core::params::format_param;
 use striso_proto::protocol::{Kind, Param, Target, conform_value};
 
 use super::controls::{Keys, pip, tip};

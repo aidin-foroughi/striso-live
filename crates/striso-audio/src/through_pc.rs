@@ -118,7 +118,7 @@ impl Default for AudioPrefs {
 }
 
 impl AudioPrefs {
-	/// Their key in the app's settings file (striso_proto::app_home).
+	/// Their key in the app's settings file (live_core::app_home).
 	pub const STORE_KEY: &str = "audio";
 	pub const BOARD_BUFFERS: [i64; 4] = [72, 96, 120, 144];
 	pub const AUTO: i64 = 0;

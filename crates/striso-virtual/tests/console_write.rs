@@ -49,10 +49,13 @@ fn a_board_gone_false_a_console_that_never_takes_more_an_error_after_the_stall()
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let r = rt.clone();
-	assert_eq!(m.run(async move { write_all(&r, |_| -1, 10, WRITE_STALL, WRITE_RETRY).await }), Ok(false));
+	assert_eq!(m.block_on(async move { write_all(&r, |_| -1, 10, WRITE_STALL, WRITE_RETRY).await }), Ok(false));
 	let r = rt.clone();
-	assert_eq!(m.run(async move { write_all(&r, |from| if from == 0 { 5 } else { -1 }, 10, WRITE_STALL, WRITE_RETRY).await }), Ok(false));
+	assert_eq!(
+		m.block_on(async move { write_all(&r, |from| if from == 0 { 5 } else { -1 }, 10, WRITE_STALL, WRITE_RETRY).await }),
+		Ok(false)
+	);
 	let r = rt.clone();
-	let stalled = m.run(async move { write_all(&r, |_| 3, 10, Duration::from_millis(50), Duration::from_millis(5)).await });
+	let stalled = m.block_on(async move { write_all(&r, |_| 3, 10, Duration::from_millis(50), Duration::from_millis(5)).await });
 	assert!(stalled.is_err(), "{stalled:?}");
 }

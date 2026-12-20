@@ -7,13 +7,13 @@ mod ui;
 use std::sync::Mutex;
 
 use gpui::{AppContext, Bounds, Pixels, point, px};
+use live_core::harmony::{ChordRole, barry_harris_text, chord_role, scale_formula};
 use striso_live::controller::{AppController, KeyColour, Names};
 use striso_live::ui::accidentals::{qt_label_fit, qt_label_layout};
 use striso_live::ui::board_view::key_center;
 use striso_live::ui::paint::Painter;
 use striso_live::ui::scale_picker::scale_search;
 use striso_live::ui::voice_keys::keys_to_offer;
-use striso_proto::harmony::{ChordRole, barry_harris_text, chord_role, scale_formula};
 use striso_proto::protocol::Target;
 
 /// one Virtual at a time (the board's library is process-wide)
@@ -184,7 +184,7 @@ fn quarter_tones_and_colours() {
 	let fine = |s: &mut ui::Shot, cents: f64| {
 		let d = s.ctl.st().dials.clone().expect("dials").into_iter().find(|d| d.name == "fine").expect("the fine dial");
 		let c = s.ctl.client().expect("a client");
-		s.rt.block_on(async move { c.set_dial(d.id, cents).await });
+		s.rt.block_on(async move { c.set_dial(d.id, cents).await.ok() });
 		s.until("the fine tune", 10.0, move |c| c.st().tuning.as_ref().is_some_and(|t| (t.offset_cents() - cents).abs() < 0.01));
 	};
 	let chord = [25, 29, 32];

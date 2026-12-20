@@ -28,6 +28,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, AsyncApp, QuitMode, WindowingRequest};
+use live_core::app_home::{SETTINGS_FILE, app_support_dir};
 use striso_audio::{AudioBackend, BACKEND_SYSTEM, NativeAudioBackend, NativeMidiBackend};
 use striso_live::app_log::app_log;
 use striso_live::controller::{AppController, AppDeps, AppOptions};
@@ -36,7 +37,6 @@ use striso_live::session::session::UsbIntent;
 use striso_live::store::Store;
 use striso_live::ui::{Chrome, Screen};
 use striso_live::usb::NativeUsbBackend;
-use striso_proto::app_home::{SETTINGS_FILE, app_support_dir};
 
 /// the console of the shell that started the app (Windows: a GUI app has none of its own), so its
 /// lines reach a terminal as they reach a pipe

@@ -4,17 +4,18 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use live_core::harmony::{spell_tonic, tpc_name};
+use live_core::params::{SOUND_TARGETS, Snapshot, collection_json, make_preset, morph_values, snapshot};
+use live_core::touch::{Measured, Suggestion, median, suggest_factors};
+use live_core::tuning_text::{QtLabel, quarter_tone_label};
 use serde_json::json;
-use striso_proto::harmony::{spell_tonic, tpc_name};
-use striso_proto::params::{SOUND_TARGETS, Snapshot, collection_json, make_preset, morph_values, snapshot};
 use striso_proto::protocol::{Cmd, Param, conform_value};
 use striso_proto::save_touch::{SaveTouchOptions, save_touch};
-use striso_proto::touch::{Measured, Suggestion, median, suggest_factors};
-use striso_proto::tuning::{QtLabel, quarter_tone_label};
 
 use super::*;
 use crate::morph_model::{MorphHost, MorphMode, MorphMotion};
 use crate::session::resources::Res;
+use live_core::tuning_text::{reference_text, tuning_name};
 
 impl AppController {
 	// the parameters ---------------------------------------------------------------------------
@@ -431,7 +432,7 @@ impl AppController {
 			return;
 		}
 		self.st_mut().tuning_busy = true;
-		let t = c.get_tuning().await;
+		let t = c.get_tuning().await.ok();
 		if self.is_client(&c) {
 			match t {
 				None => {
@@ -445,15 +446,15 @@ impl AppController {
 				Some(t) => {
 					let (name, layout_name_was, supported, suggested, names) = {
 						let st = self.st();
-						let name = t.name_in(&st.settings_layout).name;
-						let was = st.tuning.as_ref().map(|w| w.name_in(&st.settings_layout).name);
+						let name = tuning_name(&t, &st.settings_layout).name;
+						let was = st.tuning.as_ref().map(|w| tuning_name(w, &st.settings_layout).name);
 						(name, was, st.tuning_supported, st.tuning_suggested, st.names)
 					};
 					if supported != Some(true) {
-						self.log(&format!("tuning: {name}{}", t.reference_text().map(|r| format!(", {r}")).unwrap_or_default()));
+						self.log(&format!("tuning: {name}{}", reference_text(&t).map(|r| format!(", {r}")).unwrap_or_default()));
 					}
 					let plain = t.is_plain12();
-					let reference = t.reference_text();
+					let reference = reference_text(&t);
 					{
 						let mut st = self.st_mut();
 						st.tuning_supported = Some(true);
@@ -485,12 +486,12 @@ impl AppController {
 	/// The tuning's names: from the N reply, else 12-TET (the layout's assumption).
 	pub fn tuning_name(&self) -> String {
 		let st = self.st();
-		st.tuning.as_ref().map(|t| t.name_in(&st.settings_layout).name).unwrap_or_else(|| "12-TET".into())
+		st.tuning.as_ref().map(|t| tuning_name(t, &st.settings_layout).name).unwrap_or_else(|| "12-TET".into())
 	}
 
 	pub fn tuning_short(&self) -> String {
 		let st = self.st();
-		st.tuning.as_ref().map(|t| t.name_in(&st.settings_layout).short).unwrap_or_else(|| "12TET".into())
+		st.tuning.as_ref().map(|t| tuning_name(t, &st.settings_layout).short).unwrap_or_else(|| "12TET".into())
 	}
 
 	/// The board plays something other than 12-TET (chord names stay spelled, 12-TET by letter).
@@ -783,7 +784,7 @@ impl AppController {
 		// the values as the board lists them right now
 		self.refresh_params(&[Target::Touch, Target::Keys], false).await;
 		// and the voice keys' edits as the board lists them now (Stca)
-		if let Some(vk) = c.get_voice_keys().await {
+		if let Ok(vk) = c.get_voice_keys().await {
 			self.st_mut().voice_keys = vk;
 		}
 		let expect: Vec<(Target, Vec<(String, f64)>)> = [Target::Touch, Target::Keys]

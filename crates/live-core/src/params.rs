@@ -6,9 +6,15 @@ use std::time::SystemTime;
 
 use serde_json::{Map, Value, json};
 
-use crate::civil::Civil;
 use crate::num_fmt::to_fixed;
-use crate::protocol::{Kind, Param, Target, conform_value, re};
+use striso_proto::civil::Civil;
+use striso_proto::protocol::{Kind, Param, Target, conform_value};
+
+macro_rules! re {
+	($name:ident, $pat:expr) => {
+		static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($pat).expect("a valid regex"));
+	};
+}
 
 /// Sound targets: 0 voice, 1 master effects.
 pub const SOUND_TARGETS: [Target; 2] = [Target::Voice, Target::Fx];

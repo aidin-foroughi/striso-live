@@ -1,7 +1,7 @@
 //! StcU: the board's USB audio counters, parsed by their words (the firmware's reply is text); Stct,
 //! the board's ring target. The client
 //! asking the board: crates/striso-virtual's USB audio tests.
-use striso_proto::*;
+use striso_proto::{protocol::*, usb_audio_stats::*};
 
 // the UAC2 firmware (doc/usb_audio.md)
 const UAC2: [&str; 9] = [

@@ -11,8 +11,8 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
-use striso_proto::UsbAudioStats;
 use striso_proto::rt::Rt;
+use striso_proto::usb_audio_stats::UsbAudioStats;
 
 use crate::backend::Callback;
 use crate::through_pc::{BoardAudioStats, ThroughPc};

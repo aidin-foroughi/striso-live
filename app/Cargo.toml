@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 striso-proto.workspace = true
+live-core.workspace = true
 striso-usb.workspace = true
 striso-virtual.workspace = true
 striso-audio.workspace = true

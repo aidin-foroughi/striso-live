@@ -8,7 +8,7 @@ use gpui::{
 	AnyElement, App, Bounds, Context, CursorStyle, ElementId, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window,
 	canvas, div, px,
 };
-use striso_proto::params::{CORNER_POS, corner_weights};
+use live_core::params::{CORNER_POS, corner_weights};
 
 use super::controls::{BtnKind, Keys, tip};
 use super::icons::{self, Icon};

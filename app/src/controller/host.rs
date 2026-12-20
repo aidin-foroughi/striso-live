@@ -96,7 +96,7 @@ impl AppController {
 			app_log().add(&format!("no stream messages for {:.1} s while bytes arrive: sent S again", *q as f64 / 1000.0), LogKind::Err)
 		}));
 		*self.board_subs.borrow_mut() = subs;
-		let v = c.get_version().await;
+		let v = c.get_version().await.ok();
 		if !current() {
 			return None;
 		}
@@ -121,10 +121,10 @@ impl AppController {
 			self.trace("version", false);
 		}
 		// the app needs the current firmware: it reports its key layout, settings layout and state
-		let keys = c.get_key_layout().await;
-		let layout = if keys.is_some() { c.get_settings_layout().await } else { None };
-		let count = if layout.is_some() { c.get_change_count().await } else { None };
-		let hero = if count.is_some() { c.get_heroes().await } else { None };
+		let keys = c.get_key_layout().await.ok();
+		let layout = if keys.is_some() { c.get_settings_layout().await.ok() } else { None };
+		let count = if layout.is_some() { c.get_change_count().await.ok() } else { None };
+		let hero = if count.is_some() { c.get_heroes().await.ok() } else { None };
 		if !current() {
 			return None;
 		}
@@ -138,12 +138,12 @@ impl AppController {
 			st.heroes = Some(hero);
 			st.state_count = Some(count);
 		}
-		let vk = c.get_voice_keys().await.unwrap_or_else(VoiceKeys::empty);
+		let vk = c.get_voice_keys().await.ok().unwrap_or_else(VoiceKeys::empty);
 		self.st_mut().voice_keys = vk;
 		if !current() {
 			return None;
 		}
-		let s = c.get_state().await;
+		let s = c.get_state().await.ok();
 		self.apply_state(s);
 		self.refresh_voices().await;
 		if !current() {
@@ -331,7 +331,7 @@ impl AppController {
 			return;
 		}
 		self.st_mut().state_busy = true;
-		let n = c.get_change_count().await;
+		let n = c.get_change_count().await.ok();
 		let go = match n {
 			Some(n) if self.is_client(c) && Some(n) != self.st().state_count => {
 				// an edit in progress: its own read-back comes after the gesture
@@ -352,7 +352,7 @@ impl AppController {
 
 	/// The state, the voice list and every parameter value, as the board has them now.
 	pub(super) async fn read_board(&self, c: &Rc<StrisoClient>) {
-		let s = c.get_state().await;
+		let s = c.get_state().await.ok();
 		let flipped = s.as_ref().map(BoardState::flipped);
 		self.apply_state(s);
 		if !self.is_client(c) {
@@ -360,7 +360,7 @@ impl AppController {
 		}
 		// flipped since its layout was read: what its octave buttons do goes with the flip (StcG)
 		if flipped.is_some_and(|f| self.key_layout().is_some_and(|l| l.flip != f))
-			&& let Some(l) = c.get_key_layout().await
+			&& let Some(l) = c.get_key_layout().await.ok()
 			&& self.is_client(c)
 		{
 			self.set_key_layout(l);
@@ -386,7 +386,7 @@ impl AppController {
 
 	/// The voice keys again; when they changed, the layout too (its voice keys are theirs).
 	async fn read_voice_keys(&self, c: &Rc<StrisoClient>) {
-		let Some(vk) = c.get_voice_keys().await else { return };
+		let Some(vk) = c.get_voice_keys().await.ok() else { return };
 		if !self.is_client(c) {
 			return;
 		}
@@ -395,7 +395,7 @@ impl AppController {
 		if !changed {
 			return;
 		}
-		let layout = c.get_settings_layout().await;
+		let layout = c.get_settings_layout().await.ok();
 		if let Some(l) = layout
 			&& self.is_client(c)
 		{
@@ -434,7 +434,7 @@ impl AppController {
 
 	pub async fn refresh_voices(&self) {
 		let Some(c) = self.client() else { return };
-		let v = c.list_voices().await;
+		let v = c.list_voices().await.unwrap_or_default();
 		if !self.is_client(&c) {
 			return;
 		}
@@ -466,7 +466,7 @@ impl AppController {
 			st.last_open = None; // a voice chosen: no longer the preset
 		}
 		self.notify();
-		let r = c.select_voice(n).await;
+		let r = c.select_voice(n).await.ok();
 		self.st_mut().pending_voice = -1; // (a board that left meanwhile: the row is not pending for ever)
 		if !self.is_client(&c) {
 			return;
@@ -548,10 +548,10 @@ impl AppController {
 			self.remember_edits_now();
 		}
 		for &t in targets {
-			let mut r = c.get_params(t).await;
+			let mut r = c.get_params(t).await.ok();
 			// a text line can be lost if the board drops part of a stream message: read once more
 			if r.as_ref().is_some_and(|r| !r.complete) && self.is_client(&c) {
-				let again = c.get_params(t).await;
+				let again = c.get_params(t).await.ok();
 				if again.is_some() {
 					r = again;
 				}
@@ -578,7 +578,7 @@ impl AppController {
 					}
 					// the voice's words (Stcw: icon, label, hover), by index
 					if t == Target::Voice {
-						let w = c.get_words().await;
+						let w = c.get_words().await.ok();
 						if !self.is_client(&c) {
 							return;
 						}
@@ -636,14 +636,14 @@ impl AppController {
 	pub async fn read_back(&self, targets: &[Target]) {
 		let Some(c) = self.client() else { return };
 		for &t in targets {
-			let r = c.get_params(t).await;
+			let r = c.get_params(t).await.ok();
 			if !self.is_client(&c) {
 				continue;
 			}
 			let Some(r) = r else { continue };
 			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), r.complete, &r.stale));
 			if fresh && t == Target::Voice {
-				let w = c.get_words().await;
+				let w = c.get_words().await.ok();
 				if self.is_client(&c)
 					&& let Some(w) = w
 					&& w.name == r.name
@@ -679,11 +679,11 @@ impl AppController {
 			self.audio.clone(),
 			Box::new(move || {
 				let c = c1.clone();
-				async move { c.get_usb_audio_stats().await }.boxed_local()
+				async move { c.get_usb_audio_stats().await.ok() }.boxed_local()
 			}),
 			Box::new(move |frames: i64| {
 				let c = c2.clone();
-				async move { c.set_usb_audio_target(frames as i32).await.map(i64::from) }.boxed_local()
+				async move { c.set_usb_audio_target(frames as i32).await.ok().map(i64::from) }.boxed_local()
 			}),
 			Box::new(move || w.upgrade().is_some_and(|s| s.is_client(&c) && !s.st().disposed && s.state().live())),
 			Box::new(|s: &str| app_log().info(s)),
@@ -703,7 +703,7 @@ impl AppController {
 			return;
 		}
 		self.st_mut().load_busy = true;
-		let l = c.get_load().await;
+		let l = c.get_load().await.ok();
 		let mut notify = false;
 		if self.is_client(c) {
 			let mut st = self.st_mut();

@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 striso-proto.workspace = true
+live-core.workspace = true
 striso-usb.workspace = true
 striso-audio.workspace = true
 futures.workspace = true

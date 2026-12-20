@@ -16,20 +16,21 @@ use gpui::prelude::*;
 use gpui::{
 	AnyElement, App, Bounds, Context, CursorStyle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, canvas, div,
 };
-use striso_proto::harmony::{
+use live_core::harmony::{
 	BarryHarrisRole, ChordRole, Harmony, HarmonyKind, KeyRelation, MusicKey, TonalFunction, barry_harris_role, chord_role, degree_label,
 	key_relation, pc_of, scale_degree, solfege, tonal_function,
 };
+use live_core::live_state::LiveState;
+use live_core::tuning_text::cents_text;
 use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, Face, KeyInfo, KeyLayout, Plate};
-use striso_proto::live_state::LiveState;
 use striso_proto::protocol::Target;
-use striso_proto::tuning::cents_text;
 
 use super::accidentals::draw_qt_label;
 use super::paint::{P, Painter, fade, lerp, lighter};
 use super::{Drag, DragMove, Screen};
 use crate::controller::{AppController, KeyColour, Names, St};
 use crate::theme::{self, alpha, c};
+use live_core::settings_overlay::group_colour;
 
 /// The smoothed key display state, advanced once per painted frame; where the board was drawn,
 /// and the key or control held by the pointer.
@@ -796,7 +797,7 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, layout: &KeyLayout, g: &G
 		let col = match (&f.engine, f.danger) {
 			(Some(e), _) => theme::engine_color(e, None),
 			(None, true) => theme::ERROR,
-			(None, false) => theme::opaque(f.group.colour() as u32),
+			(None, false) => theme::opaque(group_colour(f.group) as u32),
 		};
 		// the tuning the board plays now, named from its values when it reports them
 		let current_tuning = f.tuning().is_some() && board_tuning == f.tuning();
@@ -814,16 +815,11 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, layout: &KeyLayout, g: &G
 			alpha(col, 0.55)
 		};
 		let rw = if strong { 1.5 } else { 1.0 };
-		if f.uncertain {
-			p.dashed_circle(cx, cy, r - 0.75, rw, rim, s * 1.2, s * 0.8);
-		} else {
-			p.circle(cx, cy, r - 0.75, rw, rim);
-		}
+		p.circle(cx, cy, r - 0.75, rw, rim);
 		if k.id == selected {
 			p.circle(cx, cy, r + 3.0, 2.0, c(theme::ACCENT));
 		}
-		let text =
-			format!("{}{}", if current_tuning { tuning_short.as_str() } else { f.short.as_str() }, if f.uncertain { "?" } else { "" });
+		let text = (if current_tuning { tuning_short.as_str() } else { f.short.as_str() }).to_string();
 		let n = text.chars().count();
 		let k_size = if n > 5 {
 			0.4

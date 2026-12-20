@@ -5,9 +5,10 @@ mod support;
 
 use std::time::Duration;
 
+use striso_proto::Transport;
 use striso_proto::protocol::Cmd;
 use striso_proto::rt::RealRuntime;
-use striso_proto::{Transport, WRITE_TIMEOUT};
+use striso_proto::transport::WRITE_TIMEOUT;
 use striso_virtual::{BoardOptions, LoadFailureKind, SV_API_VERSION, StrisoVirtualLib, VirtualBoard, VirtualBoardTransport};
 use support::TempDir;
 

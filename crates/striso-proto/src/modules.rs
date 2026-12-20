@@ -269,19 +269,10 @@ pub fn crc32(bytes: &[u8], crc: u32, start: usize, end: Option<usize>) -> u32 {
 	h.finalize()
 }
 
-/// How an install ended.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ModuleInstall {
-	/// The slot it went into (None when it did not).
-	pub done: Option<ModuleDone>,
-	/// The firmware's reason, or the app's when the bytes or the reply went wrong.
-	pub error: Option<String>,
-	/// The image tag the board takes, from its begin line.
+/// An install the board did: the slot it went into, and the image tag the board took (its begin
+/// line's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleInstalled {
+	pub done: ModuleDone,
 	pub tag: Option<String>,
-}
-
-impl ModuleInstall {
-	pub fn ok(&self) -> bool {
-		self.done.is_some()
-	}
 }

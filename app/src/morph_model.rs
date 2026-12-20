@@ -1,8 +1,8 @@
 //! Morph pad model: up to four captured sounds in the corners of an XY pad. The puck's position
 //! blends every parameter between them (bilinear; integer and on/off parameters snap). The puck
 //! follows the hand, an orbit, or the instrument's tilt.
+use live_core::params::{CORNER_POS, Snapshot, corner_weights};
 use serde_json::{Value, json};
-use striso_proto::params::{CORNER_POS, Snapshot, corner_weights};
 
 pub const CORNER_COLORS: [u32; 4] = [0xF4D27A, 0xFF8A65, 0x8FDCEC, 0xB9A3FF];
 pub const CORNER_LETTERS: [&str; 4] = ["A", "B", "C", "D"];

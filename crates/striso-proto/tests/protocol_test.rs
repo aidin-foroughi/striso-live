@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use striso_proto::*;
+use striso_proto::protocol::*;
 
 /// The deterministic random source of the JS tests (an LCG on 32 bits).
 fn rng(seed: u32) -> impl FnMut() -> f64 {
@@ -64,6 +64,10 @@ fn hex_float_parsing_matches_the_firmware_08lx_of_the_float_bits() {
 		assert_eq!(hex_to_float(&float_to_hex(x)).unwrap(), x);
 	}
 	assert_eq!(float_to_hex(0.2), "3e4ccccd");
+	// the value the board means, not its bits widened: 0.328, and the same bits back
+	assert_eq!(hex_to_float(&float_to_hex(0.328)).unwrap(), 0.328);
+	assert_eq!(float_to_hex(hex_to_float("3ea7ef9e").unwrap()), "3ea7ef9e");
+	assert_eq!(to_float32(0.1), 0.1);
 	assert_eq!(float_to_hex(-24.0), "c1c00000");
 }
 

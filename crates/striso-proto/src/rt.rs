@@ -14,7 +14,7 @@
 //! The runtimes:
 //! - the app's: GPUI's foreground executor and its timers (app/src/rt.rs);
 //! - [`ManualRuntime`]: fake time for tests: nothing really waits, [`ManualRuntime::advance`]
-//!   moves the clock and fires what is due, [`ManualRuntime::run`] drives a future to its end,
+//!   moves the clock and fires what is due, [`ManualRuntime::block_on`] drives a future to its end,
 //!   jumping the clock from timer to timer;
 //! - [`RealRuntime`]: real time on the thread that calls [`RealRuntime::block_on`] (the CLI tools, the
 //!   tests on the virtual board).
@@ -370,7 +370,7 @@ struct ManualInner {
 }
 
 /// Fake time for tests. Nothing waits for real: [`ManualRuntime::advance`]
-/// moves the clock and runs what becomes due, in order; [`ManualRuntime::run`] drives one future
+/// moves the clock and runs what becomes due, in order; [`ManualRuntime::block_on`] drives one future
 /// to its end, jumping the clock to each next timer while nothing else can run.
 ///
 /// It runs only what is woken on this thread: a test that needs another thread's bytes (a virtual
@@ -428,7 +428,7 @@ impl ManualRuntime {
 
 	/// Drives `f` to its end: runs what can run, and while `f` is not done jumps the clock to the
 	/// next timer. Panics when `f` can never finish (nothing to run, no timer left).
-	pub fn run<T: 'static>(&self, f: impl Future<Output = T> + 'static) -> T {
+	pub fn block_on<T: 'static>(&self, f: impl Future<Output = T> + 'static) -> T {
 		let out = Rc::new(RefCell::new(None));
 		let o = out.clone();
 		self.0
@@ -639,7 +639,7 @@ mod tests {
 		let m = ManualRuntime::new();
 		let rt = m.rt();
 		let r = rt.clone();
-		let v = m.run(async move {
+		let v = m.block_on(async move {
 			r.sleep(Duration::from_secs(5)).await;
 			let late = r.timeout(Duration::from_millis(100), r.sleep(Duration::from_secs(1))).await;
 			let soon = r.timeout(Duration::from_millis(100), async { 7 }).await;
@@ -664,12 +664,12 @@ mod tests {
 		let next = s.next();
 		let s2 = s.clone();
 		let _t = rt.timer(Duration::from_millis(5), move || s2.emit(&9));
-		assert_eq!(m.run(next), 9);
+		assert_eq!(m.block_on(next), 9);
 		let c: Completer<&str> = Completer::new();
 		let (a, b) = (c.wait(), c.wait());
 		c.complete("x");
 		c.complete("y");
-		assert_eq!(m.run(async move { (a.await, b.await) }), ("x", "x"));
+		assert_eq!(m.block_on(async move { (a.await, b.await) }), ("x", "x"));
 	}
 
 	/// Blocking work (Save's drive scan and writes: a hung network drive blocks for seconds) runs
@@ -706,7 +706,7 @@ mod tests {
 			r.sleep(Duration::from_millis(10)).await;
 			42
 		});
-		assert_eq!(m.run(t), 42);
+		assert_eq!(m.block_on(t), 42);
 		let hit = Rc::new(Cell::new(false));
 		let h = hit.clone();
 		let r = rt.clone();

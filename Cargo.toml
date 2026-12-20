@@ -1,8 +1,12 @@
 # Striso Live in Rust: the app on GPUI over the crates that talk to the board.
-#   crates/striso-proto    the console protocol, the stream, the board's layouts and settings, harmony,
-#                          tuning, presets, modules; the single-threaded async runtime (rt) and the
-#                          transport they run on. The firmware is the source of truth: nothing here
-#                          models it.
+#   crates/striso-proto    the console protocol, the stream, the client, what the board reports (its
+#                          layouts, settings keys, presets, tuning, modules, voice keys, dials), Save
+#                          to Striso's drive; the single-threaded async runtime (rt) and the transport
+#                          they run on. The firmware is the source of truth: nothing here models it.
+#                          The firmware's board tool (tools/striso) builds on it alone.
+#   crates/live-core       Striso Live's own logic over it: harmony, the sound's parameters (undo,
+#                          morph, mutation, user presets), touch maths, the live state, the settings
+#                          overlay's words, a tuning for people, the app's folder
 #   crates/striso-usb      the Striso's USB console (interface 2) on nusb (WinUSB, IOKit, usbfs)
 #   crates/striso-virtual  the firmware compiled for this computer (striso_virtual, loaded at run time)
 #   crates/striso-audio    Through PC, Record and Virtual's output and MIDI inputs, over the native
@@ -12,7 +16,7 @@
 #   app/                   the app (StrisoLive): the window, the screens, the controller
 [workspace]
 resolver = "3"
-members = ["crates/striso-proto", "crates/striso-usb", "crates/striso-virtual", "crates/striso-audio", "crates/striso-bench", "crates/live-gen", "app"]
+members = ["crates/striso-proto", "crates/live-core", "crates/striso-usb", "crates/striso-virtual", "crates/striso-audio", "crates/striso-bench", "crates/live-gen", "app"]
 
 [workspace.package]
 version = "1.3.0"
@@ -21,6 +25,7 @@ publish = false
 
 [workspace.dependencies]
 striso-proto = { path = "crates/striso-proto" }
+live-core = { path = "crates/live-core" }
 striso-usb = { path = "crates/striso-usb" }
 striso-virtual = { path = "crates/striso-virtual" }
 striso-audio = { path = "crates/striso-audio" }

@@ -2,7 +2,7 @@
 //! (striso-control-firmware virtual/tests/transcripts/voice_keys.txt) and the save that writes the
 //! board's edits as they are. The client against the board's voice keys: crates/striso-virtual's
 //! voice keys tests.
-use striso_proto::*;
+use striso_proto::{protocol::*, voice_keys::*};
 
 /// the firmware's Stca after "bowed:cello on key 12, key 24 cleared" (its transcript)
 const FIRMWARE_STCA: [&str; 18] = [

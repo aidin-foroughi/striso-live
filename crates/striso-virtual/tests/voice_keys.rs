@@ -25,7 +25,7 @@ fn voice_keys_on_the_virtual_board_put_on_a_key_clear_it_its_factory_engine_refu
 			.find(|s| s.factory.is_some() && s.is_factory() && s.factory.as_deref() != Some("strisy"))
 			.expect("a factory key")
 			.clone();
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		let modal =
 			voices.iter().find(|v| v.engine == "modal" && v.preset.as_ref().is_some_and(|p| !p.contains(' '))).expect("a modal voice");
 		let a = c.assign_voice_key(free, modal.index).await.expect("a reply");
@@ -60,7 +60,7 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 	run(|rt| async move {
 		let s = boot_empty(&rt).await;
 		let c = &s.c;
-		let voices = c.list_voices().await;
+		let voices = c.list_voices().await.expect("the voices");
 		assert!(!voices.is_empty(), "strisy's voices");
 		assert!(voices.iter().all(|v| v.engine == "strisy"), "{voices:?}");
 		let vk = c.get_voice_keys().await.expect("the voice keys");
@@ -70,13 +70,13 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 		assert!(dark.len() >= 8, "the other engines' keys are dark: {:?}", vk.slots);
 		assert!(dark.iter().all(|k| k.empty() && k.engine.as_deref() != Some("strisy")), "{dark:?}");
 		assert!(vk.slots.iter().any(|k| k.plays() && k.engine.as_deref() == Some("strisy")), "strisy's key plays");
-		if let Some(slots) = c.list_module_slots().await {
+		if let Ok(slots) = c.list_module_slots().await {
 			assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 		}
 		// strisy's voice has no parameters of its own (its sound is the effects'); the rest are there
-		assert_eq!(c.get_params(Target::Voice).await.map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
+		assert_eq!(c.get_params(Target::Voice).await.ok().map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
 		for t in [Target::Fx, Target::Touch, Target::Keys] {
-			assert!(c.get_params(t).await.is_some_and(|p| p.complete && !p.params.is_empty()), "target {t:?}'s parameters");
+			assert!(c.get_params(t).await.is_ok_and(|p| p.complete && !p.params.is_empty()), "target {t:?}'s parameters");
 		}
 		support::shut_down(s).await;
 	});
@@ -90,7 +90,8 @@ fn the_factory_store_every_engine_installed() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let engines: std::collections::BTreeSet<String> = c.list_voices().await.into_iter().map(|v| v.engine).collect();
+		let engines: std::collections::BTreeSet<String> =
+			c.list_voices().await.expect("the voices").into_iter().map(|v| v.engine).collect();
 		if engines.len() == 1 {
 			eprintln!("skipped: this build has no factory store beside it");
 			support::shut_down(s).await;

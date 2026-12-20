@@ -6,10 +6,108 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::protocol::{num, re};
-use crate::settings_map::{KeyKind, SettingsGroup, SettingsKey};
 
 re!(X_LINE, r"^X (\d+) (\w+) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
 re!(X_HEAD, r"^X keys (\d+)$");
+
+/// A settings key's group (StcX's group word).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SettingsGroup {
+	/// "midi": the MIDI modes
+	MidiMode,
+	Layout,
+	/// "sens": the sensitivities
+	Sensitivity,
+	Voice,
+	Tuning,
+	/// "preset": the settings presets
+	Preset,
+	/// "midi2": MIDI's other settings
+	Midi,
+	System,
+}
+
+impl SettingsGroup {
+	/// The firmware's word for it (synth_settings_keys_print).
+	pub fn from_word(word: &str) -> Option<SettingsGroup> {
+		Some(match word {
+			"midi" => SettingsGroup::MidiMode,
+			"layout" => SettingsGroup::Layout,
+			"sens" => SettingsGroup::Sensitivity,
+			"voice" => SettingsGroup::Voice,
+			"tuning" => SettingsGroup::Tuning,
+			"preset" => SettingsGroup::Preset,
+			"midi2" => SettingsGroup::Midi,
+			"system" => SettingsGroup::System,
+			_ => return None,
+		})
+	}
+}
+
+/// What a settings key does with Settings held (StcX).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+	/// A press switches to it (a MIDI mode, a tuning, a voice...).
+	Switch,
+	/// Tilting it steps a value (a sensitivity, the volume...).
+	Dial,
+	/// A press does something once (Reset, Send cfg, Panic).
+	Action,
+}
+
+impl KeyKind {
+	pub fn from_word(word: &str) -> Option<KeyKind> {
+		match word {
+			"switch" => Some(KeyKind::Switch),
+			"dial" => Some(KeyKind::Dial),
+			"action" => Some(KeyKind::Action),
+			_ => None,
+		}
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsKey {
+	pub group: SettingsGroup,
+	pub short: String,
+	pub title: String,
+	pub knob: Option<String>,
+	pub engine: Option<String>,
+	/// config_voice(engine, r, g, b)
+	pub led: Option<[i32; 3]>,
+	pub danger: bool,
+	pub kind: KeyKind,
+	/// A switch the app may press over USB (StcK): MIDI modes, tunings, settings presets, voices,
+	/// Panic. Dial keys (sensitivities, volume...) are set from the app's own controls instead, and
+	/// the firmware refuses Reset and Send cfg.
+	pub switchable: bool,
+	/// What the key loads (StcX): a tuning key its tuning (0..8), a preset key its settings preset
+	/// (1..8); None for the others.
+	pub number: Option<i32>,
+}
+
+impl SettingsKey {
+	/// A switch key with these words and nothing else (the other fields are set as needed).
+	pub fn new(group: SettingsGroup, short: &str, title: &str) -> Self {
+		Self {
+			group,
+			short: short.into(),
+			title: title.into(),
+			knob: None,
+			engine: None,
+			led: None,
+			danger: false,
+			kind: KeyKind::Switch,
+			switchable: false,
+			number: None,
+		}
+	}
+
+	/// The settings card's tuning this key loads (0..8), as the board says (StcX), or None.
+	pub fn tuning(&self) -> Option<i32> {
+		if self.group == SettingsGroup::Tuning { self.number } else { None }
+	}
+}
 
 /// The settings-key layout as the board lists it: key id -> what it does with Settings held.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

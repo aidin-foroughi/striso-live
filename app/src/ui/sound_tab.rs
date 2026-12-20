@@ -10,7 +10,7 @@ use gpui::{
 	AnyElement, ClipboardItem, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div,
 	point, px,
 };
-use striso_proto::params::{Preset, preset_to_c};
+use live_core::params::{Preset, preset_to_c};
 use striso_proto::protocol::{Kind, Param, Target};
 
 use super::chrome::Dialog;

@@ -18,7 +18,8 @@ use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use striso_proto::protocol::Cmd;
 use striso_proto::rt::Rt;
-use striso_proto::{Lost, LostWait, Transport, UsbError, UsbErrorCode};
+use striso_proto::transport::{Lost, LostWait};
+use striso_proto::{Transport, UsbError, UsbErrorCode};
 
 use crate::board::VirtualBoard;
 

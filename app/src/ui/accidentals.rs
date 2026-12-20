@@ -18,7 +18,7 @@
 //! only unfinished. Behind every partial stroke or bowl the complete glyph is drawn as a ghost at
 //! 30% so that at key size a small fraction reads as an accidental partly filled, not as a comma.
 use gpui::Hsla;
-use striso_proto::tuning::{QT_DRAW_THRESHOLD, QtLabel};
+use live_core::tuning_text::{QT_DRAW_THRESHOLD, QtLabel};
 
 use super::paint::{P, Painter, cubic, fade, partial};
 

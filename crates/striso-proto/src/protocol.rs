@@ -322,20 +322,33 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
+/// The board's float (8 hex digits of its f32 bits) as the value it means: [`f32_value`].
 pub fn hex_to_float(hex: &str) -> Result<f64, FormatError> {
 	if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
 		return Err(FormatError(format!("bad float hex '{hex}'")));
 	}
 	let bits = u32::from_str_radix(hex, 16).map_err(|_| FormatError(format!("bad float hex '{hex}'")))?;
-	Ok(f32::from_bits(bits) as f64)
+	Ok(f32_value(f32::from_bits(bits)))
+}
+
+/// The value an f32 of the board means, as an f64: its shortest decimal (0.328, not the
+/// 0.328000009059906 its bits widen to). It is the same f32 again (`as f32`): what goes back to the
+/// board is what it said. Every value from the board, and every value the app may send
+/// ([`to_float32`]), is this one.
+pub fn f32_value(x: f32) -> f64 {
+	if !x.is_finite() || x == 0.0 {
+		return x as f64;
+	}
+	x.to_string().parse().unwrap_or(x as f64)
 }
 
 pub fn float_to_hex(x: f64) -> String {
 	format!("{:08x}", (x as f32).to_bits())
 }
 
+/// `x` as the board can hold it (an f32), as [`f32_value`] gives it.
 pub fn to_float32(x: f64) -> f64 {
-	x as f32 as f64
+	f32_value(x as f32)
 }
 
 // ---------------------------------------------------------------------------------------------
