@@ -20,7 +20,8 @@ use striso_proto::harmony::{
 	BarryHarrisRole, ChordRole, Harmony, HarmonyKind, KeyRelation, MusicKey, TonalFunction, barry_harris_role, chord_role, degree_label,
 	key_relation, pc_of, scale_degree, solfege, tonal_function,
 };
-use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, KeyInfo, KeyLayout, Plate};
+use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, Face, KeyInfo, KeyLayout, Plate};
+use striso_proto::live_state::LiveState;
 use striso_proto::protocol::Target;
 use striso_proto::tuning::cents_text;
 
@@ -422,13 +423,32 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	}
 	let face = &layout.face;
 	let g = Geo::of(b, &face.plate);
-	let s = g.s;
-	let r = face.key_radius as f32 * s;
+	let r = face.key_radius as f32 * g.s;
 	let now = ctl.clock_ms();
 	let dt = an.last.map_or(16.0, |t| (t.elapsed().as_secs_f64() * 1000.0).min(100.0)) as f32;
 	an.last = Some(Instant::now());
+	press_held(ctl, an, now);
 
-	// held keys swell with time
+	let live = ctl.live();
+	let board_width = paint_plate(p, &g, layout, live.transpose);
+	let busy = smooth(an, f, layout, &live, dt, now);
+	let (wave_t, led_pulse_t) = {
+		let st = ctl.st();
+		(st.wave_t, st.led_pulse_t)
+	};
+	let sweep_age = (now - wave_t) as f32;
+	let pulse_age = (now - led_pulse_t) as f32;
+	an.busy = busy || sweep_age < theme::SWEEP_MS as f32 + 400.0 || pulse_age < 800.0;
+
+	let lc = LabelCtx { ctl, f, layout, board_width, transpose: live.transpose, fifths: live.transpose_fifths };
+	paint_at_rest(p, &lc, &g, r);
+	paint_moving(p, &lc, an, &live, &g, r, now, sweep_age);
+	paint_controls_lit(p, f, face, &live, &g, now);
+	paint_led(p, ctl, face, &g, pulse_age);
+}
+
+/// A key held with the pointer swells with time (it presses the playable board).
+fn press_held(ctl: &AppController, an: &BoardAnim, now: f64) {
 	if let (Some(held), Some(board)) = (an.pointer, ctl.play_board())
 		&& let Some(k) = held.key
 	{
@@ -436,26 +456,29 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 		let pres = (0.3 + 0.65 * (1.0 - (-secs * 1.6).exp())).min(0.95);
 		board.press(k, pres, held.x as f64, held.y as f64, 0.0);
 	}
+}
 
-	let live = ctl.live();
+/// The plate and the pitch axis (C labels at the right plate edge, no lines). Returns the plate's
+/// width on screen.
+fn paint_plate(p: &mut Painter, g: &Geo, layout: &KeyLayout, transpose: i32) -> f32 {
+	let (face, s) = (&layout.face, g.s);
 	let plate = &face.plate;
 	let (x0, y0, x1, y1) = (g.px(plate.x0), g.py(plate.y1), g.px(plate.x1), g.py(plate.y0));
 	p.rrect(x0, y0, x1, y1, plate.radius as f32 * s, c(theme::BOARD_PLATE));
-	let board_width = s * (plate.x1 - plate.x0) as f32;
-
-	// the pitch axis: C labels at the right plate edge, no lines
-	let tr = live.transpose;
 	let mut midi = 24;
 	while midi <= 108 {
-		let y = g.py(((midi - layout.start_note - tr) as f64) * face.octave / 12.0);
+		let y = g.py(((midi - layout.start_note - transpose) as f64) * face.octave / 12.0);
 		if y >= y0 + 6.0 * s && y <= y1 - 4.0 * s {
 			p.text(&format!("C{}", midi / 12 - 1), (x1 - 2.0 * s, y), theme::MICRO.size, c(theme::TEXT3), 500, 1, 0);
 		}
 		midi += 12;
 	}
+	s * (plate.x1 - plate.x0) as f32
+}
 
-	// the smoothing
-	let keys: &[KeyInfo] = layout.board_keys.as_slice();
+/// The smoothing of each key's pressure and tilt toward the board's (fast up, slower down). True
+/// while something moves: a key, a strike, a control, the pointer or the hover.
+fn smooth(an: &mut BoardAnim, f: &Frame, layout: &KeyLayout, live: &LiveState, dt: f32, now: f64) -> bool {
 	let n = layout.buttons.max(0) as usize;
 	if an.dp.len() != n {
 		an.dp = vec![0.0; n];
@@ -465,7 +488,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 	let (k_up, k_down) = if f.reduced { (1.0, 1.0) } else { (1.0 - (-dt / 16.0).exp(), 1.0 - (-dt / 110.0).exp()) };
 	let k_xy = 1.0 - (-dt / 30.0).exp();
 	let mut busy = f.hover >= 0 || an.pointer.is_some();
-	for k in keys {
+	for k in &layout.board_keys {
 		let id = k.id as usize;
 		if id >= n || id >= live.pres.len() {
 			continue;
@@ -482,128 +505,136 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 			busy = true;
 		}
 	}
-	for i in face.controls.iter().map(|b| b.id as usize).filter(|&i| i < live.controls.len()) {
+	for i in layout.face.controls.iter().map(|b| b.id as usize).filter(|&i| i < live.controls.len()) {
 		if live.controls[i] == 1 || now - live.control_t[i] < 300.0 {
 			busy = true;
 		}
 	}
-	let (wave_t, led_pulse_t) = {
-		let st = ctl.st();
-		(st.wave_t, st.led_pulse_t)
-	};
-	let sweep_age = (now - wave_t) as f32;
-	let pulse_age = (now - led_pulse_t) as f32;
-	let sweep = theme::SWEEP_MS as f32;
-	busy |= sweep_age < sweep + 400.0 || pulse_age < 800.0;
-	an.busy = busy;
+	busy
+}
 
-	// the keys at rest
-	{
-		let lc = LabelCtx { ctl, f, layout, board_width, transpose: tr, fifths: live.transpose_fifths };
-		for k in keys {
-			let (cx, cy) = g.at(k.x, k.y);
-			p.disc(cx, cy, r, c(if k.natural() { theme::BOARD_NATURAL } else { theme::BOARD_ACCIDENTAL }));
-			let l = look(f, layout, k, lc.fifths);
-			if let Some(rim) = l.rim {
-				if l.dash {
-					p.dashed_circle(cx, cy, r - l.rim_w / 2.0, l.rim_w, rim, s * 1.1, s * 0.9);
-				} else {
-					p.circle(cx, cy, r - l.rim_w / 2.0, l.rim_w, rim);
-				}
+/// The keys at rest (their colour, rim and label), the overlays (the key equalizer, the settings)
+/// and the controls unlit.
+fn paint_at_rest(p: &mut Painter, lc: &LabelCtx, g: &Geo, r: f32) {
+	let (ctl, f, layout) = (lc.ctl, lc.f, lc.layout);
+	let s = g.s;
+	let keys = layout.board_keys.as_slice();
+	for k in keys {
+		let (cx, cy) = g.at(k.x, k.y);
+		p.disc(cx, cy, r, c(if k.natural() { theme::BOARD_NATURAL } else { theme::BOARD_ACCIDENTAL }));
+		let l = look(f, layout, k, lc.fifths);
+		if let Some(rim) = l.rim {
+			if l.dash {
+				p.dashed_circle(cx, cy, r - l.rim_w / 2.0, l.rim_w, rim, s * 1.1, s * 0.9);
+			} else {
+				p.circle(cx, cy, r - l.rim_w / 2.0, l.rim_w, rim);
 			}
-			label(p, &lc, k, cx, cy, r, l.label);
 		}
-		let (eq_on, settings_on) = {
-			let st = ctl.st();
-			(st.eq_on, st.settings_on)
-		};
-		if f.overlays && eq_on && !settings_on && !ctl.params(Target::Keys).is_empty() {
-			draw_eq(p, ctl, &ctl.st(), keys, &g, r);
-		}
-		if f.overlays && settings_on {
-			draw_settings(p, ctl, layout, &g, r);
-		}
+		label(p, lc, k, cx, cy, r, l.label);
 	}
-	for b in &face.controls {
-		control(p, &g, b, 0.0);
+	let (eq_on, settings_on) = {
+		let st = ctl.st();
+		(st.eq_on, st.settings_on)
+	};
+	if f.overlays && eq_on && !settings_on && !ctl.params(Target::Keys).is_empty() {
+		draw_eq(p, ctl, &ctl.st(), keys, g, r);
 	}
+	if f.overlays && settings_on {
+		draw_settings(p, ctl, layout, g, r);
+	}
+	for b in &layout.face.controls {
+		control(p, g, b, 0.0);
+	}
+}
 
-	// what moves
+/// What moves on the keys: the pressure's heat and halo (halos only while at most 20 keys are lit),
+/// the tilt point, the strike's ring, the connect sweep, the hover.
+#[allow(clippy::too_many_arguments)] // (one frame's state, each its own)
+fn paint_moving(p: &mut Painter, lc: &LabelCtx, an: &BoardAnim, live: &LiveState, g: &Geo, r: f32, now: f64, sweep_age: f32) {
+	let (f, layout) = (lc.f, lc.layout);
+	let keys = layout.board_keys.as_slice();
 	let lit = keys.iter().filter(|k| an.dp.get(k.id as usize).is_some_and(|d| *d > 0.0)).count();
 	let halos = lit <= 20;
-	{
-		let lc = LabelCtx { ctl, f, layout, board_width, transpose: tr, fifths: live.transpose_fifths };
-		for k in keys {
-			let id = k.id as usize;
-			if id >= an.dp.len() || id >= live.pres.len() {
-				continue;
+	let sweep = theme::SWEEP_MS as f32;
+	for k in keys {
+		let id = k.id as usize;
+		if id >= an.dp.len() || id >= live.pres.len() {
+			continue;
+		}
+		let (cx, cy) = g.at(k.x, k.y);
+		let pr = an.dp[id];
+		let (tx, ty) = (an.dx[id].clamp(-1.0, 1.0), an.dy[id].clamp(-1.0, 1.0));
+		let s_age = (now - live.strike_t[id]) as f32;
+		// the connect sweep: label brightness ripples left to right once
+		let mut wv = 0.0f32;
+		if !f.reduced && sweep_age < sweep + 300.0 {
+			let tt = (sweep_age - ((k.x as f32 + 90.0) / 180.0) * sweep) / 300.0;
+			wv = if tt > 0.0 && tt < 1.0 { (tt * PI).sin() } else { 0.0 };
+		}
+		let hovered = k.id == f.hover && f.hoverable;
+		if pr <= 0.0 && s_age > 450.0 && wv <= 0.0 && !hovered {
+			continue;
+		}
+		if hovered && pr <= 0.0 {
+			let base = c(if k.natural() { theme::BOARD_NATURAL } else { theme::BOARD_ACCIDENTAL });
+			p.disc(cx, cy, r, lighter(base, 0.04));
+			p.circle(cx, cy, r - 0.5, 1.0, c(theme::TEXT2));
+			let l = look(f, layout, k, lc.fifths);
+			label(p, lc, k, cx, cy, r, l.label);
+		}
+		if pr > 0.0 {
+			let (gx, gy) = (cx + tx * r * 0.4, cy - ty * r * 0.4);
+			if halos {
+				let halo = r * (1.0 + 0.6 * pr.sqrt());
+				p.glow(gx, gy, r * 0.6, halo, &[heat(pr, 0.25 * pr), heat(pr, 0.0)]);
 			}
-			let (cx, cy) = g.at(k.x, k.y);
-			let pr = an.dp[id];
-			let (tx, ty) = (an.dx[id].clamp(-1.0, 1.0), an.dy[id].clamp(-1.0, 1.0));
-			let s_age = (now - live.strike_t[id]) as f32;
-			// the connect sweep: label brightness ripples left to right once
-			let mut wv = 0.0f32;
-			if !f.reduced && sweep_age < sweep + 300.0 {
-				let tt = (sweep_age - ((k.x as f32 + 90.0) / 180.0) * sweep) / 300.0;
-				wv = if tt > 0.0 && tt < 1.0 { (tt * PI).sin() } else { 0.0 };
-			}
-			let hovered = k.id == f.hover && f.hoverable;
-			if pr <= 0.0 && s_age > 450.0 && wv <= 0.0 && !hovered {
-				continue;
-			}
-			if hovered && pr <= 0.0 {
-				let base = c(if k.natural() { theme::BOARD_NATURAL } else { theme::BOARD_ACCIDENTAL });
-				p.disc(cx, cy, r, lighter(base, 0.04));
-				p.circle(cx, cy, r - 0.5, 1.0, c(theme::TEXT2));
-				let l = look(f, layout, k, lc.fifths);
-				label(p, &lc, k, cx, cy, r, l.label);
-			}
-			if pr > 0.0 {
-				let (gx, gy) = (cx + tx * r * 0.4, cy - ty * r * 0.4);
-				if halos {
-					let halo = r * (1.0 + 0.6 * pr.sqrt());
-					p.glow(gx, gy, r * 0.6, halo, &[heat(pr, 0.25 * pr), heat(pr, 0.0)]);
-				}
-				heat_fill(p, cx, cy, r, gx, gy, pr);
-				p.circle(cx, cy, r - 0.75, 1.5, heat(pr, 1.0));
-				let col = if pr < 0.35 { c(theme::TEXT1) } else { alpha(theme::ACCENT_INK, 0.85) };
-				label(p, &lc, k, cx, cy, r, col);
-				// tilt: a dot at the tilt point
-				p.disc(gx, gy, 1.5, alpha(theme::BOARD_TILT_DOT, 0.9));
-			} else if wv > 0.0 {
-				label(p, &lc, k, cx, cy, r, alpha(theme::TEXT1, 0.4 + 0.6 * wv));
-			}
-			// strike: one ring thrown out, scaled by velocity
-			if s_age < 450.0 && !f.reduced {
-				let tt = s_age / 450.0;
-				let a = live.strike_a[id].clamp(0.0, 1.0);
-				let e = 1.0 - (1.0 - tt).powi(3);
-				let rad = r * (1.0 + (0.5 + 0.6 * a) * e);
-				let width = 2.5 * a * (1.0 - tt);
-				if width > 0.05 {
-					p.circle(cx, cy, rad, width, alpha(theme::BOARD_STRIKE, 0.9 * a * (1.0 - tt)));
-				}
-			}
-			if k.id == f.hover && pr > 0.0 && f.hoverable {
-				p.circle(cx, cy, r + 1.5, 1.0, c(theme::TEXT2));
-			}
+			heat_fill(p, cx, cy, r, gx, gy, pr);
+			p.circle(cx, cy, r - 0.75, 1.5, heat(pr, 1.0));
+			let col = if pr < 0.35 { c(theme::TEXT1) } else { alpha(theme::ACCENT_INK, 0.85) };
+			label(p, lc, k, cx, cy, r, col);
+			// tilt: a dot at the tilt point
+			p.disc(gx, gy, 1.5, alpha(theme::BOARD_TILT_DOT, 0.9));
+		} else if wv > 0.0 {
+			label(p, lc, k, cx, cy, r, alpha(theme::TEXT1, 0.4 + 0.6 * wv));
+		}
+		if s_age < 450.0 && !f.reduced {
+			strike_ring(p, cx, cy, r, s_age / 450.0, live.strike_a[id].clamp(0.0, 1.0));
+		}
+		if k.id == f.hover && pr > 0.0 && f.hoverable {
+			p.circle(cx, cy, r + 1.5, 1.0, c(theme::TEXT2));
 		}
 	}
+}
+
+/// A strike: one ring thrown out, scaled by velocity `a`, at `tt` (0..1) of its time.
+fn strike_ring(p: &mut Painter, cx: f32, cy: f32, r: f32, tt: f32, a: f32) {
+	let e = 1.0 - (1.0 - tt).powi(3);
+	let rad = r * (1.0 + (0.5 + 0.6 * a) * e);
+	let width = 2.5 * a * (1.0 - tt);
+	if width > 0.05 {
+		p.circle(cx, cy, rad, width, alpha(theme::BOARD_STRIKE, 0.9 * a * (1.0 - tt)));
+	}
+}
+
+/// The control buttons lit while pressed (and fading for 300 ms after), and the hovered one.
+fn paint_controls_lit(p: &mut Painter, f: &Frame, face: &Face, live: &LiveState, g: &Geo, now: f64) {
 	for b in face.controls.iter().filter(|b| (b.id as usize) < live.controls.len()) {
 		let i = b.id as usize;
 		let on = live.controls[i] == 1;
 		let age = (now - live.control_t[i]) as f32;
 		let glow = if on { 1.0 } else { (1.0 - age / 300.0).max(0.0) };
 		if glow > 0.0 {
-			control(p, &g, b, glow);
+			control(p, g, b, glow);
 		}
 		if b.id == f.hover_control && f.hoverable {
 			let (bx, by) = g.at(b.x, b.y);
-			p.circle(bx, by, 7.4 * s, 1.0, c(theme::TEXT2));
+			p.circle(bx, by, 7.4 * g.s, 1.0, c(theme::TEXT2));
 		}
 	}
-	// indicator LED; it pulses accent when the app presses a settings key for the board
+}
+
+/// The indicator LED; it pulses accent when the app presses a settings key for the board.
+fn paint_led(p: &mut Painter, ctl: &AppController, face: &Face, g: &Geo, pulse_age: f32) {
 	let pulse = (1.0 - pulse_age / 700.0).clamp(0.0, 1.0);
 	let led = if ctl.led_on() { lerp(c(theme::OK), c(theme::ACCENT), pulse) } else { c(theme::BOARD_LED_OFF) };
 	let (lx, ly) = g.at(face.led.x, face.led.y);
