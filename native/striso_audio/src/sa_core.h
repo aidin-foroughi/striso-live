@@ -11,10 +11,10 @@
  *       A correction of 100 ppm is 0.17 cents: inaudible.
  * The target is what the ring must hold so the output never finds it empty: the longest wait for
  * the input (its largest interval between bursts, measured over the last half minute) + the output's
- * largest single take + the resampler's look-ahead + a small safety, + a margin that grows after an
- * underrun and shrinks again after stable playing (hysteresis: only when the smallest slack seen
- * allows it). Measuring bursts, not callbacks, matters: miniaudio splits a device buffer into
- * several callbacks, and a shared-mode input brings ten 1 ms packets at once.
+ * typical take + the resampler's look-ahead + a margin that grows after an underrun (or when the
+ * ring's slack ran low) and shrinks again after stable playing (only as far as the lowest slack of
+ * the last half minute allows). Measuring bursts, not callbacks, matters: miniaudio splits a device
+ * buffer into several callbacks, and a shared-mode input brings ten 1 ms packets at once.
  * Underrun: the block fades out, the output primes again and fades in. Too full (after a stall):
  * fade out, cut back to the target, fade in.
  */
@@ -43,7 +43,6 @@ typedef struct sa_pass {
     ioq_ring ring;
     /* producer side (capture thread) */
     volatile uint32_t stamp_us;   /* when the last input block arrived */
-    volatile uint32_t last_block; /* its size in frames */
     volatile uint32_t overruns;
     volatile uint32_t pushes;
     volatile uint32_t in_late;    /* input bursts later than they should be */
@@ -67,10 +66,8 @@ typedef struct sa_pass {
     double in_hint;     /* the input device's buffer (frames): the smallest interval to plan for */
     double out_hint;    /* the output device's buffer (output frames): the smallest burst to plan for */
     double out_slack_us;/* how late an output burst may be before the device runs dry (0: one interval) */
-    uint32_t out_period;
     double target_used; /* the target with hysteresis */
-    uint32_t calm_since_us, calm_t0; /* tightening: no underrun since; the window's start */
-    double min_slack;   /* the smallest margin before a pull in this window (input frames) */
+    uint32_t calm_t0;   /* since when the margin has not moved (it shrinks after SA_SHRINK_US of calm) */
     uint32_t clamp_us;  /* when the servo last reported hitting its limit */
     uint32_t stream_us; /* when it last started playing */
     int clamped;

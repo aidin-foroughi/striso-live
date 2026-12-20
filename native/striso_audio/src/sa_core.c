@@ -49,7 +49,6 @@ void sa_sinc_table(float* table, double cutoff, double beta) {
 #define SA_FILL_TAU 0.2      /* s, smoothing of the virtual fill */
 #define SA_FADE_IN_S 0.005
 #define SA_FADE_OUT_S 0.002
-#define SA_SAFETY_S 0.0005   /* on top of the measured need: the servo's own wobble */
 #define SA_HYST_S 0.00025    /* the target only moves down by more than this */
 #define SA_CALM_US 15000000u /* the margin shrinks after this long without an underrun */
 #define SA_SHRINK_US 10000000u /* how often the margin may shrink to what the observed slack allows */
@@ -81,11 +80,9 @@ int sa_pass_init(sa_pass* p, double fs_in, double fs_out, uint32_t in_hint) {
     /* below the output's Nyquist when going down in rate */
     sa_sinc_table(p->table, 0.94 * (p->ratio_nom > 1 ? 1 / p->ratio_nom : 1.0), 7.0);
     rs_reset(p);
-    p->last_block = in_hint;
     p->in_hint = in_hint > 0 ? in_hint : 128;
     p->tout.preroll = 1;
     p->gain_s = -1; /* first pull takes the gain as it is */
-    p->min_slack = 1e9;
     /* start with room for the servo to find the clocks' drift; stable playing gives it back */
     p->margin = SA_START_MARGIN_S * fs_in;
     return 0;
@@ -126,50 +123,62 @@ void sa_pass_push(sa_pass* p, const float* in, uint32_t frames, uint32_t now_us)
         ioq_inc(&p->overruns);
         ioq_evq_push(&p->ev_in, SA_EV_IN_OVERRUN, now_us, (int32_t)(frames - n), (int32_t)ioq_ring_fill(&p->ring), 0);
     }
-    ioq_st(&p->last_block, frames);
     ioq_st(&p->stamp_us, now_us);
     ioq_inc(&p->pushes);
 }
 
-static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, float gain, double out_burst) {
-    const double fs_in = p->fs_in, fs_out = p->fs_out;
-    /* a consistent (stamp, fill) pair */
+/* One pull's look at the input side: a consistent (stamp, fill) pair and what the input showed. */
+typedef struct {
+    uint32_t stamp_us; /* when its last block came */
+    uint32_t fill;     /* frames in the ring */
+    double wait;       /* its longest wait of the last half minute (input frames; at least its buffer) */
+    double burst;      /* its biggest burst of the last half minute (at least its buffer) */
+    double el;         /* frames it has produced since its last block (at most one longest wait) */
+} input_view;
+
+static input_view look_at_input(sa_pass* p, uint32_t now_us) {
+    input_view in;
     uint32_t s1 = ioq_ld(&p->stamp_us), fill = ioq_ring_fill(&p->ring);
     uint32_t s2 = ioq_ld(&p->stamp_us);
     if (s1 != s2) {
         fill = ioq_ring_fill(&p->ring);
         s1 = s2;
     }
-    /* the input: the longest wait and the biggest burst it showed (at least what its device said) */
-    double wait = ioq_ldf(&p->st_in_gap), in_burst = ioq_ldf(&p->st_in_burst);
-    if (wait < p->in_hint) wait = p->in_hint;
-    if (in_burst < 1) in_burst = p->in_hint;
-    /* frames the input has produced since its last block (at most one longest wait) */
-    double el = 0;
+    in.stamp_us = s1;
+    in.fill = fill;
+    in.wait = ioq_ldf(&p->st_in_gap);
+    in.burst = ioq_ldf(&p->st_in_burst);
+    if (in.wait < p->in_hint) in.wait = p->in_hint;
+    if (in.burst < 1) in.burst = p->in_hint;
+    in.el = 0;
     if (ioq_ld(&p->pushes) > 0) {
-        el = (double)(int32_t)(now_us - s1) * 1e-6 * fs_in;
-        if (el < 0) el = 0;
-        if (el > wait) el = wait;
+        in.el = (double)(int32_t)(now_us - s1) * 1e-6 * p->fs_in;
+        if (in.el < 0) in.el = 0;
+        if (in.el > in.wait) in.el = in.wait;
     }
-    double backlog = (double)p->have - p->pos;
-    double fv = fill + backlog + el;
-    const double safety = SA_SAFETY_S * fs_in, hyst = SA_HYST_S * fs_in, keep = SA_KEEP_S * fs_in;
-    (void)safety;
-    /* what the ring must hold: the input's typical wait + the output's typical take + the
-       resampler's look-ahead + the margin. The margin is what the ring's observed lowest slack
-       asks for (the joint lateness of both sides, as it really happened; see below), so a late
-       input wake-up and a big output take only count when they coincided, and a late output
-       wake-up (which leaves the ring fuller, not emptier) does not count at all. (The engine before
-       added the half-minute maxima of the input gap and the output burst: about 5 ms more here.) */
+    return in;
+}
+
+/* the input the resampler holds beyond its read point */
+static double backlog(const sa_pass* p) { return (double)p->have - p->pos; }
+
+/* The target: what the ring must hold so the output never finds it empty. The input's typical wait
+   + its worst lateness of the last half minute + the output's typical take + the resampler's
+   look-ahead + the margin, with hysteresis (up at once, down only by more than SA_HYST_S). The
+   margin follows the ring's observed lowest slack (follow_slack): the joint lateness of both sides,
+   as it really happened, so a late input and a big output take only count when they coincided, and
+   a late output wake-up (which leaves the ring fuller, not emptier) does not count at all. */
+static double target_of(sa_pass* p, const input_view* in, double out_burst, uint32_t now_us) {
+    const double fs_in = p->fs_in;
     double in_typ = p->tin.nominal_us > 0 ? p->tin.nominal_us * 1e-6 * fs_in : p->in_hint;
     if (in_typ < p->in_hint) in_typ = p->in_hint;
-    /* how late the input came at worst in the last half minute: the ring has to bridge exactly that */
-    double in_late = wait - in_typ;
+    double in_late = in->wait - in_typ;
     if (in_late < 0) in_late = 0;
     double computed = in_typ + in_late + out_burst * p->ratio_nom + SA_HALF + 2 + p->margin;
-    /* hysteresis: up at once, down only by more than hyst */
+    const double hyst = SA_HYST_S * fs_in;
     if (computed > p->target_used || computed < p->target_used - hyst) p->target_used = computed;
     double target = p->target_used;
+    /* the target reported (and its events): only moves of half a millisecond */
     if (p->started && fabs(target - p->target) >= 24 * fs_in / 48000) {
         ioq_inc(&p->retargets);
         ioq_evq_push(&p->ev_out, SA_EV_TARGET, now_us, (int32_t)target, (int32_t)p->target, target < p->target ? 1 : 0);
@@ -177,57 +186,58 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     } else if (!p->started) {
         p->target = target;
     }
-    p->out_period = n;
-    double dt = n / fs_out;
+    return target;
+}
 
-    if (!p->running) {
-        double need0 = ceil((n - 1) * p->ratio_nom) + SA_HALF + 2;
-        /* only once the input's timing is known (a few bursts): the target plans for its interval */
-        int timed = p->fixed_ratio > 0 || *(volatile uint32_t*)&p->tin.bursts >= 4;
-        if (fv >= target && fill >= need0 && timed) {
-            /* begin at the target: what came in while waiting would only wind up the servo
-               (silence so far, nothing is heard of the cut) */
-            double extra = fv - target;
-            if (extra > fill - need0) extra = fill - need0;
-            if (extra >= 1) {
-                ioq_ring_skip(&p->ring, (uint32_t)extra);
-                fill = ioq_ring_fill(&p->ring);
-                fv = fill + backlog + el;
-            }
-            rs_reset(p);
-            p->stream_us = now_us;
-            p->running = 1;
-            p->fade = 0;
-            if (!p->started) {
-                p->fill_s = fv;
-                p->integ = 0;
-                p->ring_s = fill + SA_HALF;
-            }
-            p->calm_t0 = now_us;
-            p->min_slack = 1e9;
-            p->started = 1;
-            p->target = target;
-            ioq_evq_push(&p->ev_out, SA_EV_STREAM, now_us, (int32_t)target, (int32_t)p->margin, 0);
-            /* the history was reset: the backlog changed */
-            backlog = (double)p->have - p->pos;
-        } else {
-            memset(out, 0, (size_t)n * 2 * sizeof(float));
-            if (p->tap) memset(p->tap, 0, (size_t)n * 2 * sizeof(float));
-            p->peak *= (float)exp(-dt / 0.3);
-            ioq_stf(&p->st_peak, p->peak);
-            ioq_st(&p->streaming, 0);
-            ioq_stf(&p->st_target, (float)target);
-            ioq_stf(&p->st_margin, (float)p->margin);
-            return;
-        }
+/* Priming: once the virtual fill reaches the target (and the input's timing is known: a few bursts,
+   so the target plans for its interval), the stream starts at the target. 1 when it plays from
+   this block on. */
+static int start_stream(sa_pass* p, input_view* in, double* fv, double target, uint32_t n, uint32_t now_us) {
+    double need0 = ceil((n - 1) * p->ratio_nom) + SA_HALF + 2;
+    int timed = p->fixed_ratio > 0 || *(volatile uint32_t*)&p->tin.bursts >= 4;
+    if (!(*fv >= target && in->fill >= need0 && timed)) return 0;
+    /* what came in while waiting would only wind up the servo (silence so far: nothing is heard of
+       the cut) */
+    double extra = *fv - target;
+    if (extra > in->fill - need0) extra = in->fill - need0;
+    if (extra >= 1) {
+        ioq_ring_skip(&p->ring, (uint32_t)extra);
+        in->fill = ioq_ring_fill(&p->ring);
+        *fv = in->fill + backlog(p) + in->el;
     }
+    rs_reset(p);
+    p->stream_us = now_us;
+    p->running = 1;
+    p->fade = 0;
+    if (!p->started) {
+        p->fill_s = *fv;
+        p->integ = 0;
+        p->ring_s = in->fill + SA_HALF;
+    }
+    p->calm_t0 = now_us;
+    p->started = 1;
+    p->target = target;
+    ioq_evq_push(&p->ev_out, SA_EV_STREAM, now_us, (int32_t)target, (int32_t)p->margin, 0);
+    return 1;
+}
 
-    /* the servo: hold the smoothed virtual fill at the target */
-    double a = 1 - exp(-dt / SA_FILL_TAU);
+static void play_silence(sa_pass* p, float* out, uint32_t n, double dt, double target) {
+    memset(out, 0, (size_t)n * 2 * sizeof(float));
+    if (p->tap) memset(p->tap, 0, (size_t)n * 2 * sizeof(float));
+    p->peak *= (float)exp(-dt / 0.3);
+    ioq_stf(&p->st_peak, p->peak);
+    ioq_st(&p->streaming, 0);
+    ioq_stf(&p->st_target, (float)target);
+    ioq_stf(&p->st_margin, (float)p->margin);
+}
+
+/* The drift servo: a PI on the smoothed virtual fill's distance from the target (a: the smoothing
+   of this block). Returns the rate correction (relative), within +-SA_MAXCORR. */
+static double servo_step(sa_pass* p, double fv, double target, double a, double dt, uint32_t now_us) {
     p->fill_s += a * (fv - p->fill_s);
-    double e = (p->fill_s - target) / fs_in; /* seconds */
+    double e = (p->fill_s - target) / p->fs_in; /* seconds */
     p->integ += e * dt;
-    double ilim = SA_MAXCORR / SA_KI;
+    const double ilim = SA_MAXCORR / SA_KI;
     if (p->integ > ilim) p->integ = ilim;
     if (p->integ < -ilim) p->integ = -ilim;
     double corr = SA_KP * e + SA_KI * p->integ;
@@ -251,108 +261,53 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     } else {
         p->clamped = 0;
     }
-    double r = p->fixed_ratio > 0 ? p->fixed_ratio : p->ratio_nom * (1 + corr);
+    return corr;
+}
 
-    /* after a stall the ring may hold far too much: cut back (faded) */
-    double too_full = target + (4.0 * in_burst > 2048 + n ? 4.0 * in_burst : 2048.0 + n);
-    int resync = fv > too_full;
+/* How a block reads its input: from p->pos at rate r, changing by dr per output frame, silent from
+   stop_at on. */
+typedef struct {
+    double r, dr;
+    uint32_t stop_at;
+    uint32_t deficit; /* frames the ring was short of (0: it had them all) */
+} block_take;
 
-    /* bring in the input this block needs */
-    uint32_t need_have = (uint32_t)floor(p->pos + (n - 1) * r) + SA_HALF + 1;
-    /* how much was to spare: the ring's real slack at this pull (the margin follows it) */
-    double slack = fill + (double)p->have - need_have;
-    if (slack < p->min_slack) p->min_slack = slack;
-    if (p->running) ioq_wmax_put(&p->slack_w, (float)(SA_SLACK_BIG - slack), now_us); /* a windowed minimum */
-    /* the ring's real delay, for the latency: what waits beyond the read point, mid-take */
-    p->ring_s += a * ((fill + backlog - 0.5 * n * r) - p->ring_s);
-
-    uint32_t deficit = 0, stop_at = n;
-    double dr = 0; /* rate change per output frame (only while running dry) */
-    int underrun = 0;
-    uint32_t fade_in = (uint32_t)(SA_FADE_IN_S * fs_out), fade_out = (uint32_t)(SA_FADE_OUT_S * fs_out);
-    if (fade_in < 1) fade_in = 1;
-    if (fade_out < 1) fade_out = 1;
+/* Brings the history up to need_have frames from the ring. When the ring runs dry (a replug, a
+   stalled input), what is left is stretched over the block while it fades out, so the sound ends
+   smoothly instead of at a hard edge. */
+static block_take bring_in(sa_pass* p, uint32_t need_have, uint32_t n, double r) {
+    block_take t = {r, 0, n, 0};
     uint32_t need = need_have > p->have ? need_have - p->have : 0;
-    if (need > 0) {
-        uint32_t got = ioq_ring_read(&p->ring, p->x + (size_t)p->have * 2, need);
-        p->have += got;
-        if (got < need) {
-            /* the ring ran dry (a replug, a stalled input): stretch what is left over this block
-               while it fades out, so the sound ends smoothly instead of at a hard edge */
-            underrun = 1;
-            deficit = need - got;
-            /* the rate ramps down linearly from r so the reads end at the last real input:
-               (r + r_end) / 2 * (n - 1) = what is left; no kink when at least half is there */
-            double left = (double)p->have - SA_HALF - 1 - p->pos;
-            if (left < 0) left = 0;
-            double r1 = n > 1 ? 2 * left / (n - 1) - r : 0;
-            if (r1 >= 0) {
-                dr = n > 1 ? (r1 - r) / (n - 1) : 0;
-            } else {
-                /* less than half a block left: slow down from the rate it had (no pitch jump) to a
-                   stop where the input ends, and be silent from there */
-                double m = r > 0 ? 2 * left / r : 0;
-                dr = m > 1 ? -r / m : -r;
-                stop_at = (uint32_t)ceil(m);
-                if (stop_at < 1) stop_at = 1;
-            }
-        }
+    if (need == 0) return t;
+    uint32_t got = ioq_ring_read(&p->ring, p->x + (size_t)p->have * 2, need);
+    p->have += got;
+    if (got == need) return t;
+    t.deficit = need - got;
+    /* the rate ramps down linearly from r so the reads end at the last real input:
+       (r + r_end) / 2 * (n - 1) = what is left; no kink when at least half is there */
+    double left = (double)p->have - SA_HALF - 1 - p->pos;
+    if (left < 0) left = 0;
+    double r1 = n > 1 ? 2 * left / (n - 1) - r : 0;
+    if (r1 >= 0) {
+        t.dr = n > 1 ? (r1 - r) / (n - 1) : 0;
+    } else {
+        /* less than half a block left: slow down from the rate it had (no pitch jump) to a stop
+           where the input ends, and be silent from there */
+        double m = r > 0 ? 2 * left / r : 0;
+        t.dr = m > 1 ? -r / m : -r;
+        t.stop_at = (uint32_t)ceil(m);
+        if (t.stop_at < 1) t.stop_at = 1;
     }
+    return t;
+}
 
-    /* fades: in after a start, out before an underrun's gap or a cut */
-    uint32_t out_end = stop_at < n ? stop_at : n; /* when fading out: silent from here (an underrun fades the whole block) */
-    uint32_t out_start = underrun ? 0 : (out_end > fade_out ? out_end - fade_out : 0);
-    const float step_in = 1.0f / fade_in;
+/* How a block ends: playing on, running dry (the whole block fades out to silence at its stop, and
+   the output primes again), or cut back after a stall (its last frames fade out, the ring is cut to
+   the target, the next block fades in). */
+typedef enum { BLOCK_PLAYS, BLOCK_RUNS_DRY, BLOCK_CUT } block_end;
 
-    if (p->gain_s < 0) p->gain_s = gain;
-    const float gk = (float)(1 - exp(-1 / (0.01 * fs_out)));
-    float peak = 0;
-    double pos = p->pos;
-    const float* T = p->table;
-    for (uint32_t i = 0; i < n; i++) {
-        int ip = (int)pos;
-        double frac = pos - ip;
-        double fp = frac * SA_PHASES;
-        int ph = (int)fp;
-        if (ph >= SA_PHASES) ph = SA_PHASES - 1;
-        float b = (float)(fp - ph), a0 = 1 - b;
-        const float* h0 = T + ph * SA_TAPS;
-        const float* h1 = h0 + SA_TAPS;
-        const float* xs = p->x + (size_t)(ip - (SA_HALF - 1)) * 2;
-        float yl = 0, yr = 0;
-        for (int k = 0; k < SA_TAPS; k++) {
-            float h = a0 * h0[k] + b * h1[k];
-            yl += h * xs[2 * k];
-            yr += h * xs[2 * k + 1];
-        }
-        if ((underrun || resync) && i >= out_start) {
-            uint32_t left = out_end > i ? out_end - i : 0; /* samples until silence, this one included */
-            p->fade = left <= 1 ? 0.0f : p->fade - p->fade / (float)left;
-        } else if (p->fade < 1) {
-            p->fade += step_in;
-            if (p->fade > 1) p->fade = 1;
-        }
-        if (p->tap) {
-            p->tap[2 * i] = yl;
-            p->tap[2 * i + 1] = yr;
-        }
-        p->gain_s += gk * (gain - p->gain_s);
-        float g = p->fade * p->gain_s;
-        float ol = yl * g, orr = yr * g;
-        if (ol > 1) ol = 1;
-        if (ol < -1) ol = -1;
-        if (orr > 1) orr = 1;
-        if (orr < -1) orr = -1;
-        out[2 * i] = ol;
-        out[2 * i + 1] = orr;
-        float m = fabsf(ol) > fabsf(orr) ? fabsf(ol) : fabsf(orr);
-        if (m > peak) peak = m;
-        pos += r;
-        r += dr;
-        if (r < 0) r = 0, dr = 0;
-    }
-
-    /* drop the history behind the window */
+/* drops the history behind the resampler's window, at read position pos */
+static void drop_behind(sa_pass* p, double pos) {
     int drop = (int)floor(pos) - (SA_HALF - 1);
     if (drop > (int)p->have) drop = (int)p->have;
     if (drop > 0) {
@@ -361,59 +316,159 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
         pos -= drop;
     }
     p->pos = pos;
+}
 
-    if (underrun) {
-        p->running = 0;
-        p->fade = 0;
-        /* more room next time: what was missing, and then some */
-        double grow = 1.5 * deficit + 16;
-        if (grow < 0.25e-3 * fs_in) grow = 0.25e-3 * fs_in;
-        /* at most 3 ms for one dropout (a stall is not a pattern); the slack rule below keeps what
-           keeps happening */
-        if (grow > 3e-3 * fs_in) grow = 3e-3 * fs_in;
-        double cap = 0.05 * fs_in; /* 50 ms */
-        p->margin = p->margin + grow > cap ? cap : p->margin + grow;
-        ioq_inc(&p->underruns);
-        /* the cause: the input is late right now (its last block is older than its interval allows), or not */
-        uint32_t since = now_us - s1, nom = (uint32_t)p->tin.nominal_us;
-        int input_late = nom > 0 && since > 1.5 * nom + 500;
-        ioq_evq_push(&p->ev_out, SA_EV_RING_EMPTY, now_us, (int32_t)deficit, (int32_t)since, input_late);
-        p->calm_t0 = now_us;
-        p->min_slack = 1e9;
-    } else if (resync) {
-        uint32_t f = ioq_ring_fill(&p->ring);
-        double keep = target - wait;
-        if (keep < 0) keep = 0;
-        if (f > keep) ioq_ring_skip(&p->ring, f - (uint32_t)keep);
-        rs_reset(p);
-        p->fade = 0;
-        p->fill_s = target;
-        ioq_inc(&p->resyncs);
-        ioq_evq_push(&p->ev_out, SA_EV_RESYNC, now_us, (int32_t)(f > keep ? f - (uint32_t)keep : 0), (int32_t)f, 0);
-    } else if (p->running && slack < keep && (uint32_t)(now_us - p->grow_us) >= SA_GROW_US && (uint32_t)(now_us - p->stream_us) > SA_GROW_US) {
-        /* the slack came close to nothing (the input late while the output took): more margin at
-           once, as much as was missing, before it becomes a dropout (once a second at most: the
-           servo needs a moment to raise the fill) */
-        double grow = keep - slack;
-        double cap = 0.05 * fs_in;
-        p->margin = p->margin + grow > cap ? cap : p->margin + grow;
+/* The resampler at read position pos: the windowed sinc of the two nearest phases, interpolated. */
+static void resample_at(const sa_pass* p, double pos, float* yl, float* yr) {
+    int ip = (int)pos;
+    double frac = pos - ip;
+    double fp = frac * SA_PHASES;
+    int ph = (int)fp;
+    if (ph >= SA_PHASES) ph = SA_PHASES - 1;
+    float b = (float)(fp - ph), a0 = 1 - b;
+    const float* h0 = p->table + ph * SA_TAPS;
+    const float* h1 = h0 + SA_TAPS;
+    const float* xs = p->x + (size_t)(ip - (SA_HALF - 1)) * 2;
+    float l = 0, r = 0;
+    for (int k = 0; k < SA_TAPS; k++) {
+        float h = a0 * h0[k] + b * h1[k];
+        l += h * xs[2 * k];
+        r += h * xs[2 * k + 1];
+    }
+    *yl = l;
+    *yr = r;
+}
+
+static float clamp_unit(float x) { return x > 1 ? 1 : (x < -1 ? -1 : x); }
+
+/* A block's fades: in after a start (by step_in a frame, up to 1); out, when it does not play on,
+   from frame `from` to silence at frame `end` (running dry: the whole block; cut: its last
+   SA_FADE_OUT_S). */
+typedef struct {
+    int out;
+    uint32_t from, end;
+    float step_in;
+} fade_plan;
+
+static fade_plan plan_fades(const sa_pass* p, uint32_t n, const block_take* t, block_end end) {
+    const double fs_out = p->fs_out;
+    uint32_t fade_in = (uint32_t)(SA_FADE_IN_S * fs_out), fade_out = (uint32_t)(SA_FADE_OUT_S * fs_out);
+    if (fade_in < 1) fade_in = 1;
+    if (fade_out < 1) fade_out = 1;
+    fade_plan f;
+    f.out = end != BLOCK_PLAYS;
+    f.end = t->stop_at < n ? t->stop_at : n;
+    f.from = end == BLOCK_RUNS_DRY ? 0 : (f.end > fade_out ? f.end - fade_out : 0);
+    f.step_in = 1.0f / fade_in;
+    return f;
+}
+
+/* the fade at frame i, from the one before */
+static float next_fade(float fade, const fade_plan* f, uint32_t i) {
+    if (f->out && i >= f->from) {
+        uint32_t left = f->end > i ? f->end - i : 0; /* frames until silence, this one included */
+        return left <= 1 ? 0.0f : fade - fade / (float)left;
+    }
+    if (fade < 1) {
+        fade += f->step_in;
+        if (fade > 1) fade = 1;
+    }
+    return fade;
+}
+
+/* The resampler, the fades and the gain: n frames into out (and the tap, before the fades and the
+   gain), read as t says. Returns the block's peak. */
+static float render(sa_pass* p, float* out, uint32_t n, const block_take* t, block_end end, float gain) {
+    const fade_plan fades = plan_fades(p, n, t, end);
+    if (p->gain_s < 0) p->gain_s = gain;
+    const float gk = (float)(1 - exp(-1 / (0.01 * p->fs_out)));
+    float peak = 0;
+    double pos = p->pos, r = t->r, dr = t->dr;
+    for (uint32_t i = 0; i < n; i++) {
+        float yl, yr;
+        resample_at(p, pos, &yl, &yr);
+        p->fade = next_fade(p->fade, &fades, i);
+        if (p->tap) {
+            p->tap[2 * i] = yl;
+            p->tap[2 * i + 1] = yr;
+        }
+        p->gain_s += gk * (gain - p->gain_s);
+        float g = p->fade * p->gain_s;
+        float ol = clamp_unit(yl * g), orr = clamp_unit(yr * g);
+        out[2 * i] = ol;
+        out[2 * i + 1] = orr;
+        float m = fabsf(ol) > fabsf(orr) ? fabsf(ol) : fabsf(orr);
+        if (m > peak) peak = m;
+        pos += r;
+        r += dr;
+        if (r < 0) r = 0, dr = 0;
+    }
+    drop_behind(p, pos);
+    return peak;
+}
+
+/* more margin, 50 ms at most */
+static void grow_margin(sa_pass* p, double grow) {
+    double cap = 0.05 * p->fs_in;
+    p->margin = p->margin + grow > cap ? cap : p->margin + grow;
+}
+
+/* The ring ran dry: the output primes again, with more margin (what was missing and then some, at
+   most 3 ms for one dropout: a stall is not a pattern; follow_slack keeps what keeps happening). */
+static void ran_dry(sa_pass* p, uint32_t deficit, uint32_t stamp_us, uint32_t now_us) {
+    const double fs_in = p->fs_in;
+    p->running = 0;
+    p->fade = 0;
+    double grow = 1.5 * deficit + 16;
+    if (grow < 0.25e-3 * fs_in) grow = 0.25e-3 * fs_in;
+    if (grow > 3e-3 * fs_in) grow = 3e-3 * fs_in;
+    grow_margin(p, grow);
+    ioq_inc(&p->underruns);
+    /* the cause: the input is late right now (its last block is older than its interval allows), or not */
+    uint32_t since = now_us - stamp_us, nom = (uint32_t)p->tin.nominal_us;
+    int input_late = nom > 0 && since > 1.5 * nom + 500;
+    ioq_evq_push(&p->ev_out, SA_EV_RING_EMPTY, now_us, (int32_t)deficit, (int32_t)since, input_late);
+    p->calm_t0 = now_us;
+}
+
+/* Too full after a stall: the ring is cut back to the target less the input's longest wait. */
+static void cut_back(sa_pass* p, double target, double wait, uint32_t now_us) {
+    uint32_t f = ioq_ring_fill(&p->ring);
+    double keep = target - wait;
+    if (keep < 0) keep = 0;
+    if (f > keep) ioq_ring_skip(&p->ring, f - (uint32_t)keep);
+    rs_reset(p);
+    p->fade = 0;
+    p->fill_s = target;
+    ioq_inc(&p->resyncs);
+    ioq_evq_push(&p->ev_out, SA_EV_RESYNC, now_us, (int32_t)(f > keep ? f - (uint32_t)keep : 0), (int32_t)f, 0);
+}
+
+/* The margin follows the ring's slack while it plays. The slack came close to nothing (the input
+   late while the output took): more margin at once, as much as was missing, before it becomes a
+   dropout (once a second at most: the servo needs a moment to raise the fill). Calm for
+   SA_SHRINK_US: give back a quarter of what the lowest slack of the last half minute left over the
+   slack to keep (at most 8 frames: slowly, the servo drains it at < 20 ppm). */
+static void follow_slack(sa_pass* p, double slack, uint32_t now_us) {
+    const double fs_in = p->fs_in, keep = SA_KEEP_S * fs_in;
+    if (slack < keep && (uint32_t)(now_us - p->grow_us) >= SA_GROW_US && (uint32_t)(now_us - p->stream_us) > SA_GROW_US) {
+        grow_margin(p, keep - slack);
         p->grow_us = now_us;
         p->calm_t0 = now_us;
     } else if ((uint32_t)(now_us - p->calm_t0) >= SA_SHRINK_US) {
-        /* every 10 s: give back a quarter of what the lowest slack of the last half minute left over
-           the slack to keep (at most 8 frames) */
         float w = ioq_wmax_get(&p->slack_w);
         double lo = SA_SLACK_BIG - w;
         if (w > 0 && (uint32_t)(now_us - p->stream_us) > 30000000u && p->margin > 0 && lo > keep + 8) {
             double dec = 0.25 * (lo - keep);
-            if (dec > 8 * fs_in / 48000) dec = 8 * fs_in / 48000; /* slowly: the servo drains it at < 20 ppm */
+            if (dec > 8 * fs_in / 48000) dec = 8 * fs_in / 48000;
             if (dec > p->margin) dec = p->margin;
             p->margin -= dec;
         }
         p->calm_t0 = now_us;
-        p->min_slack = 1e9;
     }
+}
 
+static void publish(sa_pass* p, float peak, double dt, double target, double corr) {
     float decay = (float)exp(-dt / 0.3);
     p->peak = peak > p->peak * decay ? peak : p->peak * decay;
     ioq_stf(&p->st_peak, p->peak);
@@ -425,25 +480,58 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     ioq_st(&p->streaming, p->running ? 1u : 0u);
 }
 
-void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, float gain) {
-    uint32_t gap = ioq_timing_cb(&p->tout, frames, now_us);
-    if (gap) {
-        double nom = p->tout.nominal_us;
-        if (nom > 0 && p->tout.bursts > 4 && gap > 1.5 * nom + 500) {
-            /* later than the device can bridge: it played silence (exclusive mode: more than one
-               period late; shared: more than the rest of its buffer) */
-            double slack = p->out_slack_us > 0 ? p->out_slack_us : nom;
-            int glitch = p->running && gap > nom + slack + 250;
-            ioq_inc(&p->out_late);
-            if (glitch) ioq_inc(&p->out_glitches);
-            ioq_evq_push(&p->ev_out, SA_EV_OUT_LATE, now_us, (int32_t)gap, (int32_t)nom, glitch);
-        }
+/* One block of at most SA_MAXBLOCK output frames. out_burst: the output's typical take. */
+static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, float gain, double out_burst) {
+    const double dt = n / p->fs_out;
+    input_view in = look_at_input(p, now_us);
+    double fv = in.fill + backlog(p) + in.el; /* the virtual fill */
+    double target = target_of(p, &in, out_burst, now_us);
+    if (!p->running && !start_stream(p, &in, &fv, target, n, now_us)) {
+        play_silence(p, out, n, dt, target);
+        return;
     }
-    /* the output's typical take: its bursts (smoothed), at least its device buffer and this pull (a
-       late wake-up's double take shows in the slack, if it matters) */
+    const double a = 1 - exp(-dt / SA_FILL_TAU); /* this block's smoothing of the fill and the ring's delay */
+    double corr = servo_step(p, fv, target, a, dt, now_us);
+    double r = p->fixed_ratio > 0 ? p->fixed_ratio : p->ratio_nom * (1 + corr);
+    /* after a stall the ring may hold far too much: cut back (faded) */
+    double too_full = target + (4.0 * in.burst > 2048 + n ? 4.0 * in.burst : 2048.0 + n);
+
+    uint32_t need_have = (uint32_t)floor(p->pos + (n - 1) * r) + SA_HALF + 1;
+    /* how much was to spare: the ring's real slack at this pull (the margin follows it) */
+    double slack = in.fill + (double)p->have - need_have;
+    ioq_wmax_put(&p->slack_w, (float)(SA_SLACK_BIG - slack), now_us); /* a windowed minimum */
+    /* the ring's real delay, for the latency: what waits beyond the read point, mid-take */
+    p->ring_s += a * ((in.fill + backlog(p) - 0.5 * n * r) - p->ring_s);
+
+    block_take take = bring_in(p, need_have, n, r);
+    block_end end = take.deficit > 0 ? BLOCK_RUNS_DRY : fv > too_full ? BLOCK_CUT : BLOCK_PLAYS;
+    float peak = render(p, out, n, &take, end, gain);
+    switch (end) {
+    case BLOCK_RUNS_DRY: ran_dry(p, take.deficit, in.stamp_us, now_us); break;
+    case BLOCK_CUT: cut_back(p, target, in.wait, now_us); break;
+    case BLOCK_PLAYS: follow_slack(p, slack, now_us); break;
+    }
+    publish(p, peak, dt, target, corr);
+}
+
+/* An output burst came late; later than the device can bridge, it played silence (exclusive mode:
+   more than one period late; shared: more than the rest of its buffer). */
+static void note_output_gap(sa_pass* p, uint32_t gap, uint32_t now_us) {
+    double nom = p->tout.nominal_us;
+    if (!(nom > 0 && p->tout.bursts > 4 && gap > 1.5 * nom + 500)) return;
+    double slack = p->out_slack_us > 0 ? p->out_slack_us : nom;
+    int glitch = p->running && gap > nom + slack + 250;
+    ioq_inc(&p->out_late);
+    if (glitch) ioq_inc(&p->out_glitches);
+    ioq_evq_push(&p->ev_out, SA_EV_OUT_LATE, now_us, (int32_t)gap, (int32_t)nom, glitch);
+}
+
+/* The output's typical take: its bursts (smoothed), at least its device buffer and this pull (a
+   late wake-up's double take shows in the slack, if it matters). Until it has played a moment (and
+   while priming), its biggest burst so far: a device's first bursts are often larger than its
+   usual ones. */
+static double output_take(sa_pass* p, uint32_t frames, uint32_t now_us) {
     double ob = p->tout.burst_s;
-    /* until it has played a moment (and while priming), its biggest burst so far: a device's first
-       bursts are often larger than its usual ones */
     if (!p->running || (uint32_t)(now_us - p->stream_us) < 2000000u) {
         double mx = ioq_wmax_get(&p->tout.burst_w);
         if (!p->tout.preroll && p->tout.frames > mx) mx = p->tout.frames; /* (not the pre-roll under way) */
@@ -451,6 +539,13 @@ void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, floa
     }
     if (p->out_hint > ob) ob = p->out_hint;
     if (frames > ob) ob = frames;
+    return ob;
+}
+
+void sa_pass_pull(sa_pass* p, float* out, uint32_t frames, uint32_t now_us, float gain) {
+    uint32_t gap = ioq_timing_cb(&p->tout, frames, now_us);
+    if (gap) note_output_gap(p, gap, now_us);
+    const double ob = output_take(p, frames, now_us);
     while (frames > 0) {
         uint32_t n = frames > SA_MAXBLOCK ? SA_MAXBLOCK : frames;
         pull_block(p, out, n, now_us, gain, ob);
