@@ -16,9 +16,8 @@
 //! key); fifth/octave/offset are notegen1/notegen0/note_offset in semitones, offset including the
 //! fine tune; color is %06x; base is start_note_offset (the transposition, 62 = D); pitch is what
 //! the key plays if pressed now (MIDI-like semitones, before bend); key_offset the key's own tuning
-//! offset (0 unless the tuning has per-key offsets, like Just). The parser also takes decimal
-//! numbers, cents where semitones would be absurd, a header without the trailing fields, lines
-//! without the key offset, missing or repeated key lines and noise lines.
+//! offset (0 unless the tuning has per-key offsets, like Just). The reply is read as the firmware
+//! writes it, or not at all: a header and exactly `count` key lines, in order.
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::LazyLock;
@@ -43,13 +42,14 @@ pub struct TuningInfo {
 	pub fifth: f64,
 	pub octave: f64,
 	pub offset: f64,
-	pub color: Option<i32>,
-	/// Key number (0..60) to the pitch it plays, MIDI-like semitones (69 = A440).
+	/// The tuning's colour, 0xRRGGBB.
+	pub color: i32,
+	/// Key number (0..count) to the pitch it plays, MIDI-like semitones (69 = A440).
 	pub notes: BTreeMap<i32, f64>,
-	/// Key number to the key's own tuning offset (semitones), when the reply gives it.
+	/// Key number to the key's own tuning offset (semitones).
 	pub key_offsets: BTreeMap<i32, f64>,
-	/// start_note_offset: the transposition (62 = D4 in the middle), when the reply gives it.
-	pub base: Option<f64>,
+	/// start_note_offset: the transposition (62 = D4 in the middle).
+	pub base: f64,
 }
 
 /// A tuning's name and its short form.
@@ -60,7 +60,7 @@ pub struct TuningName {
 }
 
 impl TuningInfo {
-	/// A tuning of generators alone (no keys, no colour, no base).
+	/// A tuning of generators alone (no keys, no colour, base 0).
 	pub fn new(index: i32, fifth: f64, octave: f64, offset: f64) -> Self {
 		Self { index, fifth, octave, offset, ..Default::default() }
 	}
@@ -73,9 +73,6 @@ impl TuningInfo {
 	}
 	pub fn offset_cents(&self) -> f64 {
 		self.offset * 100.0
-	}
-	pub fn complete(&self) -> bool {
-		self.notes.len() >= 61
 	}
 
 	/// The pitch of the key on button `id` (None when the reply lacked it): StcN gives it per key
@@ -143,88 +140,54 @@ impl fmt::Display for TuningInfo {
 	}
 }
 
-/// The reply's first line, `tuning <index> <fifth> <octave> <offset> [color [base [count]]]`.
+/// The reply's first line, `tuning <index> <fifth> <octave> <offset> <color> <base> <count>`.
 pub static TUNING_HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
-	Regex::new(r"(?i)^\s*tuning\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+#?([0-9a-fA-F]{6}))?(?:\s+(\S+))?(?:\s+(\d+))?\s*$")
+	Regex::new(r"^tuning (-?\d+) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{6}) ([0-9a-fA-F]{8}) (\d+)$")
 		.expect("a valid regex")
 });
 
-/// A key line, `<n> <name> <pitch> [key_offset]`.
+/// A key line, `<n> <name> <pitch> <key_offset>`.
 pub static TUNING_KEY_LINE: LazyLock<Regex> =
-	LazyLock::new(|| Regex::new(r"^\s*(\d+)\s+(\S+)\s+(\S+)(?:\s+(\S+))?\s*$").expect("a valid regex"));
+	LazyLock::new(|| Regex::new(r"^(\d+) (\S+) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8})$").expect("a valid regex"));
 
-/// A float as the firmware prints it (8 hex digits of the bits) or as a decimal; None otherwise.
-pub fn parse_number(s: &str) -> Option<f64> {
-	if s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
-		let v = hex_to_float(s).ok()?;
-		return if v.is_finite() { Some(v) } else { None };
-	}
-	// plain decimals and exponents, also "Infinity"/"NaN" (dropped below)
-	let v: f64 = s.parse().ok()?;
-	if v.is_finite() { Some(v) } else { None }
+/// A float as the firmware prints it (8 hex digits of its bits), finite.
+fn bits(s: &str) -> Option<f64> {
+	hex_to_float(s).ok().filter(|v| v.is_finite())
 }
 
-/// The reply to StcN, or None when nothing of it is there (old firmware answers with nothing).
+/// The key count a tuning reply's header gives (how many key lines follow).
+pub fn tuning_key_count(header: &str) -> Option<usize> {
+	TUNING_HEADER_LINE.captures(header.trim()).and_then(|h| h[7].parse().ok())
+}
+
+/// The reply to StcN: its header and exactly the `count` key lines it announces, key 0 first. None
+/// for anything else (a firmware without N answers nothing; a reply cut short or garbled is not a
+/// tuning).
 pub fn parse_tuning_reply<S: AsRef<str>>(lines: &[S]) -> Option<TuningInfo> {
-	let mut index: Option<i32> = None;
-	let (mut fifth, mut octave, mut offset, mut base): (Option<f64>, Option<f64>, Option<f64>, Option<f64>) = (None, None, None, None);
-	let mut color: Option<i32> = None;
-	let mut notes = BTreeMap::new();
-	let mut key_offsets = BTreeMap::new();
-	for raw in lines {
-		let line = raw.as_ref().trim();
-		if line.is_empty() {
-			continue;
-		}
-		if let Some(h) = TUNING_HEADER_LINE.captures(line) {
-			let (f, o, off) = (parse_number(&h[2]), parse_number(&h[3]), parse_number(&h[4]));
-			let (Some(f), Some(o)) = (f, o) else { continue };
-			let Some(i) = num(&h[1]) else { continue };
-			index = Some(i);
-			// the generators are semitones (7.0); cents (700) are taken too
-			fifth = Some(if f.abs() > 50.0 { f / 100.0 } else { f });
-			octave = Some(if o.abs() > 50.0 { o / 100.0 } else { o });
-			offset = Some(match off {
-				None => 0.0,
-				Some(x) if x.abs() > 12.0 => x / 100.0,
-				Some(x) => x,
-			});
-			if let Some(c) = h.get(5) {
-				color = i32::from_str_radix(c.as_str(), 16).ok();
-			}
-			if let Some(b) = h.get(6).and_then(|b| parse_number(b.as_str()))
-				&& b > 0.0
-				&& b < 150.0
-			{
-				base = Some(b);
-			}
-			continue;
-		}
-		let Some(k) = TUNING_KEY_LINE.captures(line) else { continue };
-		let Some(n) = num::<i32>(&k[1]) else { continue };
-		if !(0..=60).contains(&n) {
-			continue;
-		}
-		let Some(mut p) = parse_number(&k[3]) else { continue };
-		if p > 200.0 {
-			p /= 100.0; // cents instead of semitones
-		}
-		if !(0.0..=150.0).contains(&p) {
-			continue;
-		}
-		notes.insert(n, p);
-		if let Some(o) = k.get(4).and_then(|o| parse_number(o.as_str())) {
-			key_offsets.insert(n, if o.abs() > 12.0 { o / 100.0 } else { o });
-		}
+	let (head, keys) = lines.split_first()?;
+	let h = TUNING_HEADER_LINE.captures(head.as_ref().trim())?;
+	let count: usize = h[7].parse().ok()?;
+	if keys.len() != count {
+		return None;
 	}
-	let (Some(fifth), Some(octave)) = (fifth, octave) else {
-		if notes.is_empty() {
+	let mut t = TuningInfo {
+		index: num(&h[1])?,
+		fifth: bits(&h[2])?,
+		octave: bits(&h[3])?,
+		offset: bits(&h[4])?,
+		color: i32::from_str_radix(&h[5], 16).ok()?,
+		base: bits(&h[6])?,
+		..Default::default()
+	};
+	for (n, l) in keys.iter().enumerate() {
+		let k = TUNING_KEY_LINE.captures(l.as_ref().trim())?;
+		if num::<usize>(&k[1])? != n {
 			return None;
 		}
-		// key lines without a header: generators unknown, take 12-TET's
-		return Some(TuningInfo { index: -1, fifth: 7.0, octave: 12.0, offset: 0.0, notes, key_offsets, ..Default::default() });
-	};
-	Some(TuningInfo { index: index.unwrap_or(-1), fifth, octave, offset: offset.unwrap_or(0.0), color, notes, key_offsets, base })
+		t.notes.insert(n as i32, bits(&k[3])?);
+		t.key_offsets.insert(n as i32, bits(&k[4])?);
+	}
+	Some(t)
 }
 
 // ---------------------------------------------------------------------------------------------

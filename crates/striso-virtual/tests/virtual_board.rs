@@ -163,14 +163,14 @@ fn stck_tunings_and_stcn_the_pitches_and_the_quarter_tone_labels_follow_the_tuni
 		let s = boot(&rt, None).await;
 		let c = &s.c;
 		let t12 = c.get_tuning().await.expect("the tuning");
-		assert!(t12.complete());
+		assert_eq!(t12.notes.len(), 61);
 		assert!(t12.is_plain12());
 		// the settings card's tunings 1..8: StcK 36 38 23 25 27 29 31 33; one with a fifth off 700 cents
 		let mut other: Option<TuningInfo> = None;
 		for id in [36, 38, 23, 25, 27, 29, 31, 33] {
 			assert!(c.press_settings_key(id).await.expect("a reply").ok);
 			let t = c.get_tuning().await.expect("the tuning");
-			assert!(t.complete());
+			assert_eq!(t.notes.len(), 61);
 			if (t.fifth_cents() - 700.0).abs() > 5.0 {
 				other = Some(t);
 				break;
@@ -222,7 +222,7 @@ fn a_b_two_parameter_sets_swapped_over_the_console_come_back_exactly() {
 		for _ in 0..2 {
 			for set in [&b2, &a] {
 				for (i, v) in set.iter().enumerate() {
-					c.set_param(Target::Voice, i as i32, *v);
+					c.set_param(Target::Voice, i as u8, *v);
 				}
 				sleep(&rt, 150).await;
 				assert_eq!(c.get_params(Target::Voice).await.unwrap().params.iter().map(|p| p.value).collect::<Vec<_>>(), *set);
@@ -281,8 +281,8 @@ fn save_to_striso_stcc_stcb_the_update_drive_save_touch_the_restart_the_values_r
 		let c = connect(&rt, &b).await;
 		let touch = c.get_params(Target::Touch).await.unwrap().params;
 		let keys = c.get_params(Target::Keys).await.unwrap().params;
-		c.set_param(Target::Touch, touch.iter().position(|p| p.name == "pressure").expect("pressure") as i32, 1.75);
-		c.set_param(Target::Keys, keys.iter().position(|p| p.name == "D_3").expect("D_3") as i32, 1.4);
+		c.set_param(Target::Touch, touch.iter().position(|p| p.name == "pressure").expect("pressure") as u8, 1.75);
+		c.set_param(Target::Keys, keys.iter().position(|p| p.name == "D_3").expect("D_3") as u8, 1.4);
 		c.get_params(Target::Keys).await; // the writes landed
 		// the firmware builds the config from what it plays now
 		assert_eq!(c.get_config_uf2().await.expect("the config").len() % 512, 0);

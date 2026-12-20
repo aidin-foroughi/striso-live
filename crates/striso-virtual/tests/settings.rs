@@ -28,7 +28,7 @@ fn touch_and_key_lists_through_the_client_writes_and_errors() {
 		let last = touch.params.len() - 1;
 		let (errs, sub) = collect(&c.q_errors);
 		c.set_param(Target::Touch, 0, 2.5);
-		c.set_param(Target::Touch, last as i32, touch.params[last].max + 8.0); // clamped to its max
+		c.set_param(Target::Touch, last as u8, touch.params[last].max + 8.0); // clamped to its max
 		c.set_param(Target::Keys, 27, 1.25);
 		c.set_param(Target::Keys, 28, keys.params[28].max * 2.0); // out of range: Q err
 		c.set_param(Target::Keys, 61, 1.0); // no such key: Q err

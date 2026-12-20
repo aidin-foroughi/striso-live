@@ -25,6 +25,16 @@ fn the_replies_j_factory_then_user_a_description_after_bar_unreadable_store_off(
 	assert!(parse_preset_list(&["J 1 va - x"]).is_none(), "cut short");
 }
 
+/// `J end <n>` counts the presets the board listed: a line lost or garbled on the way is not a
+/// whole list.
+#[test]
+fn the_replies_j_a_list_whose_count_does_not_match_or_with_a_line_it_cannot_read_is_none() {
+	assert!(parse_preset_list(&["J 1 va - x", "J end 2"]).is_none(), "a line lost");
+	assert!(parse_preset_list(&["J 1 va - x", "J 2 va - y", "J end 1"]).is_none(), "a line more");
+	assert!(parse_preset_list(&["J 1 va - x", "J zz", "J end 1"]).is_none(), "a garbled line");
+	assert_eq!(parse_preset_list(&["J 1 va - x", "J store off", "J end 1"]).unwrap().presets.len(), 1);
+}
+
 #[test]
 fn the_replies_o_exact_the_report_with_its_names_errors() {
 	let e = parse_open_report(&["O ok 33025 voice 2 exact"]).unwrap();

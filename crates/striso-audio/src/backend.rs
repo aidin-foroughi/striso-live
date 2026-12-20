@@ -631,10 +631,20 @@ pub trait AudioBackend {
 	fn request_mic(&self);
 
 	/// The output's own source for the output alone (sa_set_source): an sa_source_fn and its user
-	/// pointer as addresses, 0 and 0 to detach. Returns 0 once the output callback is no longer in
-	/// the previous source; [`SA_ERR_BUSY`] when the callback was still inside it after 500 ms (the
-	/// previous source detached, the new one not set).
-	fn set_source(&self, fn_addr: usize, user: usize) -> i32;
+	/// pointer as addresses, 0 and 0 to detach ([`AudioBackend::clear_source`]). Returns 0 once the
+	/// output callback is no longer in the previous source; [`SA_ERR_BUSY`] when the callback was
+	/// still inside it after 500 ms (the previous source detached, the new one not set).
+	///
+	/// # Safety
+	/// `fn_addr` is an `sa_source_fn` (or 0) and `user` a pointer it takes, both valid until a later
+	/// call has returned 0: the output's thread calls the function with the pointer until then.
+	unsafe fn set_source(&self, fn_addr: usize, user: usize) -> i32;
+
+	/// No source: [`AudioBackend::set_source`] of nothing.
+	fn clear_source(&self) -> i32 {
+		// SAFETY: 0 and 0 are no source
+		unsafe { self.set_source(0, 0) }
+	}
 }
 
 /// striso_audio.h's SA_ERR_BUSY: [`AudioBackend::set_source`] found the output callback still in

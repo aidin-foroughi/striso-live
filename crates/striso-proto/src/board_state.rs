@@ -46,9 +46,10 @@ impl SettingsLayout {
 	}
 }
 
-/// The StcX reply (its lines, "X keys n" .. "X end"); None when it is not one.
+/// The StcX reply (its lines, "X keys n", n key lines, "X end"); None when it is not a whole one
+/// (a line it can't read, a count that does not match).
 pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayout> {
-	let mut n: Option<i32> = None;
+	let mut n: Option<usize> = None;
 	let mut keys = BTreeMap::new();
 	let mut ended = false;
 	for raw in lines {
@@ -61,8 +62,8 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 			ended = true;
 			break;
 		}
-		let Some(m) = X_LINE.captures(l) else { continue };
-		let Some(id) = num::<i32>(&m[1]) else { continue };
+		let m = X_LINE.captures(l)?;
+		let id = num::<i32>(&m[1])?;
 		// a kind or a group this app does not know: not a whole reply
 		let kind = KeyKind::from_word(&m[2])?;
 		let group = SettingsGroup::from_word(&m[3])?;
@@ -86,9 +87,11 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 		k.danger = flags.contains('d');
 		k.switchable = flags.contains('k');
 		k.kind = kind;
-		keys.insert(id, k);
+		if keys.insert(id, k).is_some() {
+			return None;
+		}
 	}
-	if n.is_none() || !ended {
+	if n != Some(keys.len()) || !ended {
 		return None;
 	}
 	Some(SettingsLayout { keys })

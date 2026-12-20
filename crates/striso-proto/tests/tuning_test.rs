@@ -46,13 +46,12 @@ fn n_reply_parser_a_full_reply_generators_offset_colour_61_keys() {
 	assert!(close(t.fifth_cents(), 696.7742, 0.001));
 	assert!(close(t.octave_cents(), 1200.0, 0.001));
 	assert!(close(t.offset_cents(), 0.0, 1e-6));
-	assert_eq!(t.color, Some(0x005555));
-	assert_eq!(t.base, Some(62.0));
+	assert_eq!(t.color, 0x005555);
+	assert_eq!(t.base, 62.0);
 	assert_eq!(t.key_offsets.len(), 61);
 	assert!(t.key_offsets.values().all(|&o| o == 0.0));
 	assert!(regex::Regex::new(r"^tuning 1 [0-9A-F]{8} [0-9A-F]{8} [0-9A-F]{8} 005555 [0-9A-F]{8} 61$").unwrap().is_match(&lines[0]));
 	assert!(regex::Regex::new(r"^0 F_1 [0-9A-F]{8} [0-9A-F]{8}$").unwrap().is_match(&lines[1]));
-	assert!(t.complete());
 	assert_eq!(t.notes.len(), 61);
 	// D4 (the key at 0 0, D_3 in the reply) is the anchor: exactly 62
 	assert!(close(t.pitch_of_button(&kl, button_of(&kl, 0, 0)).unwrap(), 62.0, 1e-5));
@@ -61,47 +60,48 @@ fn n_reply_parser_a_full_reply_generators_offset_colour_61_keys() {
 	assert!(!t.is_plain12());
 }
 
-#[test]
-fn n_reply_parser_decimal_numbers_cents_where_semitones_would_be_absurd_no_colour() {
-	let t = parse_tuning_reply(&["tuning -1 696.8 1200 -32", "30 D_3 62.0", "37 G_3 6703.2"]).unwrap();
-	assert_eq!(t.index, -1);
-	assert!(close(t.fifth, 6.968, 1e-9));
-	assert_eq!(t.octave, 12.0);
-	assert!(close(t.offset_cents(), -32.0, 1e-9));
-	assert_eq!(t.color, None);
-	assert_eq!(t.base, None);
-	assert_eq!(t.notes[&30], 62.0);
-	assert!(close(t.notes[&37], 67.032, 1e-9)); // cents
-	assert!(!t.complete());
-	assert_eq!(t.name_in(&layout()).name, "custom: fifth 696.8 ¢");
+/// A header with its fields and `keys` key lines of pitch 60 + n.
+fn made(offset: f64, count: usize, keys: usize) -> Vec<String> {
+	let mut v = vec![format!("tuning 0 {} {} {} 00aa00 {} {count}", hx(7.0), hx(12.0), hx(offset), hx(62.0))];
+	v.extend((0..keys).map(|n| format!("{n} K_{n} {} {}", hx(60.0 + n as f64), hx(0.0))));
+	v
 }
 
+/// A preset's Toff moves note_offset by up to ±48 semitones (preset_loader.hpp): the offset and
+/// the pitches are the board's, whatever their size, and nothing is taken for cents.
 #[test]
-fn n_reply_parser_partial_replies_header_only_keys_only_noise_lines_duplicates_bad_values() {
-	let header_only = parse_tuning_reply(&[format!("tuning 0 {} {} {} 00aa00", hx(7.0), hx(12.0), hx(0.0))]).unwrap();
-	assert!(header_only.notes.is_empty());
-	assert!(header_only.is_plain12());
-	let keys_only = parse_tuning_reply(&[format!("3 G_1 {}", hx(43.0)), format!("4 Ab1 {}", hx(44.0))]).unwrap();
-	assert_eq!(keys_only.index, -1);
-	assert_eq!(keys_only.notes.into_iter().collect::<Vec<_>>(), vec![(3, 43.0), (4, 44.0)]);
-	let noisy = parse_tuning_reply(&[
-		"Stcs".to_string(),
-		format!("tuning 2 {} {} {} 0000aa {} 61", hx(6.947368), hx(12.0), hx(0.0), hx(74.0)),
-		"synth blocks 1526 avg 40210 peak 61002 budget 314572 cycles".to_string(),
-		format!("5 G#1 {}", hx(44.5)),
-		format!("5 G#1 {}", hx(44.6)),  // repeated: the last wins
-		format!("99 X_9 {}", hx(50.0)), // not a key
-		"6 A_1 zzzzzzzz".to_string(),   // not a number
-		format!("7 Bb1 {}", hx(f64::NAN)),
-		format!("8 B_1 {}", hx(-5.0)),
-		String::new(),
-	])
-	.unwrap();
-	assert_eq!(noisy.index, 2);
-	assert_eq!(noisy.base, Some(74.0)); // transposed an octave up
-	assert_eq!(noisy.name_in(&layout()).name, "19-TET");
-	assert_eq!(noisy.notes.len(), 1);
-	assert!(close(noisy.notes[&5], 44.6, 1e-5));
+fn n_reply_parser_an_offset_of_24_semitones_is_24_semitones() {
+	let mut lines = made(24.0, 3, 3);
+	lines[3] = format!("2 K_2 {} {}", hx(160.0), hx(0.0));
+	let t = parse_tuning_reply(&lines).unwrap();
+	assert_eq!(t.offset_cents(), 2400.0);
+	assert_eq!(t.notes.len(), 3);
+	assert_eq!(t.notes[&2], 160.0);
+	assert_eq!(t.reference_text().unwrap(), "A = 1760.0 Hz (+2400 ¢)");
+}
+
+/// The header says how many keys follow: the reply is that many key lines, in order, or it is not a
+/// tuning.
+#[test]
+fn n_reply_parser_the_header_s_count_of_keys_in_order_or_none() {
+	assert_eq!(parse_tuning_reply(&made(0.0, 3, 3)).unwrap().notes.len(), 3);
+	assert_eq!(parse_tuning_reply(&made(0.0, 0, 0)).unwrap().notes.len(), 0);
+	assert!(parse_tuning_reply(&made(0.0, 3, 2)).is_none(), "a key short");
+	assert!(parse_tuning_reply(&made(0.0, 2, 3)).is_none(), "a key more");
+	let mut swapped = made(0.0, 3, 3);
+	swapped.swap(1, 2);
+	assert!(parse_tuning_reply(&swapped).is_none(), "out of order");
+	let mut bad = made(0.0, 3, 3);
+	bad[2] = "1 K_1 zzzzzzzz 00000000".into();
+	assert!(parse_tuning_reply(&bad).is_none(), "not a number");
+	let mut nan = made(0.0, 3, 3);
+	nan[2] = format!("1 K_1 {} {}", hx(f64::NAN), hx(0.0));
+	assert!(parse_tuning_reply(&nan).is_none(), "not finite");
+	assert!(parse_tuning_reply(&["tuning -1 696.8 1200 -32", "30 D_3 62.0"]).is_none(), "decimals");
+	assert!(
+		parse_tuning_reply(&[format!("tuning 0 {} {} {} 00aa00", hx(7.0), hx(12.0), hx(0.0))]).is_none(),
+		"a header without its fields"
+	);
 }
 
 #[test]

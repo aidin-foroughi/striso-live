@@ -248,7 +248,7 @@ fn through_pc_the_board_buffer_auto_sets_the_smallest_target_that_keeps_the_boar
 	let r = Rig::new(AudioPrefs { through: true, period: 128, ..AudioPrefs::default() });
 	r.play(1.0, 0.0);
 	assert_eq!(r.pc.board_target_wanted(), 96, "the firmware default");
-	r.pc.set_board_target_supported(Some(true));
+	r.pc.set_board_target_known(true);
 	let t = std::cell::Cell::new(96);
 	let poll = |underruns: i64| {
 		r.play(2.0, 0.0);

@@ -158,6 +158,32 @@ fn a_truncated_message_resyncs_at_the_next_header() {
 	assert_eq!(p.stats.truncated, 1);
 }
 
+/// The client drops the text before its connection began (reset) while the board may still be
+/// streaming: a message under way goes on, its payload never becomes text (a junk first line read
+/// as the board's version).
+#[test]
+fn a_reset_drops_the_text_so_far_but_not_a_message_under_way() {
+	let (mut p, (messages, lines)) = collected();
+	let a = encode_message_i(Src::Dis, 5, &[100, 10, 300, 400]);
+	p.push(&ascii("half a li"));
+	p.push(&a[..4]);
+	p.reset();
+	p.push(&a[4..]);
+	p.push(&ascii("striso_control_v2\r\n"));
+	assert_eq!(*messages.borrow(), vec![vec![0, 5, 100, 10, 300, 400]]);
+	assert_eq!(*lines.borrow(), vec!["striso_control_v2"]);
+}
+
+/// A line longer than the parser keeps is dropped and counted, never handed on cut short.
+#[test]
+fn a_line_longer_than_max_line_is_dropped_whole() {
+	let (mut p, (_, lines)) = collected();
+	p.push(&vec![b'x'; MAX_LINE + 10]);
+	p.push(&ascii("\r\nok\r\n"));
+	assert_eq!(*lines.borrow(), vec!["ok"]);
+	assert_eq!(p.stats.long_lines, 1);
+}
+
 #[test]
 fn a_message_with_no_values_and_crlf_split_across_chunks() {
 	let (mut p, (messages, lines)) = collected();

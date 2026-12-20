@@ -404,6 +404,7 @@ impl AppController {
 	}
 
 	fn reset_ui(&self) {
+		self.remember_edits_now();
 		self.with_sound(|s| s.clear());
 		self.live.borrow_mut().clear();
 		self.morph.borrow_mut().load(None, None);
@@ -416,6 +417,7 @@ impl AppController {
 			st.version = None;
 			st.load = None;
 			st.load_na = false;
+			st.load_misses = 0;
 			st.load_hist.clear();
 			st.tuning = None;
 			st.tuning_supported = None;
@@ -542,6 +544,9 @@ impl AppController {
 
 	pub async fn refresh_params(&self, targets: &[Target], voice_changed: bool) {
 		let Some(c) = self.client() else { return };
+		if voice_changed {
+			self.remember_edits_now();
+		}
 		for &t in targets {
 			let mut r = c.get_params(t).await;
 			// a text line can be lost if the board drops part of a stream message: read once more
@@ -717,7 +722,7 @@ impl AppController {
 				}
 				None => {
 					st.load_misses += 1;
-					if st.load_misses == 3 {
+					if st.load_misses >= 3 && !st.load_na {
 						st.load_na = true;
 						notify = true;
 					}

@@ -97,7 +97,7 @@ pub fn install_engine(source: &Path, engines_dir: &Path) -> Result<Vec<PathBuf>,
 	let mut out = Vec::new();
 	for (name, bytes) in files {
 		// written as <name>.awvapkg.tmp, then renamed: no host sees half of one
-		let dest = dir.join(format!("{}.{PACKAGE_EXT}", safe_folder(&stem(&name))));
+		let dest = dir.join(format!("{}.{PACKAGE_EXT}", safe_folder(&stem(&name))?));
 		let tmp = PathBuf::from(format!("{}.tmp", dest.display()));
 		std::fs::write(&tmp, bytes).map_err(|x| e(x.to_string()))?;
 		std::fs::rename(&tmp, &dest).map_err(|x| e(x.to_string()))?;

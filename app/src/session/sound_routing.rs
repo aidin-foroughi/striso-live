@@ -94,12 +94,14 @@ impl SoundRouting {
 		if changed && let Some(m) = &self.midi {
 			if midi_wanted {
 				if let Some(v) = &v {
-					m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user());
+					// SAFETY: the instrument's sinks and board; cleared (swap, dispose) before the
+					// instrument is let go of
+					unsafe { m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user()) };
 				}
 				m.start();
 			} else {
 				m.stop();
-				m.set_sinks(0, 0, 0);
+				m.clear_sinks();
 			}
 		}
 		self.resources_now();
@@ -112,15 +114,18 @@ impl SoundRouting {
 		};
 		if old.is_some() {
 			// the callback leaves the old board before this returns (it keeps its own clock)
-			self.audio.set_source(0, 0);
+			self.audio.clear_source();
 			if midi_on && let Some(m) = &self.midi {
-				m.set_sinks(0, 0, 0);
+				m.clear_sinks();
 			}
 		}
 		self.inner.borrow_mut().silent = None;
 		let Some(v) = v else { return };
 		self.inner.borrow_mut().v = Some(v.clone());
-		if !self.audio.set_source(v.source_fn(), v.source_user()) {
+		// SAFETY: the instrument's source and board: the instrument stops (virtual_support's
+		// stop_now) only after this routing has let go of it (swap to None, dispose: clear_source
+		// returns once the output's callback has left it)
+		if !unsafe { self.audio.set_source(v.source_fn(), v.source_user()) } {
 			let why = if self.audio.core().backend.is_none() {
 				"audio is off in this run"
 			} else {
@@ -129,7 +134,8 @@ impl SoundRouting {
 			self.inner.borrow_mut().silent = Some(why.into());
 		}
 		if midi_on && let Some(m) = &self.midi {
-			m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user());
+			// SAFETY: as the source's
+			unsafe { m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user()) };
 		}
 	}
 
@@ -184,11 +190,11 @@ impl SoundRouting {
 			(had, m)
 		};
 		if had_v {
-			self.audio.set_source(0, 0);
+			self.audio.clear_source();
 		}
 		if midi_on && let Some(m) = &self.midi {
 			m.stop();
-			m.set_sinks(0, 0, 0);
+			m.clear_sinks();
 		}
 	}
 }

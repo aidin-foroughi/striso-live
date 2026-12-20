@@ -92,7 +92,7 @@ fn nothing_chosen_nothing_opened_select_opens_at_once_and_is_persisted() {
 	assert!(r.notified.get() > 0);
 
 	// what the open input plays reaches the sink as USB-MIDI packets, exactly
-	r.inputs.set_sinks(0x1234, 0, 0x5678);
+	unsafe { r.inputs.set_sinks(0x1234, 0, 0x5678) };
 	assert_eq!(r.fake.s().sink_fn, 0x1234);
 	r.fake.play("A", &[0x90, 60, 100, 0xF8, 62, 0, 0xF0, 1, 2, 0xF7, 0xD0, 0x22]);
 	assert_eq!(r.fake.s().sink_calls, vec![vec![0x09, 0x90, 60, 100, 0x09, 0x90, 62, 0, 0x0D, 0xD0, 0x22, 0]]);
@@ -162,7 +162,7 @@ fn unplugged_and_back_not_connected_then_reopened_by_the_next_refresh() {
 	r.fake.plug("A", Some("Striso"), "");
 	r.inputs.start();
 	assert_eq!(r.st("A").state, MidiInputState::Open);
-	r.inputs.set_sinks(1, 0, 2);
+	unsafe { r.inputs.set_sinks(1, 0, 2) };
 
 	r.fake.unplug("A");
 	r.seconds(1.0);
@@ -355,7 +355,7 @@ fn native_a_sink_that_takes_nothing_waits_then_goes_once_it_drains_past_the_wait
 	let Some((_g, m)) = native() else { return };
 	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(mt.sink_address(), 0, 0);
+	unsafe { m.set_sinks(mt.sink_address(), 0, 0) };
 	mt.sink_read();
 	// the test sink holds 64 KB, all or none: fill it
 	let note = [0x90, 60, 100];
@@ -384,7 +384,7 @@ fn native_a_sink_that_takes_nothing_waits_then_goes_once_it_drains_past_the_wait
 	assert_eq!(m.sink_lost(), lost0 + 1, "taken once the board had room");
 	drain.join().expect("the drain");
 	assert_eq!(mt.sink_read(), [0x08, 0x80, 60, 0]);
-	m.set_sinks(0, 0, 0);
+	m.clear_sinks();
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn native_inject_without_a_device_exact_packets_to_the_sink_the_monitor_the_virt
 	let Some((_g, m)) = native() else { return };
 	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(mt.sink_address(), 0, 0);
+	unsafe { m.set_sinks(mt.sink_address(), 0, 0) };
 	mt.sink_read();
 	m.events();
 	let n = m.inject("rust-test", &[0x90, 60, 100, 0xF8, 62, 0, 0xF0, 1, 2, 0xF7, 0xC3, 5, 0xFE]);
@@ -416,7 +416,7 @@ fn native_inject_without_a_device_exact_packets_to_the_sink_the_monitor_the_virt
 	inputs.stop();
 
 	// with no sink: not delivered
-	m.set_sinks(0, 0, 0);
+	m.clear_sinks();
 	m.inject("rust-test", &[0xB0, 1, 2]);
 	assert!(mt.sink_read().is_empty());
 	m.close("rust-test");
@@ -428,7 +428,7 @@ fn native_midi_2_0_ump_words_untouched_to_the_ump_sink_the_input_is_midi_2_0_byt
 	let Some((_g, m)) = native() else { return };
 	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(mt.sink_address(), mt.ump_sink_address(), 0);
+	unsafe { m.set_sinks(mt.sink_address(), mt.ump_sink_address(), 0) };
 	mt.sink_read();
 	mt.ump_sink_read();
 	const WORDS: [u32; 7] = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x00000000, 0x40813E00, 0x50000000];
@@ -448,7 +448,7 @@ fn native_midi_2_0_ump_words_untouched_to_the_ump_sink_the_input_is_midi_2_0_byt
 	assert_eq!(mt.sink_read(), [0x09, 0x90, 60, 100]);
 	m.close("rust-ump");
 	m.close("rust-bytes");
-	m.set_sinks(0, 0, 0);
+	m.clear_sinks();
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn native_midi_2_0_through_the_system_words_untouched() {
 	m.refresh();
 	let d = m.devices().into_iter().find(|d| d.id == id).expect("the source's input");
 	assert!(d.midi2(), "{d}");
-	m.set_sinks(0, mt.ump_sink_address(), 0);
+	unsafe { m.set_sinks(0, mt.ump_sink_address(), 0) };
 	mt.ump_sink_read();
 	assert_eq!(m.open(&id), MIDI_OK);
 	const WORDS: [u32; 6] = [0x40D10000, 0x8CCCCCCC, 0x40913E00, 0xB0000000, 0x40813E00, 0x50000000];
@@ -476,7 +476,7 @@ fn native_midi_2_0_through_the_system_words_untouched() {
 	println!("MIDI 2.0 through {}: {} words in {} ms", d.name, got.len(), t.elapsed().as_millis());
 	assert_eq!(got, WORDS);
 	m.close(&id);
-	m.set_sinks(0, 0, 0);
+	m.clear_sinks();
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn native_the_fake_parser_equals_the_native_one_on_20000_random_bytes() {
 	let Some((_g, m)) = native() else { return };
 	let mt = m.testing().expect("the test build of the library");
 	m.init();
-	m.set_sinks(mt.sink_address(), 0, 0);
+	unsafe { m.set_sinks(mt.sink_address(), 0, 0) };
 	mt.sink_read();
 	// a small fixed generator (xorshift): mostly data, some statuses of every kind, real time and sysex
 	let mut x: u32 = 7;
@@ -510,7 +510,7 @@ fn native_the_fake_parser_equals_the_native_one_on_20000_random_bytes() {
 	}
 	assert!(want.len() > 1000);
 	assert_eq!(got, want);
-	m.set_sinks(0, 0, 0);
+	m.clear_sinks();
 	m.close("rust-cross");
 	m.events();
 	m.shutdown();

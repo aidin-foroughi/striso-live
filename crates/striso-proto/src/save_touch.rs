@@ -124,9 +124,12 @@ pub fn is_striso_drive(root: &str) -> bool {
 	std::fs::read(Path::new(root).join("INFO_UF2.TXT")).is_ok_and(|b| latin1(&b).contains("Striso"))
 }
 
-pub fn find_striso_drives(roots: Option<&dyn Fn() -> Vec<String>>) -> Vec<String> {
+/// The Striso update drives among `roots` (None: [`candidate_roots`]). It reads every root's
+/// INFO_UF2.TXT: blocking (a hung network drive blocks it for seconds), so the app runs it away
+/// from its thread ([`save_touch`]).
+pub fn find_striso_drives(roots: Option<&[String]>) -> Vec<String> {
 	let all = match roots {
-		Some(f) => f(),
+		Some(r) => r.to_vec(),
 		None => candidate_roots(),
 	};
 	all.into_iter().filter(|r| is_striso_drive(r)).collect()
@@ -188,7 +191,8 @@ impl SaveTouchOptions {
 }
 
 /// Writes `config` (the board's Stcc) to the one Striso update drive, after a backup of its
-/// CONFIG.UF2. `fake`: every step but the drive (its CONFIG.UF2 is then `config` itself).
+/// CONFIG.UF2. `fake`: every step but the drive (its CONFIG.UF2 is then `config` itself). Every
+/// step that touches a drive or a file runs away from the runtime's thread ([`Rt::blocking`]).
 pub async fn save_touch(rt: &Rt, config: &[u8], o: SaveTouchOptions) -> SaveResult {
 	let mut backup_path: Option<String> = None;
 	match save_steps(rt, config, &o, &mut backup_path).await {
@@ -204,7 +208,10 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 		}
 	};
 	let io = |e: std::io::Error| ConfigError::new(e.to_string());
-	let drives = || find_striso_drives(o.roots.as_deref());
+	let drives = || {
+		let roots = o.roots.as_ref().map(|f| f());
+		rt.blocking(move || find_striso_drives(roots.as_deref()))
+	};
 	check_config_uf2(config)?;
 	say("Waiting for the Striso\u{2019}s update drive\u{2026}");
 	let mut root: Option<String> = None;
@@ -214,30 +221,34 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 		current = config.to_vec();
 	} else {
 		let t0 = rt.now();
-		let mut found = drives();
+		let mut found = drives().await;
 		while found.is_empty() {
 			if rt.now() - t0 > o.drive_timeout {
 				return Err(ConfigError::new("timed out waiting for the Striso update drive"));
 			}
 			rt.sleep(Duration::from_millis(500)).await;
-			found = drives();
+			found = drives().await;
 		}
 		if found.len() > 1 {
 			return Err(ConfigError::new(format!("more than one Striso update drive ({}): unplug the others", found.join(", "))));
 		}
 		let r = found.remove(0);
-		current = std::fs::read(Path::new(&r).join("CONFIG.UF2")).map_err(io)?;
+		let at = Path::new(&r).join("CONFIG.UF2");
+		current = rt.blocking(move || std::fs::read(at)).await.map_err(io)?;
 		root = Some(r);
 	}
 	say("Backing up the current settings\u{2026}");
-	std::fs::create_dir_all(&o.backup_dir).map_err(io)?;
 	let bp: PathBuf = Path::new(&o.backup_dir).join(format!("config_{}.uf2", stamp(SystemTime::now())));
 	*backup_path = Some(bp.to_string_lossy().into_owned());
-	{
-		let mut f = std::fs::File::create(&bp).map_err(io)?;
-		f.write_all(&current).map_err(io)?;
-		f.sync_all().map_err(io)?;
-	}
+	let (dir, b) = (o.backup_dir.clone(), bp.clone());
+	rt.blocking(move || {
+		std::fs::create_dir_all(dir)?;
+		let mut f = std::fs::File::create(b)?;
+		f.write_all(&current)?;
+		f.sync_all()
+	})
+	.await
+	.map_err(io)?;
 	say("Writing the new settings\u{2026}");
 	if let Some(fake) = &o.fake {
 		rt.sleep(Duration::from_millis(600)).await;
@@ -245,16 +256,24 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 			return Err(ConfigError::new("fake save failure (--fake-save=fail)"));
 		}
 	} else {
-		let r = root.as_deref().unwrap_or_default();
-		if !is_striso_drive(r) {
-			return Err(ConfigError::new("the update drive changed: nothing written"));
-		}
-		write_to_drive(r, config).map_err(io)?;
+		let (r, config) = (root.clone().unwrap_or_default(), config.to_vec());
+		rt.blocking(move || {
+			if !is_striso_drive(&r) {
+				return Err(ConfigError::new("the update drive changed: nothing written"));
+			}
+			write_to_drive(&r, &config).map_err(io)
+		})
+		.await?;
 	}
 	say("Waiting for the Striso to restart\u{2026}");
 	if let Some(r) = &root {
 		let t0 = rt.now();
-		while Path::new(r).join("INFO_UF2.TXT").exists() {
+		let info = Path::new(r).join("INFO_UF2.TXT");
+		let still_there = || {
+			let i = info.clone();
+			rt.blocking(move || i.exists())
+		};
+		while still_there().await {
 			if rt.now() - t0 > o.reboot_timeout {
 				return Err(ConfigError::new("timed out waiting for the Striso to restart"));
 			}

@@ -265,14 +265,15 @@ pub fn parse_settings_key_reply(line: &str) -> Option<SettingsKeyReply> {
 /// "StcQ" + target + index + float32 little endian: 10 bytes, always in one transfer.
 pub const SET_PARAM_LENGTH: usize = 10;
 
-pub fn write_set_param(out: &mut [u8], at: usize, target: Target, index: i32, value: f64) {
+/// A parameter's index is the board's one byte: a [`Param`]'s, as the board lists it.
+pub fn write_set_param(out: &mut [u8], at: usize, target: Target, index: u8, value: f64) {
 	out[at..at + 4].copy_from_slice(&[0x53, 0x74, 0x63, 0x51]);
 	out[at + 4] = target.code() as u8;
-	out[at + 5] = (index & 0xff) as u8;
+	out[at + 5] = index;
 	out[at + 6..at + 10].copy_from_slice(&(value as f32).to_le_bytes());
 }
 
-pub fn set_param_command(target: Target, index: i32, value: f64) -> Vec<u8> {
+pub fn set_param_command(target: Target, index: u8, value: f64) -> Vec<u8> {
 	let mut b = vec![0u8; SET_PARAM_LENGTH];
 	write_set_param(&mut b, 0, target, index, value);
 	b
@@ -281,12 +282,12 @@ pub fn set_param_command(target: Target, index: i32, value: f64) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamWrite {
 	pub target: Target,
-	pub index: i32,
+	pub index: u8,
 	pub value: f64,
 }
 
 impl ParamWrite {
-	pub fn new(target: Target, index: i32, value: f64) -> Self {
+	pub fn new(target: Target, index: u8, value: f64) -> Self {
 		Self { target, index, value }
 	}
 }
@@ -384,9 +385,16 @@ pub type LineHandler = Box<dyn FnMut(String)>;
 pub struct ParserStats {
 	pub messages: u64,
 	pub lines: u64,
+	/// messages cut off by the next one's first byte
 	pub truncated: u64,
 	pub text_bytes: u64,
+	/// lines longer than [`MAX_LINE`], dropped
+	pub long_lines: u64,
 }
+
+/// The longest text line taken (a preset text's line may be 8 KB, Stcj); a longer one is dropped
+/// whole, never handed on cut.
+pub const MAX_LINE: usize = 9000;
 
 pub struct StreamParser {
 	pub on_message: MessageHandler,
@@ -399,6 +407,8 @@ pub struct StreamParser {
 	raw: [u8; 15],
 	values: [i32; 7],
 	text: Vec<u8>,
+	/// the line now is longer than [`MAX_LINE`]
+	long: bool,
 }
 
 impl Default for StreamParser {
@@ -420,12 +430,15 @@ impl StreamParser {
 			raw: [0; 15],
 			values: [0; 7],
 			text: Vec::new(),
+			long: false,
 		}
 	}
 
+	/// Drops the text line so far (what came before a connection's start). A message under way
+	/// goes on: its next bytes are its payload, not text (a byte >= 0x80 resyncs anyway).
 	pub fn reset(&mut self) {
-		self.need = 0;
 		self.text.clear();
+		self.long = false;
 	}
 
 	pub fn push(&mut self, bytes: &[u8]) {
@@ -453,11 +466,18 @@ impl StreamParser {
 			if b == 0x0a {
 				let line = latin1(&self.text);
 				self.text.clear();
+				if std::mem::take(&mut self.long) {
+					self.stats.long_lines += 1;
+					continue;
+				}
 				self.stats.lines += 1;
 				(self.on_line)(line);
-			} else if b != 0x0d && self.text.len() < 9000 {
-				// a preset text's line may be 8 KB (Stcj)
-				self.text.push(b);
+			} else if b != 0x0d {
+				if self.text.len() < MAX_LINE {
+					self.text.push(b);
+				} else {
+					self.long = true;
+				}
 			}
 		}
 	}
@@ -582,7 +602,8 @@ pub fn parse_params_header(line: &str) -> Option<ParamsHeader> {
 /// One live parameter as the board lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
-	pub index: i32,
+	/// Its index in its target's list: one byte on the wire.
+	pub index: u8,
 	pub name: String,
 	pub group: String,
 	pub min: f64,
@@ -598,7 +619,7 @@ pub struct Param {
 }
 
 impl Param {
-	pub fn new(index: i32, name: &str, group: &str, min: f64, max: f64, value: f64, kind: Kind) -> Self {
+	pub fn new(index: u8, name: &str, group: &str, min: f64, max: f64, value: f64, kind: Kind) -> Self {
 		Self {
 			index,
 			name: name.to_string(),
@@ -622,14 +643,14 @@ impl Param {
 /// A parameter's words from Stcw (one line `<index> <icon> <label>|<hover>`; icon "-": none).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParamWords {
-	pub index: i32,
+	pub index: u8,
 	pub icon: String,
 	pub label: String,
 	pub hover: String,
 }
 
 impl ParamWords {
-	pub fn new(index: i32, icon: &str, label: &str, hover: &str) -> Self {
+	pub fn new(index: u8, icon: &str, label: &str, hover: &str) -> Self {
 		Self { index, icon: icon.into(), label: label.into(), hover: hover.into() }
 	}
 }
@@ -641,7 +662,7 @@ pub fn apply_words(params: &mut [Param], words: &[ParamWords]) {
 		return;
 	}
 	for w in words {
-		if w.index < 0 || w.index as usize >= params.len() {
+		if w.index as usize >= params.len() {
 			continue;
 		}
 		let p = &mut params[w.index as usize];
@@ -688,7 +709,7 @@ pub fn parse_param_line(line: &str) -> Option<Param> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QErr {
 	pub target: Target,
-	pub index: i32,
+	pub index: u8,
 }
 
 re!(Q_ERR, r"^Q err (\d+) (\d+)");

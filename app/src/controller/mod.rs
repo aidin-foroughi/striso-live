@@ -358,7 +358,8 @@ pub struct AppController {
 	/// one voice change at a time
 	voice_lock: futures::lock::Mutex<()>,
 	confirm_timer: RefCell<Option<Task<()>>>,
-	edits_timer: RefCell<Option<Task<()>>>,
+	/// the voice whose edits are kept when it fires, and the timer
+	edits_timer: RefCell<Option<(String, Task<()>)>>,
 	subs: RefCell<Vec<Subscription>>,
 	/// the listeners on the board's console (its errors, text, restreams), for as long as it plays
 	board_subs: RefCell<Vec<Subscription>>,
@@ -637,6 +638,9 @@ impl AppController {
 
 	/// At start: what the user left on (the Striso connected, or Virtual), else nothing.
 	pub async fn start(&self) {
+		if let Some(p) = &self.store.problem {
+			self.toast(p, "err");
+		}
 		self.audio.start();
 		self.session.start(self.options.virtual_first).await;
 	}

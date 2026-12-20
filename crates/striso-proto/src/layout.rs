@@ -282,7 +282,10 @@ pub fn parse_key_layout<S: AsRef<str>>(lines: &[S]) -> Option<KeyLayout> {
 				return None;
 			}
 			ids.insert(id, n);
-			keys.insert(n, (id, num(&m[3])?, num(&m[4])?, m[5].to_string()));
+			// a key's octaves and fifths from D4 are small numbers: a byte each (no pitch arithmetic
+			// on them can overflow)
+			let (c0, c1) = (i32::from(num::<i8>(&m[3])?), i32::from(num::<i8>(&m[4])?));
+			keys.insert(n, (id, c0, c1, m[5].to_string()));
 		} else if let Some(m) = GRID.captures(line) {
 			grid = Some((mm(&m[1])?, mm(&m[2])?, mm(&m[3])?));
 		} else if let Some(m) = PLATE_LINE.captures(line) {

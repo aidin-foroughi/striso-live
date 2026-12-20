@@ -41,7 +41,7 @@ fn names(v: Vec<striso_proto::protocol::Param>) -> Vec<String> {
 	v.into_iter().map(|p| p.name).collect()
 }
 
-fn board_value(r: &Rig, t: Target, index: i32) -> f64 {
+fn board_value(r: &Rig, t: Target, index: u8) -> f64 {
 	let c = r.ctl.client().expect("a console");
 	r.run(5000, async move { c.get_params(t).await }).expect("the list").params[index as usize].value
 }

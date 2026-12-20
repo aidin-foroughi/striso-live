@@ -261,6 +261,20 @@ fn settings_layout_and_state_a_reply_cut_short_is_no_layout_the_firmware_must_an
 	assert!(parse_settings_layout::<&str>(&[]).is_none());
 }
 
+/// `X keys <n>` counts the key lines that follow: a line lost or garbled on the way is not a whole
+/// layout.
+#[test]
+fn settings_layout_and_state_a_key_line_lost_or_garbled_is_no_layout() {
+	let x = stcx();
+	let mut lost = x.clone();
+	lost.remove(3);
+	assert!(parse_settings_layout(&lost).is_none(), "a key line lost");
+	let mut garbled = x.clone();
+	garbled[3] = "X 7 dial".into();
+	assert!(parse_settings_layout(&garbled).is_none(), "a key line garbled");
+	assert!(parse_settings_layout(&x).is_some());
+}
+
 #[test]
 fn settings_layout_and_state_stcy_and_stcy_lines() {
 	let b = parse_board_state(

@@ -314,7 +314,7 @@ pub const COLLECTION_FORMAT: &str = "striso-live-presets";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PresetParam {
-	pub index: i32,
+	pub index: u8,
 	pub name: String,
 	pub group: String,
 	pub value: f64,
@@ -331,7 +331,7 @@ impl PresetParam {
 	/// None when the entry has no name or value.
 	pub fn from_json(j: &Value) -> Option<Self> {
 		Some(Self {
-			index: j.get("index").and_then(Value::as_f64).map_or(0, |x| x as i32),
+			index: j.get("index").and_then(Value::as_u64).and_then(|x| u8::try_from(x).ok()).unwrap_or(0),
 			name: j.get("name")?.as_str()?.to_string(),
 			group: j.get("group").and_then(Value::as_str).unwrap_or("").to_string(),
 			value: j.get("value")?.as_f64()?,

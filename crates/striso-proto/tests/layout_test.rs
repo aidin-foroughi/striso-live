@@ -15,6 +15,16 @@ fn reply() -> Vec<String> {
 	read_fixture("key_layout.txt").get("G")
 }
 
+/// A key's coordinates are a few octaves and fifths: a garbled line with a huge one is not a layout
+/// (its pitch, 12 * c0 + 7 * c1, overflowed: a panic in a debug build).
+#[test]
+fn g_reply_parser_a_key_coordinate_out_of_a_byte_is_no_layout() {
+	let mut r = reply();
+	let k: Vec<String> = r[1].split(' ').map(str::to_string).collect();
+	r[1] = format!("{} {} 200000000 {} {}", k[0], k[1], k[3], k[4]);
+	assert!(parse_key_layout(&r).is_none());
+}
+
 #[test]
 fn g_reply_parser_the_reply_header_a_line_per_key_end() {
 	let r = reply();

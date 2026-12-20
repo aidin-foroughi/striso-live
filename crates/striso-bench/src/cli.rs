@@ -324,7 +324,7 @@ async fn stats(env: &BenchEnv, version: &Option<String>) -> Result<Value, String
 	Ok(json!({
 		"board": match &s {
 			None => json!({"available": false}),
-			Some(s) => json!({"lines": s.lines, "underruns": s.underruns, "host_skipped": s.host_skipped, "ring_target": s.ring_target, "streaming": s.streaming, "uac": s.uac}),
+			Some(s) => json!({"lines": s.lines, "underruns": s.underruns, "host_skipped": s.host_skipped, "ring_target": s.ring_target, "streaming": s.streaming}),
 		},
 		"firmware": version,
 		"pnp": pnp,

@@ -1,5 +1,8 @@
 //! Preferences and saved sounds in a JSON file in the app's support folder (the desktop
-//! counterpart of the web app's localStorage keys). Writes go to a temp file first.
+//! counterpart of the web app's localStorage keys). Writes go to a temp file, on the disk before it
+//! replaces the file ([`write_atomic`]). A file that can't be read is never written over: it is
+//! moved aside (settings.json.bad-<time>) and the app starts fresh, or, when it can't be moved
+//! either, nothing is written this run.
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -24,31 +27,65 @@ macro_rules! named {
 }
 pub(crate) use named;
 
+/// `bytes` as the file at `path`: written to `<path>.tmp`, synced to the disk, then renamed over
+/// it, so the file is the old one or the new one whole, also after a power loss.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+	use std::io::Write as _;
+	if let Some(d) = path.parent() {
+		std::fs::create_dir_all(d)?;
+	}
+	let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+	{
+		let mut f = std::fs::File::create(&tmp)?;
+		f.write_all(bytes)?;
+		f.sync_all()?;
+	}
+	std::fs::rename(&tmp, path)
+}
+
 pub struct Store {
 	/// None: in memory only (tests)
 	pub path: Option<PathBuf>,
 	data: RefCell<Map<String, Value>>,
+	/// The file could not be read and stays as it was: nothing is written this run.
+	read_only: bool,
+	/// Why the file was not taken, and where it went (None: taken, or there was none).
+	pub problem: Option<String>,
 }
 
 impl Store {
 	pub fn open(path: impl Into<PathBuf>) -> Self {
 		let path = path.into();
-		let mut data = Map::new();
-		if path.exists() {
-			match std::fs::read_to_string(&path)
-				.map_err(|e| e.to_string())
-				.and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
-			{
-				Ok(Value::Object(m)) => data = m,
-				Ok(_) => {}
-				Err(e) => app_log().err(&format!("settings file unreadable, starting fresh: {e}")),
+		let mut s = Self { path: Some(path.clone()), data: RefCell::new(Map::new()), read_only: false, problem: None };
+		if !path.exists() {
+			return s;
+		}
+		let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| match serde_json::from_str::<Value>(&t) {
+			Ok(Value::Object(m)) => Ok(m),
+			Ok(_) => Err("not a JSON object".into()),
+			Err(e) => Err(e.to_string()),
+		});
+		match read {
+			Ok(m) => *s.data.borrow_mut() = m,
+			Err(e) => {
+				let aside = PathBuf::from(format!("{}.bad-{}", path.display(), chrono::Local::now().format("%Y%m%d-%H%M%S")));
+				s.problem = Some(match std::fs::rename(&path, &aside) {
+					Ok(()) => {
+						format!("The settings could not be read ({e}): they were moved to {} and the app starts fresh.", aside.display())
+					}
+					Err(m) => {
+						s.read_only = true;
+						format!("The settings could not be read ({e}) nor moved aside ({m}): nothing is saved this run.")
+					}
+				});
+				app_log().err(s.problem.as_deref().unwrap_or_default());
 			}
 		}
-		Self { path: Some(path), data: RefCell::new(data) }
+		s
 	}
 
 	pub fn memory() -> Self {
-		Self { path: None, data: RefCell::new(Map::new()) }
+		Self { path: None, data: RefCell::new(Map::new()), read_only: false, problem: None }
 	}
 
 	pub fn raw(&self, key: &str) -> Option<Value> {
@@ -88,16 +125,14 @@ impl Store {
 
 	fn flush(&self) -> bool {
 		let Some(p) = &self.path else { return true };
+		if self.read_only {
+			return false;
+		}
 		let r = (|| -> std::io::Result<()> {
-			if let Some(d) = p.parent() {
-				std::fs::create_dir_all(d)?;
-			}
 			let mut buf = Vec::new();
 			let mut ser = serde_json::Serializer::with_formatter(&mut buf, serde_json::ser::PrettyFormatter::with_indent(b" "));
 			self.data.borrow().serialize(&mut ser).map_err(std::io::Error::other)?;
-			let tmp = PathBuf::from(format!("{}.tmp", p.display()));
-			std::fs::write(&tmp, &buf)?;
-			std::fs::rename(&tmp, p)
+			write_atomic(p, &buf)
 		})();
 		match r {
 			Ok(()) => true,

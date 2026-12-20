@@ -119,15 +119,19 @@ pub fn is_preset_list_line(l: &str) -> bool {
 	l.trim().starts_with("J ")
 }
 
-/// The StcJ reply; None when it is not a whole one. The title runs to the first `|`, the
-/// description is the rest (factory presets have none).
+/// The StcJ reply; None when it is not a whole one (a line it can't read, a count in `J end` that
+/// does not match). The title runs to the first `|`, the description is the rest (factory presets
+/// have none).
 pub fn parse_preset_list<S: AsRef<str>>(lines: &[S]) -> Option<PresetList> {
 	let mut out = Vec::new();
 	let mut store_on = true;
 	let mut ended = false;
 	for raw in lines {
 		let l = raw.as_ref().trim_end();
-		if J_END.is_match(l) {
+		if let Some(e) = J_END.captures(l) {
+			if num::<usize>(&e[1])? != out.len() {
+				return None;
+			}
 			ended = true;
 			break;
 		}
@@ -135,8 +139,8 @@ pub fn parse_preset_list<S: AsRef<str>>(lines: &[S]) -> Option<PresetList> {
 			store_on = false;
 			continue;
 		}
-		let Some(m) = J_LINE.captures(l) else { continue };
-		let Some(id) = num(&m[1]) else { continue };
+		let m = J_LINE.captures(l)?;
+		let id = num(&m[1])?;
 		let rest = &m[4];
 		let (title, desc) = match rest.find('|') {
 			None => (rest.trim(), None),

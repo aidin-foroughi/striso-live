@@ -5,7 +5,8 @@
 //! handle everyone holds, with on top of them:
 //! - [`Rt::spawn`]: a [`Task`], cancelled when dropped, or detached;
 //! - [`Rt::timer`] and [`Rt::periodic`]: a call after a time, or every so often;
-//! - [`Rt::timeout`]: a future given up after a time.
+//! - [`Rt::timeout`]: a future given up after a time;
+//! - [`Rt::blocking`]: work that blocks (file I/O), run away from this thread.
 //!
 //! And two kinds of value: [`Signal`] (a broadcast you `listen` to), [`Completer`] (one value,
 //! awaited by any number of futures).
@@ -43,6 +44,9 @@ pub trait Runtime {
 	fn sleep(&self, d: Duration) -> LocalBoxFuture<'static, ()>;
 	/// Runs `f` on this runtime's thread, to its end (nothing cancels it here: [`Rt::spawn`] does).
 	fn spawn_detached(&self, f: LocalBoxFuture<'static, ()>);
+	/// Runs `f`, work that blocks (file I/O, a drive that may hang), away from this thread
+	/// ([`ManualRuntime`]: at once, here, so the tests stay on one thread).
+	fn spawn_blocking(&self, f: Box<dyn FnOnce() + Send>);
 }
 
 /// The runtime handle the code holds (cheap to clone).
@@ -88,6 +92,16 @@ impl Rt {
 		});
 		self.0.spawn_detached(fut.boxed_local());
 		Task { abort: Some(abort), rx, done }
+	}
+
+	/// `f`'s output, `f` run away from this thread ([`Runtime::spawn_blocking`]): this thread goes on
+	/// while it blocks.
+	pub fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> LocalBoxFuture<'static, T> {
+		let (tx, rx) = oneshot::channel();
+		self.0.spawn_blocking(Box::new(move || {
+			let _ = tx.send(f());
+		}));
+		async move { rx.await.expect("the blocking work ran to its end") }.boxed_local()
 	}
 
 	/// Calls `f` once after `d`; dropping the task cancels it.
@@ -492,6 +506,10 @@ impl Runtime for ManualRuntime {
 	fn spawn_detached(&self, f: LocalBoxFuture<'static, ()>) {
 		self.0.spawner.spawn_local(f).expect("the manual runtime's pool");
 	}
+
+	fn spawn_blocking(&self, f: Box<dyn FnOnce() + Send>) {
+		f();
+	}
 }
 
 /// A sleep dropped before it fired takes its timer away (a cancelled timer is not pending).
@@ -567,6 +585,10 @@ impl Runtime for RealRuntime {
 
 	fn spawn_detached(&self, f: LocalBoxFuture<'static, ()>) {
 		self.0.spawner.spawn_local(f).expect("the runtime's pool");
+	}
+
+	fn spawn_blocking(&self, f: Box<dyn FnOnce() + Send>) {
+		std::thread::Builder::new().name("rt-blocking".into()).spawn(f).expect("a thread for blocking work");
 	}
 }
 
@@ -648,6 +670,31 @@ mod tests {
 		c.complete("x");
 		c.complete("y");
 		assert_eq!(m.run(async move { (a.await, b.await) }), ("x", "x"));
+	}
+
+	/// Blocking work (Save's drive scan and writes: a hung network drive blocks for seconds) runs
+	/// away from the runtime's thread, which goes on meanwhile.
+	#[test]
+	fn blocking_work_runs_away_from_this_thread_which_goes_on() {
+		let real = RealRuntime::new();
+		let rt = real.rt();
+		let here = std::thread::current().id();
+		let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+		let ticked = Rc::new(Cell::new(false));
+		let t = ticked.clone();
+		let r = rt.clone();
+		let ticker = rt.spawn(async move {
+			r.sleep(Duration::from_millis(5)).await;
+			t.set(true);
+			let _ = go_tx.send(());
+		});
+		let (there, ticked_meanwhile) = real.block_on(rt.blocking(move || {
+			let ok = go_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+			(std::thread::current().id(), ok)
+		}));
+		assert_ne!(there, here);
+		assert!(ticked_meanwhile && ticked.get(), "the runtime ran its timer while the work blocked");
+		drop(ticker);
 	}
 
 	#[test]

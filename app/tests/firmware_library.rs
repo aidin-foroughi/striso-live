@@ -177,6 +177,82 @@ fn refused_with_the_reason_another_platform_api_sha_no_manifest_not_a_zip() {
 	assert!(find_firmware_builds(Some(&fw)).is_empty(), "nothing half-installed");
 }
 
+/// A zip whose manifest is at its root and that holds `extra` (name, bytes) as well.
+fn zip_with(tmp: &Path, version: &str, extra: &[(&str, &[u8])]) -> PathBuf {
+	let p = tmp.join(format!("crafted-{}.zip", extra.len()));
+	let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+	let o = zip::write::SimpleFileOptions::default();
+	z.start_file(virtual_lib_name(), o).unwrap();
+	z.write_all(LIB_BYTES).unwrap();
+	for (n, b) in extra {
+		z.start_file(*n, o).unwrap();
+		z.write_all(b).unwrap();
+	}
+	z.start_file("manifest.json", o).unwrap();
+	let m =
+		json!({"version": version, "platform": "windows-x64", "library": virtual_lib_name(), "sha256": sha(LIB_BYTES), "api_version": API});
+	z.write_all(m.to_string().as_bytes()).unwrap();
+	z.finish().unwrap();
+	p
+}
+
+/// A zip names its files: one that names a file outside itself (an absolute path) is refused, and
+/// nothing is written there.
+#[test]
+fn a_zip_with_a_file_outside_itself_is_refused_and_writes_nothing_there() {
+	let tmp = tempfile::tempdir().unwrap();
+	let outside = tmp.path().join("outside").join("evil.txt");
+	let name = outside.to_string_lossy().replace('\\', "/");
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	let zip = zip_with(tmp.path(), "v1", &[(&name, b"evil")]);
+	let r = install_firmware(&zip, &tmp.path().join("firmware"), API, Some("windows-x64"), Some(&xattr));
+	assert!(r.as_ref().is_err_and(|e| e.0.contains("outside itself")), "{r:?}");
+	assert!(!outside.exists());
+}
+
+/// A build's version names its folder in the firmware folder: ".." would name the folder above it
+/// (the app's own, with its settings), and the install replaces what is there.
+#[test]
+fn a_version_that_names_no_folder_of_its_own_is_refused_and_deletes_nothing() {
+	let tmp = tempfile::tempdir().unwrap();
+	let home = tmp.path().join("home");
+	let fw = home.join("firmware");
+	std::fs::create_dir_all(&fw).unwrap();
+	std::fs::write(home.join("settings.json"), "{}").unwrap();
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	for v in ["..", ".", " ", ".hidden"] {
+		let r = install_firmware(&zip_with(tmp.path(), v, &[]), &fw, API, Some("windows-x64"), Some(&xattr));
+		assert!(r.as_ref().is_err_and(|e| e.0.contains("not a name for a folder")), "{v:?}: {r:?}");
+		assert!(home.join("settings.json").is_file(), "{v:?}: the app's folder kept");
+		assert!(fw.is_dir(), "{v:?}: the firmware folder kept");
+	}
+}
+
+/// A library installed again over the one Virtual has loaded (macOS, Linux: mapped) is a new file,
+/// not the loaded one rewritten under it (a code-signed library rewritten in place is killed at its
+/// next page-in).
+#[cfg(unix)]
+#[test]
+fn a_library_installed_again_is_a_new_file_not_the_old_one_rewritten() {
+	use std::os::unix::fs::MetadataExt;
+	let tmp = tempfile::tempdir().unwrap();
+	let d = tmp.path().join("my build");
+	std::fs::create_dir_all(&d).unwrap();
+	let f = d.join(virtual_lib_name());
+	std::fs::write(&f, LIB_BYTES).unwrap();
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	let fw = tmp.path().join("firmware");
+	let p = install_firmware(&f, &fw, API, None, Some(&xattr)).unwrap();
+	let before = std::fs::metadata(&p).unwrap().ino();
+	install_firmware(&f, &fw, API, None, Some(&xattr)).unwrap();
+	assert_ne!(std::fs::metadata(&p).unwrap().ino(), before);
+	let z = zip_of(tmp.path(), "linux-x64", API, None, true);
+	let q = install_firmware(&z, &fw, API, Some("linux-x64"), Some(&xattr)).unwrap();
+	let before = std::fs::metadata(&q).unwrap().ino();
+	install_firmware(&z, &fw, API, Some("linux-x64"), Some(&xattr)).unwrap();
+	assert_ne!(std::fs::metadata(&q).unwrap().ino(), before);
+}
+
 #[test]
 fn a_library_file_is_copied_into_the_firmware_folder_under_its_folders_name() {
 	let tmp = tempfile::tempdir().unwrap();

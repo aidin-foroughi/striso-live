@@ -38,4 +38,8 @@ impl Runtime for GpuiRuntime {
 	fn spawn_detached(&self, f: LocalBoxFuture<'static, ()>) {
 		self.fg.spawn(f).detach();
 	}
+
+	fn spawn_blocking(&self, f: Box<dyn FnOnce() + Send>) {
+		self.bg.spawn(async move { f() }).detach();
+	}
 }

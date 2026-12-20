@@ -614,9 +614,20 @@ impl MidiInputs {
 	/// The native sinks (striso_virtual's sv_midi_write for MIDI 1.0 inputs, sv_ump_write for MIDI
 	/// 2.0 ones, and their board), by address; 0 detaches (returns once no call to the previous
 	/// ones runs).
-	pub fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
+	///
+	/// # Safety
+	/// As [`MidiBackend::set_sinks`]: the functions and their board valid until the sinks are
+	/// cleared ([`MidiInputs::clear_sinks`]) or set again.
+	pub unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
 		let b = self.core().backend.clone();
-		b.set_sinks(midi1_fn, ump_fn, user);
+		// SAFETY: the caller's promise
+		unsafe { b.set_sinks(midi1_fn, ump_fn, user) };
+	}
+
+	/// No sinks (returns once no call to the previous ones runs).
+	pub fn clear_sinks(&self) {
+		let b = self.core().backend.clone();
+		b.clear_sinks();
 	}
 
 	/// Why there is no MIDI 2.0 on this system ('' when there is).

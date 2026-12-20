@@ -589,11 +589,11 @@ impl AppController {
 		let s = self.sound();
 		let list = s.list(Target::Keys);
 		if let Some(p) = list.get(n as usize)
-			&& p.index == n
+			&& i32::from(p.index) == n
 		{
 			return Some(p.clone());
 		}
-		list.iter().find(|p| p.index == n).cloned()
+		list.iter().find(|p| i32::from(p.index) == n).cloned()
 	}
 
 	pub fn last_peak_of(&self, id: i32) -> f64 {
@@ -807,8 +807,13 @@ impl AppController {
 		self.set_save_status("Putting the Striso into update mode…", "");
 		let fake = self.options.fake_save.clone();
 		self.log(&format!("saving touch settings{}", fake.as_ref().map(|f| format!(" (fake save: {f})")).unwrap_or_default()));
-		// the board reboots into its bootloader
-		self.session.begin_reboot("save", (fake.is_none() && c.is_open()).then(Cmd::bootloader)).await;
+		// the board reboots into its bootloader (a board gone meanwhile: nothing to save to)
+		if !self.session.begin_reboot("save", fake.is_none().then(Cmd::bootloader)).await {
+			self.st_mut().saving = false;
+			self.log_kind("save: the board went away before it could be saved to", LogKind::Err);
+			self.set_save_status("Not saved: the Striso went away", "err");
+			return;
+		}
 		let mut o = SaveTouchOptions::new(self.backup_dir.to_string_lossy().into_owned());
 		let w = self.me.clone();
 		o.progress = Some(Box::new(move |t: &str| {
@@ -935,15 +940,24 @@ impl AppController {
 			return;
 		}
 		let w = self.me.clone();
+		let v = voice.clone();
 		let t = self.rt.timer(Duration::from_millis(800), move || {
 			if let Some(c) = w.upgrade() {
-				if let Some(t) = c.edits_timer.borrow_mut().take() {
+				if let Some((_, t)) = c.edits_timer.borrow_mut().take() {
 					t.detach();
 				}
-				c.remember_edits(&voice);
+				c.remember_edits(&v);
 			}
 		});
-		*self.edits_timer.borrow_mut() = Some(t);
+		*self.edits_timer.borrow_mut() = Some((voice, t));
+	}
+
+	/// The edits still waiting for their timer, kept now: before the sound they are of is replaced
+	/// (another voice, the board gone).
+	pub(super) fn remember_edits_now(&self) {
+		let Some((voice, t)) = self.edits_timer.borrow_mut().take() else { return };
+		drop(t);
+		self.remember_edits(&voice);
 	}
 
 	fn remember_edits(&self, voice: &str) {

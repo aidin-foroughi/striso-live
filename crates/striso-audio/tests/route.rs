@@ -87,9 +87,9 @@ fn source_the_output_alone_exclusive_on_windows_the_granted_mode_the_source_atta
 	assert!(pc.playing());
 	assert!(pc.message().starts_with("Playing the virtual Striso"));
 	assert!(pc.granted_line().starts_with("Output: "));
-	assert!(pc.set_source(123, 456));
+	assert!(unsafe { pc.set_source(123, 456) });
 	assert_eq!(fake.s().source_fn, 123);
-	pc.set_source(0, 0);
+	pc.clear_source();
 	assert_eq!(fake.s().source_fn, 0);
 	pc.dispose();
 }
@@ -103,14 +103,14 @@ fn source_a_detach_the_callback_has_not_left_yet_is_waited_for() {
 	let pc = make(&m, &fake, AudioRoute::Source, false);
 	pc.start();
 	secs(&m, 3.0);
-	assert!(pc.set_source(123, 456));
+	assert!(unsafe { pc.set_source(123, 456) });
 	let sets = fake.s().source_sets;
 	fake.s().source_busy = 2;
-	assert!(pc.set_source(0, 0));
+	assert!(pc.clear_source());
 	assert_eq!(fake.s().source_fn, 0);
 	assert_eq!(fake.s().source_sets - sets, 3);
 	fake.s().source_busy = 1;
-	assert!(pc.set_source(321, 654), "a swap: the new source set once the old one is left");
+	assert!(unsafe { pc.set_source(321, 654) }, "a swap: the new source set once the old one is left");
 	assert_eq!(fake.s().source_fn, 321);
 	assert_eq!(fake.s().source_user, 654);
 	pc.dispose();

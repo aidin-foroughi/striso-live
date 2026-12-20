@@ -288,7 +288,7 @@ impl Screen {
 			"What the system granted for the input and the output, whatever the toggles ask",
 		));
 		col = col.child(tipped("row-dropouts", row_tall("Dropouts", self.dropouts_view()), &self.dropouts_tip()));
-		if a.board_target_supported() == Some(true) && !virt {
+		if a.board_target_known() && !virt {
 			let mut sizes = vec![AudioPrefs::AUTO];
 			sizes.extend(AudioPrefs::BOARD_BUFFERS);
 			let labels: Vec<String> = sizes.iter().map(|f| if *f == AudioPrefs::AUTO { "Auto".into() } else { f.to_string() }).collect();

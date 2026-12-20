@@ -232,7 +232,6 @@ fn board_stats_json(s: Option<&UsbAudioStats>) -> Value {
 		None => json!({"available": false}),
 		Some(s) => json!({
 			"available": true,
-			"uac": s.uac,
 			"streaming": s.streaming,
 			"sent": s.sent,
 			"missed": s.missed,

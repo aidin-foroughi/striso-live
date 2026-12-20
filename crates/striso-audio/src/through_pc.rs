@@ -231,11 +231,9 @@ pub struct BoardAudioStats {
 	pub underruns: Option<i64>,
 	pub overruns: Option<i64>,
 	pub primes: Option<i64>,
-	/// UAC2 firmware: the host skipped a frame (a 1 ms gap); a packet was not ready at its frame.
+	/// The host skipped a frame (a 1 ms gap); a packet was not ready at its frame.
 	pub host_skipped: Option<i64>,
 	pub not_ready: Option<i64>,
-	/// 1 or 2: the board's USB audio class, as it says.
-	pub uac: Option<i64>,
 	/// The board's ring before each packet (frames): filtered level, and min..max since the last poll.
 	pub ring_filtered: Option<f64>,
 	pub ring_min: Option<i64>,
@@ -380,8 +378,8 @@ pub struct ThroughCore {
 	pub windows: bool,
 	pub auto_buffer: AutoBuffer,
 	pub board_buffer: BoardBuffer,
-	/// The board takes Stct (set by the app once it asked); None: not known yet.
-	pub board_target_supported: Option<bool>,
+	/// The board has reported its ring target (Stct) since it was asked.
+	pub board_target_known: bool,
 
 	prefs: AudioPrefs,
 	route: AudioRoute,
@@ -571,17 +569,28 @@ impl ThroughCore {
 	/// previous source, so its owner may go right after: a callback still inside it after the
 	/// library's wait is waited for again, never left running in a source its owner frees. False
 	/// when it cannot be set (no engine).
-	pub fn set_source(&mut self, fn_addr: usize, user: usize) -> bool {
+	///
+	/// # Safety
+	/// As [`AudioBackend::set_source`]: the function and its pointer valid until the source is
+	/// cleared or set again.
+	pub unsafe fn set_source(&mut self, fn_addr: usize, user: usize) -> bool {
 		let Some(b) = self.backend.clone() else { return false };
 		if !self.ensure_init() {
 			return false;
 		}
 		loop {
-			match b.set_source(fn_addr, user) {
+			// SAFETY: the caller's promise
+			match unsafe { b.set_source(fn_addr, user) } {
 				SA_ERR_BUSY => self.log("audio: the output callback is still in the previous source after 500 ms: waiting for it"),
 				r => return r == 0,
 			}
 		}
+	}
+
+	/// No source: [`ThroughCore::set_source`] of nothing.
+	pub fn clear_source(&mut self) -> bool {
+		// SAFETY: 0 and 0 are no source
+		unsafe { self.set_source(0, 0) }
 	}
 
 	fn dispose(&mut self) {
@@ -922,7 +931,7 @@ impl ThroughCore {
 		let t = self.now();
 		self.board = Some(s.clone());
 		self.board_at = Some(t);
-		if self.prefs.board_buffer == AudioPrefs::AUTO && self.board_target_supported == Some(true) {
+		if self.prefs.board_buffer == AudioPrefs::AUTO && self.board_target_known {
 			let mem = self.prefs.auto_memory.get(BoardBuffer::MEMORY_KEY).copied().unwrap_or(AutoMemory::NONE);
 			let playing = self.playing() && s.streaming.unwrap_or(true);
 			let step = self.board_buffer.step(t, &mem, playing, s.underruns.unwrap_or(0));
@@ -1589,7 +1598,7 @@ impl ThroughPc {
 			windows,
 			auto_buffer: AutoBuffer::new(o.auto_timing),
 			board_buffer: BoardBuffer::default(),
-			board_target_supported: None,
+			board_target_known: false,
 			prefs: o.prefs,
 			route: o.route,
 			message: String::new(),
@@ -1762,8 +1771,18 @@ impl ThroughPc {
 		self.run(|c| c.set_route(r));
 	}
 
-	pub fn set_source(&self, fn_addr: usize, user: usize) -> bool {
-		self.run(|c| c.set_source(fn_addr, user))
+	/// [`ThroughCore::set_source`].
+	///
+	/// # Safety
+	/// As [`AudioBackend::set_source`].
+	pub unsafe fn set_source(&self, fn_addr: usize, user: usize) -> bool {
+		// SAFETY: the caller's promise
+		self.run(|c| unsafe { c.set_source(fn_addr, user) })
+	}
+
+	/// [`ThroughCore::clear_source`].
+	pub fn clear_source(&self) -> bool {
+		self.run(|c| c.clear_source())
 	}
 
 	pub fn set_through(&self, on: bool) {
@@ -1814,9 +1833,9 @@ impl ThroughPc {
 		self.run(|c| c.set_board_buffer(frames));
 	}
 
-	/// The board takes Stct (the app sets it once it asked).
-	pub fn set_board_target_supported(&self, v: Option<bool>) {
-		self.0.core.borrow_mut().board_target_supported = v;
+	/// The board has reported its ring target (Stct): the board link says so once it answered.
+	pub fn set_board_target_known(&self, v: bool) {
+		self.0.core.borrow_mut().board_target_known = v;
 	}
 
 	// what the app and the tests read most (the rest: core())
@@ -1873,8 +1892,8 @@ impl ThroughPc {
 		self.core().board_target_wanted()
 	}
 
-	pub fn board_target_supported(&self) -> Option<bool> {
-		self.core().board_target_supported
+	pub fn board_target_known(&self) -> bool {
+		self.core().board_target_known
 	}
 
 	pub fn granted_line(&self) -> String {

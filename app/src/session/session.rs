@@ -266,6 +266,11 @@ impl Session {
 	/// At start: Virtual again when it was left on, else the Striso when it is on USB, unless the
 	/// user let go of it (Disconnect) the last time.
 	pub async fn start(&self, virtual_first: bool) {
+		// whether a Striso is there, whatever plays first: the presence poll goes from it
+		let p = self.usb.is_some() && self.probe().await;
+		if self.usb.is_some() {
+			self.inner.borrow_mut().last_present = Some(p);
+		}
 		if virtual_first || (self.virtual_wanted() && self.virtual_rt.is_some()) {
 			self.connect(Mode::Virtual, false).await;
 			return;
@@ -273,8 +278,6 @@ impl Session {
 		if self.usb.is_none() {
 			return;
 		}
-		let p = self.probe().await;
-		self.inner.borrow_mut().last_present = Some(p);
 		if !self.state().is_idle() {
 			return; // something started meanwhile (a click)
 		}
@@ -320,7 +323,7 @@ impl Session {
 		}
 		match self.state() {
 			SessionState::Idle { why: IdleWhy::User | IdleWhy::ModeSwitch, .. } => return false,
-			SessionState::Idle { .. } | SessionState::Failed { mode: Mode::Striso, .. } => {}
+			SessionState::Idle { .. } | SessionState::Failed { .. } => {}
 			_ => return false,
 		}
 		self.intent() != Some(UsbIntent::Off)
@@ -365,7 +368,7 @@ impl Session {
 		if !self.wants_presence() {
 			return;
 		}
-		if p && was == Some(false) {
+		if p && was != Some(true) {
 			self.wait("Striso plugged in", RECONNECT_DELAY);
 		}
 	}
@@ -434,14 +437,16 @@ impl Session {
 		match live {
 			Ok(()) => true,
 			Err(NotLive::Quietly) => false,
+			// a newer connect or a teardown has the session now: what this one found is its own
+			Err(NotLive::Failed(_)) if !self.is_current(a.generation) => false,
 			Err(NotLive::Failed(f)) => match a.reboot {
-				// a reboot's connect that does not get the board yet stays in the reboot (comeBack
-				// tries again)
+				// a reboot's connect that does not get the board yet stays in the reboot (the one
+				// that waits for the board tries again, or fails it)
 				Some(why) => {
 					self.machine.on(SessionEvent::Reboot(why));
 					false
 				}
-				None => self.fail(f),
+				None => self.fail_mode(a.mode, f).await,
 			},
 		}
 	}
@@ -509,12 +514,15 @@ impl Session {
 			return Err(NotLive::fail(FailKind::Library, "The virtual Striso is not available in this run."));
 		};
 		self.machine.on(SessionEvent::Step("starting the virtual Striso".into()));
-		let b = v.open().await.map_err(|e| NotLive::fail(FailKind::Library, e.0))?;
+		let opened = v.open().await;
 		if !self.is_current(a.generation) {
-			v.stop().await;
+			// a newer Virtual connect plays the instrument; anything else ended it already
+			if opened.is_ok() && self.state().mode() != Some(Mode::Virtual) {
+				v.stop().await;
+			}
 			return Err(NotLive::Quietly);
 		}
-		Ok(b)
+		opened.map_err(|e| NotLive::fail(FailKind::Library, e.0))
 	}
 
 	/// Opens the board's console. A busy board on a quiet connect is tried again later (Waiting),
@@ -543,12 +551,6 @@ impl Session {
 			} else {
 				FailKind::Other
 			};
-			if a.reboot.is_none()
-				&& a.mode == Mode::Virtual
-				&& let Some(v) = &self.virtual_rt
-			{
-				v.stop().await;
-			}
 			return Err(NotLive::fail(kind, e.message));
 		}
 		self.inner.borrow_mut().busy_until = None;
@@ -561,7 +563,10 @@ impl Session {
 
 	/// The open board becomes the session's: watched for its loss, read by the host, then live.
 	async fn bring_live(&self, a: &Attempt, b: Rc<dyn Board>) -> Result<(), NotLive> {
-		self.inner.borrow_mut().board = Some(b.clone());
+		let old = self.inner.borrow_mut().board.replace(b.clone());
+		if let Some(o) = old.filter(|o| !Rc::ptr_eq(o, &b)) {
+			o.close().await;
+		}
 		self.resources.up(Res::CONSOLE, &b.label());
 		{
 			let w = self.me.clone();
@@ -596,6 +601,11 @@ impl Session {
 			return Err(NotLive::Failed(f.unwrap_or_else(|| FailEv::new(FailKind::Other, "The board went away while connecting."))));
 		}
 		if !self.machine.on(SessionEvent::Ready).accepted {
+			// the machine moved on (lost, failed): the board is let go of, not kept without a session
+			self.end().await;
+			if a.mode == Mode::Virtual && self.state().mode() != Some(Mode::Virtual) {
+				self.stop_virtual().await;
+			}
 			return Err(NotLive::Quietly);
 		}
 		if a.mode == Mode::Striso {
@@ -614,6 +624,23 @@ impl Session {
 	fn fail(&self, f: FailEv) -> bool {
 		self.machine.on(SessionEvent::Fail(f));
 		false
+	}
+
+	/// [`Session::fail`] of a connect of `mode`: a failed Virtual holds no instrument (nothing
+	/// renders behind a failure, and the next build chosen starts from none).
+	async fn fail_mode(&self, mode: Mode, f: FailEv) -> bool {
+		if mode == Mode::Virtual {
+			self.stop_virtual().await;
+		}
+		self.fail(f)
+	}
+
+	/// The virtual instrument and what it holds go.
+	async fn stop_virtual(&self) {
+		if let Some(v) = self.virtual_rt.clone() {
+			v.stop().await;
+		}
+		self.resources.down(Res::VIRTUAL_BOARD);
 	}
 
 	// -------------------------------------------------------------------------------- disconnect
@@ -639,10 +666,7 @@ impl Session {
 		}
 		self.machine.on(SessionEvent::Disconnect(why));
 		self.end().await;
-		if let Some(v) = self.virtual_rt.clone() {
-			v.stop().await;
-		}
-		self.resources.down(Res::VIRTUAL_BOARD);
+		self.stop_virtual().await;
 		if let Some(h) = self.host() {
 			h.session_changed();
 		}
@@ -711,33 +735,61 @@ impl Session {
 			// a board on this computer restarted (a reset): it comes back by itself
 			self.machine.on(SessionEvent::Reboot("reset".into()));
 			let me = self.me();
-			self.rt.spawn(async move { me.come_back_virtual().await }).detach();
+			self.rt
+				.spawn(async move {
+					me.come_back_virtual().await;
+				})
+				.detach();
 		}
 	}
 
-	async fn come_back_virtual(&self) {
-		let Some(v) = self.virtual_rt.clone() else { return };
-		if v.wait_back().await && self.state().is_rebooting() {
-			self.connect(Mode::Virtual, true).await;
-		} else if self.state().is_rebooting() {
-			self.fail(FailEv::new(FailKind::Other, "The virtual Striso did not come back after its restart."));
+	/// The virtual instrument back after its restart, connected again: true when live. Nobody tries
+	/// again after it: when it does not come back or does not answer, the session fails (never left
+	/// in Rebooting).
+	async fn come_back_virtual(&self) -> bool {
+		let back = match self.virtual_rt.clone() {
+			Some(v) => v.wait_back().await,
+			None => false,
+		};
+		if !self.state().is_rebooting() {
+			return false;
 		}
+		if back && self.connect(Mode::Virtual, true).await {
+			return true;
+		}
+		if !self.state().is_rebooting() {
+			return false;
+		}
+		let why = if back {
+			"The virtual Striso did not answer after its restart."
+		} else {
+			"The virtual Striso did not come back after its restart."
+		};
+		self.fail_mode(Mode::Virtual, FailEv::new(FailKind::Other, why)).await
 	}
 
 	// ------------------------------------------------------------------------------------ reboots
 
-	/// The board goes away on purpose (Save to Striso): the session waits in Rebooting, then sends
+	/// The board goes away on purpose (Save to Striso): the session goes to Rebooting, then sends
 	/// `send`, the command that sends the board away (from Rebooting: the board may leave as soon as
 	/// it has the command, before its write is done; the write may fail as it goes, 1 s at most),
 	/// and lets go of the console; [`Session::come_back`] connects again.
-	pub async fn begin_reboot(&self, why: &str, send: Option<Vec<u8>>) {
-		self.machine.on(SessionEvent::Reboot(why.into()));
+	/// False, and nothing done, when it can't: the session is not live, or the command can't go
+	/// (the console has closed).
+	pub async fn begin_reboot(&self, why: &str, send: Option<Vec<u8>>) -> bool {
+		if send.is_some() && !self.client().is_some_and(|c| c.is_open()) {
+			return false;
+		}
+		if !self.machine.on(SessionEvent::Reboot(why.into())).accepted {
+			return false;
+		}
 		self.cancel_due();
 		self.inner.borrow_mut().generation += 1;
 		if let (Some(bytes), Some(c)) = (send, self.client()) {
 			let _ = self.rt.timeout(Duration::from_secs(1), c.send(bytes)).await;
 		}
 		self.end().await;
+		true
 	}
 
 	/// After a reboot: the same mode again (the Striso: up to 40 s for it to be back on USB).
@@ -745,14 +797,7 @@ impl Session {
 		let s = self.state();
 		let SessionState::Rebooting { mode, .. } = s else { return false };
 		if mode == Mode::Virtual {
-			let back = match self.virtual_rt.clone() {
-				Some(v) => v.wait_back().await,
-				None => false,
-			};
-			if !back {
-				return self.fail(FailEv::new(FailKind::Other, "The virtual Striso did not come back after its restart."));
-			}
-			return self.connect(Mode::Virtual, true).await;
+			return self.come_back_virtual().await;
 		}
 		let t0 = self.rt.now();
 		while self.rt.now() - t0 < Duration::from_secs(40) && !self.disposed() && self.state().is_rebooting() {

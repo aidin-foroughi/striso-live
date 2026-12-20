@@ -151,9 +151,15 @@ impl FirmwareManifest {
 	}
 }
 
-/// A folder name from a version: no path separators or characters Windows refuses.
-pub fn safe_folder(v: &str) -> String {
-	v.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 0x20 { '_' } else { c }).collect::<String>().trim().to_string()
+/// A file or folder name from a version or a name: no path separators or characters Windows
+/// refuses; an error for one that names no file of its own ("", ".", "..", or hidden: a leading
+/// dot).
+pub fn safe_folder(v: &str) -> Result<String, FirmwareInstallError> {
+	let f = v.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 0x20 { '_' } else { c }).collect::<String>().trim().to_string();
+	if f.is_empty() || f.starts_with('.') {
+		return err(format!("\"{v}\" is not a name for a folder"));
+	}
+	Ok(f)
 }
 
 /// How a command is run: (program, arguments) -> (exit code, its stderr). Tests give their own.
@@ -179,21 +185,43 @@ pub fn clear_quarantine(path: &Path, run: Option<RunFn>) -> bool {
 	code == 0 || stderr.contains("No such xattr")
 }
 
-/// A zip's files: (name, bytes), directories left out.
+/// A zip's files: (name, bytes), directories left out. Every name is a relative path inside the
+/// zip (no root, drive, `..` or backslash): a zip with any other is refused, so nothing it holds
+/// can be written outside the folder it is unpacked into.
 pub fn read_zip(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
 	let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
 	let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
 	let mut out = Vec::new();
 	for i in 0..z.len() {
 		let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+		let name = e.name().to_string();
+		if e.enclosed_name().is_none() || name.contains('\\') || name.contains(':') || name.starts_with('/') {
+			return Err(format!("it holds a file outside itself ({name})"));
+		}
 		if e.is_dir() {
 			continue;
 		}
 		let mut b = Vec::new();
 		e.read_to_end(&mut b).map_err(|e| e.to_string())?;
-		out.push((e.name().to_string(), b));
+		out.push((name, b));
 	}
 	Ok(out)
+}
+
+/// `new` (a folder) becomes `dest`: a `dest` there is moved aside first and deleted after, so a
+/// folder that can't move (Windows: a library loaded from it) stays whole and the install fails;
+/// macOS and Linux keep a loaded library's file until it is unloaded.
+fn replace_dir(new: &Path, dest: &Path) -> std::io::Result<()> {
+	if !dest.exists() {
+		return std::fs::rename(new, dest);
+	}
+	let old = PathBuf::from(format!("{}.old", dest.display()));
+	if old.exists() {
+		std::fs::remove_dir_all(&old)?;
+	}
+	std::fs::rename(dest, &old)?;
+	std::fs::rename(new, dest)?;
+	std::fs::remove_dir_all(&old)
 }
 
 fn file_name(p: &Path) -> String {
@@ -253,7 +281,9 @@ pub fn install_firmware(
 		if got != m.sha256 {
 			return err(format!("{} does not match its manifest (sha256 {got}, the manifest says {})", m.library, m.sha256));
 		}
-		dest = dir.join(safe_folder(&m.version));
+		dest = dir.join(safe_folder(&m.version)?);
+		// (safe_folder makes one name of it: what is replaced or deleted is in the firmware folder)
+		assert_eq!(dest.parent(), Some(dir.as_path()), "a build's folder is in the firmware folder");
 		let tmp = PathBuf::from(format!("{}.incoming", dest.display()));
 		if tmp.exists() {
 			std::fs::remove_dir_all(&tmp).map_err(io)?;
@@ -261,7 +291,7 @@ pub fn install_firmware(
 		std::fs::create_dir_all(&tmp).map_err(io)?;
 		for (name, b) in &files {
 			let Some(rel) = name.strip_prefix(top) else { continue };
-			if rel.is_empty() || rel.contains("..") {
+			if rel.is_empty() {
 				continue;
 			}
 			let out = tmp.join(rel);
@@ -270,10 +300,7 @@ pub fn install_firmware(
 			}
 			std::fs::write(&out, b).map_err(io)?;
 		}
-		if dest.exists() {
-			std::fs::remove_dir_all(&dest).map_err(io)?;
-		}
-		std::fs::rename(&tmp, &dest).map_err(io)?;
+		replace_dir(&tmp, &dest).map_err(io)?;
 		lib = dest.join(&m.library);
 	} else {
 		if !source.to_string_lossy().ends_with(virtual_lib_name()) {
@@ -281,11 +308,15 @@ pub fn install_firmware(
 		}
 		let src = absolute(source);
 		let folder = src.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "loaded".into());
-		dest = dir.join(safe_folder(&folder));
+		dest = dir.join(safe_folder(&folder)?);
 		std::fs::create_dir_all(&dest).map_err(io)?;
 		lib = dest.join(virtual_lib_name());
 		if absolute(&lib) != src {
-			std::fs::copy(&src, &lib).map_err(io)?;
+			// a new file renamed over the old: a library loaded from there keeps its own (macOS and
+			// Linux map it; Windows refuses the rename while it is loaded)
+			let incoming = PathBuf::from(format!("{}.incoming", lib.display()));
+			std::fs::copy(&src, &incoming).map_err(io)?;
+			std::fs::rename(&incoming, &lib).map_err(io)?;
 		}
 	}
 	if !clear_quarantine(&dest, run) {

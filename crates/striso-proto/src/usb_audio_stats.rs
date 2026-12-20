@@ -1,18 +1,10 @@
-//! The board's USB audio counters (console StcU, firmware with USB audio): packets sent and missed,
-//! the 47/48/49 sizes, its ring before each packet, underruns/overruns/primes since the last call,
-//! and in the UAC2 firmware also host-skipped frames, frames not ready at SOF, SOF timing, the
-//! host's fetch window, the synth's commit timing and lost blocks, the USB audio CPU share and the
-//! longest lock (doc/usb_audio.md in the firmware). The reply is text for people; the parser takes
-//! each number by its words, line by line, so lines may move, gain words or go missing (a field the
-//! firmware does not print stays None).
+//! The board's USB audio counters (console StcU): packets sent and missed, the 47/48/49 sizes, its
+//! ring before each packet, underruns/overruns/primes since the last call, host-skipped frames,
+//! frames not ready at SOF, SOF timing, the host's fetch window, the synth's commit timing and lost
+//! blocks, the USB audio CPU share and the longest lock (doc/usb_audio.md in the firmware). The
+//! reply is text for people; the parser takes each number by its words, line by line, so lines may
+//! move, gain words or go missing (a field the firmware does not print stays None).
 //!
-//! UAC1 firmware:
-//!   usb audio: streaming 48000 Hz 24 bit (alt 1), source synth
-//!   since last U: packets sent 2000 missed 0 built 2000 (47:3 48:1994 49:3)
-//!   rate: 96000 frames in 2000 ms of host clock = 48000.000 Hz
-//!   ring: level 150 now, 146 filtered, 98..190 before packets (target 144 of 512)
-//!   underruns 0 overruns 0 primes 0; packet build avg 900 max 1400 cycles
-//! UAC2 firmware:
 //!   usb audio (UAC2): streaming 48000 Hz 24 bit (alt 1), source synth
 //!   since last U: packets sent 30012 missed 0 (host skipped 0, flushed early 0); built 30012 (47:31 48:29950 49:31)
 //!   rate: 1440560 frames in 30012 ms of host clock = 48000.266 Hz
@@ -31,8 +23,6 @@ use crate::protocol::re;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsbAudioStats {
 	pub streaming: Option<bool>,
-	/// 1 or 2 (from "usb audio (UAC2)"); None for firmware that does not say.
-	pub uac: Option<i32>,
 	pub alt: Option<i64>,
 	pub sent: Option<i64>,
 	pub missed: Option<i64>,
@@ -40,7 +30,7 @@ pub struct UsbAudioStats {
 	pub size47: Option<i64>,
 	pub size48: Option<i64>,
 	pub size49: Option<i64>,
-	/// UAC2 firmware: the host did not fetch a packet in its frame (a 1 ms gap), or the LLD flushed
+	/// The host did not fetch a packet in its frame (a 1 ms gap), or the LLD flushed
 	/// one due in the next frame (sent again, nothing lost).
 	pub host_skipped: Option<i64>,
 	pub flushed_early: Option<i64>,
@@ -57,7 +47,7 @@ pub struct UsbAudioStats {
 	pub primes: Option<i64>,
 	pub silent_packets: Option<i64>,
 	pub fast_starts: Option<i64>,
-	/// UAC2 firmware: a packet was not in the FIFO at its frame's SOF; the USB interrupt held off.
+	/// A packet was not in the FIFO at its frame's SOF; the USB interrupt held off.
 	pub not_ready: Option<i64>,
 	pub sof_late: Option<i64>,
 	pub sof_lost: Option<i64>,
@@ -87,9 +77,8 @@ impl fmt::Display for UsbAudioStats {
 		let o = |v: Option<i64>| v.map_or("null".to_string(), |x| x.to_string());
 		write!(
 			f,
-			"UsbAudioStats({}{}, sent {} missed {} (host skipped {}), 47/48/49 {}/{}/{}, ring {}..{} (filtered {}, target {}), underruns {} overruns {} not ready {})",
+			"UsbAudioStats({}, sent {} missed {} (host skipped {}), 47/48/49 {}/{}/{}, ring {}..{} (filtered {}, target {}), underruns {} overruns {} not ready {})",
 			if self.streaming == Some(true) { "streaming" } else { "idle" },
-			self.uac.map_or(String::new(), |u| format!(" UAC{u}")),
 			o(self.sent),
 			o(self.missed),
 			o(self.host_skipped),
@@ -107,21 +96,21 @@ impl fmt::Display for UsbAudioStats {
 	}
 }
 
-re!(USB_AUDIO_LINE, r"(?i)^(usb audio|since last u|rate:|ring:|underruns|faults:|frames:|builds:|synth:|cpu:)");
+// the head is "usb audio (UAC2):", not the "usb audio marker" or "usb audio echo:" lines of StcL
+re!(USB_AUDIO_LINE, r"(?i)^(usb audio \(uac2\):|since last u|rate:|ring:|faults:|frames:|builds:|synth:|cpu:)");
 
 /// Whether a line is one of a StcU reply: they all start with one of its words.
 pub fn is_usb_audio_line(l: &str) -> bool {
 	USB_AUDIO_LINE.is_match(l)
 }
 
-/// The last line of a reply (UAC2 firmware; older firmware ends with the "underruns" line).
+/// The last line of a reply.
 pub fn is_last_usb_audio_line(l: &str) -> bool {
-	let t = l.trim().to_lowercase();
-	t.starts_with("cpu:") || t.starts_with("underruns")
+	l.trim().to_lowercase().starts_with("cpu:")
 }
 
-fn int(text: &str, pattern: &str) -> Option<i64> {
-	let r = Regex::new(&format!("(?i){pattern}")).ok()?;
+/// The number `r`'s first group takes in `text`.
+fn int(text: &str, r: &Regex) -> Option<i64> {
 	r.captures(text)?.get(1)?.as_str().parse().ok()
 }
 
@@ -129,6 +118,33 @@ re!(RANGE, r"(-?\d+)\s*\.\.\s*(-?\d+)");
 re!(FETCH, r"(?i)fetch at\s+(\d+)\s*\.\.\s*(\d+)");
 re!(RATE, r"(?i)=\s*([\d.]+)\s*hz");
 re!(PCT, r"=\s*([\d.]+)\s*%");
+re!(ALT, r"(?i)\balt\s+(\d+)");
+re!(SENT, r"(?i)\bsent\s+(\d+)");
+re!(MISSED, r"(?i)\bmissed\s+(\d+)");
+re!(BUILT, r"(?i)\bbuilt\s+(\d+)");
+re!(SIZE47, r"\b47\s*:\s*(\d+)");
+re!(SIZE48, r"\b48\s*:\s*(\d+)");
+re!(SIZE49, r"\b49\s*:\s*(\d+)");
+re!(HOST_SKIPPED, r"(?i)host skipped\s+(\d+)");
+re!(FLUSHED_EARLY, r"(?i)flushed early\s+(\d+)");
+re!(LEVEL, r"(?i)\blevel\s+(\d+)");
+re!(FILTERED, r"(?i)(-?\d+)\s+filtered");
+re!(TARGET, r"(?i)\btarget\s+(\d+)");
+re!(RING_SIZE, r"(?i)\bof\s+(\d+)\s*\)");
+re!(UNDERRUNS, r"(?i)\bunderruns\s+(\d+)");
+re!(OVERRUNS, r"(?i)\boverruns\s+(\d+)");
+re!(PRIMES, r"(?i)\bprimes\s+(\d+)");
+re!(SILENT, r"(?i)silent packets\s+(\d+)");
+re!(FAST_STARTS, r"(?i)fast starts\s+(\d+)");
+re!(NOT_READY, r"(?i)not ready(?:\s+at\s+sof)?\s+(\d+)");
+re!(SOF_LATE, r"(?i)sof late(?:\s*\([^)]*\))?\s+(\d+)");
+re!(SOF_LOST, r"(?i)\blost\s+(\d+)");
+re!(MAX_INTERVAL, r"(?i)max interval\s+(\d+)");
+re!(COMMIT_MAX, r"(?i)(\d+)\s*(?:us\s+)?max");
+re!(OFF_CADENCE, r"(?i)off cadence\s+(\d+)");
+re!(BLOCKS_LOST, r"(?i)blocks lost\s+(\d+)");
+re!(LOCK_THREAD, r"(?i)thread\s+(\d+)\s*us");
+re!(LOCK_ISR, r"(?i)isr\s+(\d+)\s*us");
 
 /// None when nothing in `lines` looks like a StcU reply.
 pub fn parse_usb_audio_stats<S: AsRef<str>>(lines: &[S]) -> Option<UsbAudioStats> {
@@ -140,8 +156,7 @@ pub fn parse_usb_audio_stats<S: AsRef<str>>(lines: &[S]) -> Option<UsbAudioStats
 	let head = line("usb audio");
 	let pk = line("since last u");
 	let rm = line("ring:");
-	// underruns live on the "faults:" line (UAC2) or a line of their own (UAC1)
-	let faults = [line("faults:"), line("underruns")].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+	let faults = line("faults:");
 	let fr = line("frames:");
 	let bu = line("builds:");
 	let sy = line("synth:");
@@ -153,41 +168,40 @@ pub fn parse_usb_audio_stats<S: AsRef<str>>(lines: &[S]) -> Option<UsbAudioStats
 	let cap = |c: &Option<regex::Captures>, i: usize| c.as_ref().and_then(|m| m[i].parse().ok());
 	Some(UsbAudioStats {
 		streaming: if head.is_empty() { None } else { Some(head.to_lowercase().contains("streaming")) },
-		uac: int(&head, r"\(uac\s*(\d)\)").map(|x| x as i32),
-		alt: int(&head, r"\balt\s+(\d+)"),
-		sent: int(&pk, r"\bsent\s+(\d+)"),
-		missed: int(&pk, r"\bmissed\s+(\d+)"),
-		built: int(&pk, r"\bbuilt\s+(\d+)"),
-		size47: int(&pk, r"\b47\s*:\s*(\d+)"),
-		size48: int(&pk, r"\b48\s*:\s*(\d+)"),
-		size49: int(&pk, r"\b49\s*:\s*(\d+)"),
-		host_skipped: int(&pk, r"host skipped\s+(\d+)"),
-		flushed_early: int(&pk, r"flushed early\s+(\d+)"),
+		alt: int(&head, &ALT),
+		sent: int(&pk, &SENT),
+		missed: int(&pk, &MISSED),
+		built: int(&pk, &BUILT),
+		size47: int(&pk, &SIZE47),
+		size48: int(&pk, &SIZE48),
+		size49: int(&pk, &SIZE49),
+		host_skipped: int(&pk, &HOST_SKIPPED),
+		flushed_early: int(&pk, &FLUSHED_EARLY),
 		rate_hz: rate,
-		ring_now: int(&rm, r"\blevel\s+(\d+)"),
-		ring_filtered: int(&rm, r"(-?\d+)\s+filtered"),
+		ring_now: int(&rm, &LEVEL),
+		ring_filtered: int(&rm, &FILTERED),
 		ring_min: cap(&range, 1),
 		ring_max: cap(&range, 2),
-		ring_target: int(&rm, r"\btarget\s+(\d+)"),
-		ring_size: int(&rm, r"\bof\s+(\d+)\s*\)"),
+		ring_target: int(&rm, &TARGET),
+		ring_size: int(&rm, &RING_SIZE),
 		priming: rm.to_lowercase().contains("priming"),
-		underruns: int(&faults, r"\bunderruns\s+(\d+)"),
-		overruns: int(&faults, r"\boverruns\s+(\d+)"),
-		primes: int(&faults, r"\bprimes\s+(\d+)"),
-		silent_packets: int(&faults, r"silent packets\s+(\d+)"),
-		fast_starts: int(&faults, r"fast starts\s+(\d+)"),
-		not_ready: int(&fr, r"not ready(?:\s+at\s+sof)?\s+(\d+)"),
-		sof_late: int(&fr, r"sof late(?:\s*\([^)]*\))?\s+(\d+)"),
-		sof_lost: int(&fr, r"\blost\s+(\d+)"),
-		sof_max_interval_us: int(&fr, r"max interval\s+(\d+)"),
+		underruns: int(&faults, &UNDERRUNS),
+		overruns: int(&faults, &OVERRUNS),
+		primes: int(&faults, &PRIMES),
+		silent_packets: int(&faults, &SILENT),
+		fast_starts: int(&faults, &FAST_STARTS),
+		not_ready: int(&fr, &NOT_READY),
+		sof_late: int(&fr, &SOF_LATE),
+		sof_lost: int(&fr, &SOF_LOST),
+		sof_max_interval_us: int(&fr, &MAX_INTERVAL),
 		fetch_min_us: cap(&fetch, 1),
 		fetch_max_us: cap(&fetch, 2),
-		synth_commit_max_us: int(&sy, r"(\d+)\s*(?:us\s+)?max"),
-		off_cadence: int(&sy, r"off cadence\s+(\d+)"),
-		blocks_lost: int(&sy, r"blocks lost\s+(\d+)"),
+		synth_commit_max_us: int(&sy, &COMMIT_MAX),
+		off_cadence: int(&sy, &OFF_CADENCE),
+		blocks_lost: int(&sy, &BLOCKS_LOST),
 		cpu_percent: pct,
-		lock_thread_us: int(&cpu, r"thread\s+(\d+)\s*us"),
-		lock_isr_us: int(&cpu, r"isr\s+(\d+)\s*us"),
+		lock_thread_us: int(&cpu, &LOCK_THREAD),
+		lock_isr_us: int(&cpu, &LOCK_ISR),
 		lines: mine,
 	})
 }

@@ -286,6 +286,95 @@ fn without_a_board_disconnect_after_an_unplug_closes_the_transport_once() {
 	assert_eq!(t.closes.get(), 1);
 }
 
+/// A transport whose writes take `write_ms` each (a board that holds its console), counting its
+/// closes.
+struct SlowTransport {
+	rt: Rt,
+	write_ms: u64,
+	inner: SilentTransport,
+}
+
+impl Transport for SlowTransport {
+	fn label(&self) -> String {
+		"slow".into()
+	}
+	fn take_data(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
+		self.inner.take_data()
+	}
+	fn lost(&self) -> LocalBoxFuture<'static, UsbError> {
+		self.inner.lost()
+	}
+	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		self.inner.open()
+	}
+	fn write(&self, _bytes: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		let (rt, d) = (self.rt.clone(), Duration::from_millis(self.write_ms));
+		async move {
+			rt.sleep(d).await;
+			Ok(())
+		}
+		.boxed_local()
+	}
+	fn close(&self) -> LocalBoxFuture<'static, ()> {
+		self.inner.close()
+	}
+}
+
+/// The app gives a disconnect 2 s; a write in flight that the board holds longer (an install's
+/// piece during the slot's erase) must not leave the transport open (the board claimed until the
+/// app restarts): the close goes on after the caller stopped waiting.
+#[test]
+fn without_a_board_a_disconnect_given_up_by_its_caller_still_closes_the_transport() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let t = Rc::new(SlowTransport { rt: rt.clone(), write_ms: 3000, inner: SilentTransport::default() });
+	let c = StrisoClient::new(t.clone(), rt.clone());
+	let r = rt.clone();
+	m.run(async move {
+		c.connect().await.unwrap();
+		drop(c.send(b"Stcy".to_vec())); // queued now, nobody waits for it
+		rt.sleep(Duration::from_millis(1)).await;
+		assert!(rt.timeout(Duration::from_secs(2), c.disconnect()).await.is_none(), "given up");
+		assert_eq!(t.inner.closes.get(), 0, "the write still in flight");
+		r.sleep(Duration::from_secs(2)).await;
+		assert_eq!(t.inner.closes.get(), 1, "closed once the write was done");
+	});
+}
+
+/// After a disconnect nothing sends a request any more: it ends at once (it used to wait for
+/// ever, holding its caller).
+#[test]
+fn without_a_board_a_request_after_disconnect_ends_at_once() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());
+	m.run(async move {
+		c.connect().await.unwrap();
+		c.disconnect().await;
+		let t0 = rt.now();
+		assert!(rt.timeout(Duration::from_secs(5), c.get_state()).await.expect("it ends").is_none());
+		assert_eq!(rt.now(), t0);
+	});
+}
+
+/// A write after the cable was pulled did not reach the board: it says so.
+#[test]
+fn without_a_board_a_write_after_an_unplug_fails() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let t = Rc::new(SilentTransport::default());
+	let c = StrisoClient::new(t.clone(), rt.clone());
+	m.run(async move {
+		c.connect().await.unwrap();
+		assert!(c.send(b"Stcy".to_vec()).await.is_ok());
+		t.unplug();
+		rt.sleep(Duration::from_millis(1)).await;
+		assert!(c.send(b"Stcy".to_vec()).await.is_err(), "after the unplug");
+		c.disconnect().await;
+		assert!(c.send(b"Stcy".to_vec()).await.is_err(), "after the disconnect");
+	});
+}
+
 // board byte pattern ------------------------------------------------------------------------------
 
 #[test]
@@ -361,7 +450,7 @@ fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() 
 		// written before the request: the list has it
 		c.set_param(Target::Voice, 0, 1.0);
 		rt.sleep(Duration::from_millis(1)).await;
-		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<i32>::new());
+		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<u8>::new());
 		// written while the request waits for its reply: the list is older for it
 		let c2 = c.clone();
 		let list = rt.spawn(async move { c2.get_params(Target::Voice).await });
@@ -377,8 +466,8 @@ fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() 
 		let l = c.get_params(Target::Voice).await.expect("a list");
 		assert_eq!(l.stale, vec![0], "the throttled write went after the request");
 		rt.sleep(Duration::from_millis(20)).await;
-		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<i32>::new(), "all written: none");
-		assert_eq!(c.get_params(Target::Fx).await.expect("a list").stale, Vec::<i32>::new(), "another target's: none");
+		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<u8>::new(), "all written: none");
+		assert_eq!(c.get_params(Target::Fx).await.expect("a list").stale, Vec::<u8>::new(), "another target's: none");
 		c.disconnect().await;
 	});
 }
@@ -645,8 +734,10 @@ fn an_installs_pieces_wait_for_the_board_as_long_as_its_progress_the_command_1_s
 	assert!(t[at + 1..].iter().all(|&d| d == Duration::from_secs(20)), "{:?}", &t[at + 1..]);
 }
 
+/// The firmware checks what it received (the package's section and payload crcs) before it writes
+/// the slot: its "m ok" is the answer, never also an error.
 #[test]
-fn an_install_whose_crc32s_the_board_did_not_all_report_is_an_error() {
+fn an_install_the_board_wrote_is_done_whatever_its_progress_lines_said() {
 	let m = ManualRuntime::new();
 	let b = InstallBoard::new(m.rt(), None, true);
 	let c = StrisoClient::new(b.clone(), m.rt());
@@ -655,7 +746,33 @@ fn an_install_whose_crc32s_the_board_did_not_all_report_is_an_error() {
 		c.connect().await.unwrap();
 		c.install_module(&pkg, None).await
 	});
-	assert!(r.error.as_deref().is_some_and(|e| e.contains("3 crc32s of the 4")), "{:?}", r.error);
+	assert_eq!((r.done.map(|d| d.slot), r.error), (Some(3), None));
+}
+
+/// An install that ends part way without the board's error (its timeout: the board stopped
+/// answering) leaves the board inside the package: the next command waits until the board has
+/// dropped it, or it would be read as package bytes.
+#[test]
+fn an_install_that_times_out_part_way_leaves_the_console_quiet_before_the_next_command() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None, false);
+	b.answered.set(true); // a board that takes the bytes and says nothing
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	let rt2 = rt.clone();
+	let ended: Rc<Cell<Option<Duration>>> = Rc::default();
+	let e2 = ended.clone();
+	m.run(async move {
+		c.connect().await.unwrap();
+		let r = c.install_module_with_stall(&package(70000), None, Duration::from_millis(10)).await;
+		assert!(r.error.is_some());
+		e2.set(Some(rt2.now()));
+		let _ = c.get_change_count().await;
+	});
+	let w = b.writes.borrow();
+	let last_piece = w.iter().take_while(|(_, x)| !x.starts_with(b"Stcy")).last().unwrap().0;
+	let next = w.iter().find(|(_, x)| x.starts_with(b"Stcy")).expect("the next command").0;
+	assert!(next - last_piece >= BODY_QUIET, "the next command {:?} after the last piece", next - last_piece);
 }
 
 /// After the board's "m err timeout" it reads what comes as commands: the rest of the package must

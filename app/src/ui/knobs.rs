@@ -50,7 +50,7 @@ fn span(p: &Param) -> f64 {
 	if p.max - p.min == 0.0 { 1.0 } else { p.max - p.min }
 }
 
-fn knob_id(t: Target, index: i32) -> SharedString {
+fn knob_id(t: Target, index: u8) -> SharedString {
 	SharedString::from(format!("knob-{}-{index}", t.code()))
 }
 

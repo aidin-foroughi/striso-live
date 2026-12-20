@@ -24,7 +24,7 @@ fn the_client_reads_the_boards_tuning_named_by_its_settings_layout() {
 		let (pyth, k) = layout.keys.iter().find(|(_, k)| k.tuning() == Some(3)).expect("tuning 3");
 		assert!(c.press_settings_key(*pyth).await.expect("a reply").ok);
 		let t = c.get_tuning().await.expect("the tuning");
-		assert!(t.complete());
+		assert_eq!(t.notes.len(), 61);
 		assert_eq!(t.index, 3);
 		assert_eq!(t.name_in(&layout).name, k.title["Tuning 3: ".len()..]);
 		assert_eq!(t.name_in(&layout).name, "Pythagorean");

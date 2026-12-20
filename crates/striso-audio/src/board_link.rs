@@ -2,8 +2,8 @@
 //! (console StcU; they reset on every call), so a dropout can be told apart (on the board, in the
 //! computer's input, in its output), and the board's ring target (Stct) as ThroughPc wants it
 //! (Auto or the chosen one). The first reply after starting only sets the baseline (it counts
-//! since whenever U was last asked). Firmware that does not answer is not asked again in this
-//! session.
+//! since whenever U was last asked). A target the board did not answer is asked again at the next
+//! poll.
 //!
 //! Shared by the app (its controller, over its StrisoClient) and the bench (crates/striso-bench,
 //! over its console), so both run the same policy.
@@ -32,13 +32,12 @@ pub fn board_audio_stats_of(s: &UsbAudioStats) -> BoardAudioStats {
 		streaming: s.streaming,
 		host_skipped: s.host_skipped,
 		not_ready: s.not_ready,
-		uac: s.uac.map(i64::from),
 	}
 }
 
 /// StcU: the counters since the last call, or None (no reply).
 pub type GetStats = Box<dyn Fn() -> LocalBoxFuture<'static, Option<UsbAudioStats>>>;
-/// Stct: sets the ring target; the target the board reports, or None (no Stct).
+/// Stct: sets the ring target; the target the board reports, or None (no reply).
 pub type SetTarget = Box<dyn Fn(i64) -> LocalBoxFuture<'static, Option<i64>>>;
 
 pub struct BoardAudioLink {
@@ -57,6 +56,8 @@ pub struct BoardAudioLink {
 	pub every: Duration,
 	/// The board's ring target as last set (it forgets it at a restart: a new link).
 	pub target_set: Cell<Option<i64>>,
+	/// A target was not answered (logged once).
+	pub target_missed: Cell<bool>,
 	pub rt: Rt,
 }
 
@@ -81,13 +82,14 @@ impl BoardAudioLink {
 			on_stats: None,
 			every: Duration::from_secs(2),
 			target_set: Cell::new(None),
+			target_missed: Cell::new(false),
 			rt,
 		}
 	}
 
 	async fn set_target_now(&self) {
 		let want = self.audio.board_target_wanted();
-		if self.audio.board_target_supported() == Some(false) || Some(want) == self.target_set.get() {
+		if Some(want) == self.target_set.get() {
 			return;
 		}
 		let v = (self.set_target)(want).await;
@@ -96,11 +98,12 @@ impl BoardAudioLink {
 		}
 		match v {
 			None => {
-				self.audio.set_board_target_supported(Some(false));
-				(self.log)("the board does not take a USB audio ring target (Stct): its own stays");
+				if !self.target_missed.replace(true) {
+					(self.log)("the board did not answer the USB audio ring target (Stct): asked again at the next poll");
+				}
 			}
 			Some(v) => {
-				self.audio.set_board_target_supported(Some(true));
+				self.audio.set_board_target_known(true);
 				self.target_set.set(Some(v));
 				(self.log)(&format!("board USB audio ring target: {v} frames ({:.2} ms)", v as f64 / 48.0));
 				if let Some(f) = &self.on_target {
@@ -137,10 +140,8 @@ impl BoardAudioLink {
 			misses = 0;
 			if baseline {
 				baseline = false;
-				if let Some(uac) = s.uac {
-					let t = s.ring_target.map_or("?".to_string(), |t| t.to_string());
-					(self.log)(&format!("board USB audio: UAC{uac}, ring target {t} frames"));
-				}
+				let t = s.ring_target.map_or("?".to_string(), |t| t.to_string());
+				(self.log)(&format!("board USB audio: ring target {t} frames"));
 				if s.drops() > 0 {
 					(self.log)(&format!(
 						"board USB audio before this: {} underruns, {} host-skipped frames (not counted)",

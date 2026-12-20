@@ -153,7 +153,17 @@ pub trait MidiBackend {
 	/// (striso_virtual's sv_midi_write), `ump_fn` `int32_t (*)(void* user, const uint32_t* words,
 	/// int32_t n)` for MIDI 2.0 inputs (sv_ump_write). 0: none. Returns only when no call to the
 	/// previous sinks is still running (ioquay's ioq_midi_set_sinks).
-	fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize);
+	///
+	/// # Safety
+	/// Each address is such a function (or 0) and `user` a pointer it takes, valid until a later
+	/// call has returned: the driver's thread calls them until then.
+	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize);
+
+	/// No sinks: [`MidiBackend::set_sinks`] of nothing.
+	fn clear_sinks(&self) {
+		// SAFETY: 0s are no sinks
+		unsafe { self.set_sinks(0, 0, 0) }
+	}
 
 	/// Raw MIDI bytes through the parser, sink and monitor as the device with that id (an unknown
 	/// id: a virtual device). Returns the channel messages produced, or an error code.
@@ -644,7 +654,7 @@ impl MidiBackend for FakeMidiBackend {
 		s.refresh();
 	}
 
-	fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
+	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
 		let mut s = self.0.borrow_mut();
 		s.sink_fn = midi1_fn;
 		s.sink_user = if midi1_fn == 0 { 0 } else { user };

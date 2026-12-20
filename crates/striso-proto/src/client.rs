@@ -20,7 +20,7 @@ use crate::board_state::{
 use crate::dials::{DialInfo, dial_list_command, dial_set_command, is_dial_line, parse_dial_list, parse_dial_reply};
 use crate::layout::{KeyLayout, is_key_layout_end, is_key_layout_header, is_key_layout_line, parse_key_layout};
 use crate::modules::{
-	InstallStep, ModuleInstall, ModuleLine, ModuleSlot, crc32, is_module_slot_line, module_erase_command, module_install_head,
+	InstallStep, ModuleInstall, ModuleLine, ModuleSlot, is_module_slot_line, module_erase_command, module_install_head,
 	module_slots_command, parse_module_line, parse_module_slots,
 };
 use crate::presets::{
@@ -37,7 +37,7 @@ use crate::protocol::{
 use crate::rt::{Rt, Signal, Task};
 use crate::save_touch::{ConfigError, parse_config_reply};
 use crate::transport::{Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
-use crate::tuning::{TUNING_HEADER_LINE, TUNING_KEY_LINE, TuningInfo, parse_tuning_reply};
+use crate::tuning::{TUNING_KEY_LINE, TuningInfo, parse_tuning_reply, tuning_key_count};
 use crate::usb_audio_stats::{UsbAudioStats, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats, parse_usb_audio_target};
 use crate::voice_keys::{VoiceKeyReply, VoiceKeys, parse_voice_key_reply, parse_voice_keys};
 
@@ -50,6 +50,11 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(600);
 
 fn ms(n: u64) -> Duration {
 	Duration::from_millis(n)
+}
+
+/// A write on a client that is not connected (before connect, after an unplug or a disconnect).
+fn not_connected() -> UsbError {
+	UsbError::new(UsbErrorCode::Other, "not connected")
 }
 
 /// What a collector says about a line: not mine, mine and more to come, or mine and done.
@@ -84,7 +89,7 @@ pub struct ParamList {
 	pub complete: bool,
 	/// The parameters (indices) whose latest value the app asked for had not been written to the
 	/// board before this request: their values here are older than the app's.
-	pub stale: Vec<i32>,
+	pub stale: Vec<u8>,
 }
 
 /// The current voice's parameters' words (Stcw): its name as in Stcp and a list in Stcp's order.
@@ -177,13 +182,13 @@ struct State {
 	current: Option<Request>,
 	next_id: u64,
 	in_flight: usize,
-	/// the latest value per parameter (target * 256 + index), in the order first written
-	dirty: Vec<(i32, ParamWrite)>,
-	last_sent: HashMap<i32, i64>,
+	/// the latest value per parameter, in the order first written
+	dirty: Vec<((Target, u8), ParamWrite)>,
+	last_sent: HashMap<(Target, u8), i64>,
 	/// the writes handed to the writer, counted
 	writes: u64,
 	/// per parameter: the number of the write that carried its latest value
-	param_written: HashMap<i32, u64>,
+	param_written: HashMap<(Target, u8), u64>,
 	flush_timer: Option<Task<()>>,
 	watchdog: Option<Task<()>>,
 	rx_bytes: u64,
@@ -196,6 +201,9 @@ struct State {
 	lost_watch: Option<Task<()>>,
 	writer: Option<Task<()>>,
 	write_tx: Option<mpsc::UnboundedSender<WriteJob>>,
+	/// a request's body is being sent, or was cut off part way less than [`BODY_QUIET`] ago: the
+	/// next request waits
+	body_busy: bool,
 }
 
 pub struct StrisoClient {
@@ -322,7 +330,8 @@ impl StrisoClient {
 				let open = me.upgrade().is_some_and(|c| c.st.borrow().open);
 				let r = match job.write {
 					Some((b, timeout)) if open => transport.write(b, timeout).await,
-					_ => Ok(()),
+					Some(_) => Err(not_connected()),
+					None => Ok(()),
 				};
 				if let Some(c) = me.upgrade() {
 					let mut st = c.st.borrow_mut();
@@ -348,7 +357,9 @@ impl StrisoClient {
 
 	/// Lets go of the transport: also after the connection was lost ([`Self::closed`] with a
 	/// reason), when the transport still holds what it opened (a USB interface and its service's
-	/// claim on the board) until it is closed.
+	/// claim on the board) until it is closed. The writes asked for before go out first, then the
+	/// transport is closed: that part runs to its end on the runtime even when the caller stops
+	/// waiting (a timeout), so the transport is always closed.
 	pub async fn disconnect(&self) {
 		// the writer's queue, taken: a second call finds nothing to let go of
 		let (tx, was_open) = {
@@ -369,20 +380,30 @@ impl StrisoClient {
 			sent.then_some(rx)
 		};
 		drop(tx);
-		// every write asked for before is done (none goes out now: the client is not open)
-		if let Some(m) = mark {
-			let _ = m.await;
-		}
-		self.transport.close().await;
-		{
-			let mut st = self.st.borrow_mut();
-			st.reader = None;
-			st.lost_watch = None;
-			st.writer = None;
-		}
-		if was_open {
-			self.closed.emit(&None);
-		}
+		let (me, transport) = (self.me.clone(), self.transport.clone());
+		let (closed_tx, closed_rx) = oneshot::channel::<()>();
+		self.rt
+			.spawn(async move {
+				// every write asked for before is done (none goes out now: the client is not open)
+				if let Some(m) = mark {
+					let _ = m.await;
+				}
+				transport.close().await;
+				if let Some(c) = me.upgrade() {
+					{
+						let mut st = c.st.borrow_mut();
+						st.reader = None;
+						st.lost_watch = None;
+						st.writer = None;
+					}
+					if was_open {
+						c.closed.emit(&None);
+					}
+				}
+				let _ = closed_tx.send(());
+			})
+			.detach();
+		let _ = closed_rx.await;
 	}
 
 	fn closed_by(&self, reason: UsbError) {
@@ -507,8 +528,8 @@ impl StrisoClient {
 		};
 		async move {
 			match rx {
-				None => Ok(()),
-				Some(rx) => rx.await.unwrap_or_else(|_| Err(UsbError::new(UsbErrorCode::Other, "the connection ended"))),
+				None => Err(not_connected()),
+				Some(rx) => rx.await.unwrap_or_else(|_| Err(not_connected())),
 			}
 		}
 	}
@@ -544,6 +565,10 @@ impl StrisoClient {
 		let (tx, rx) = oneshot::channel();
 		{
 			let mut st = self.st.borrow_mut();
+			// not connected (yet, or any more): nothing would ever send it
+			if !st.open {
+				return Reply { lines: Vec::new(), timed_out: true, written: 0 };
+			}
 			let id = st.next_id;
 			st.next_id += 1;
 			st.queue.push_back(Request {
@@ -567,7 +592,7 @@ impl StrisoClient {
 	fn pump(&self) {
 		let (id, bytes, body) = {
 			let mut st = self.st.borrow_mut();
-			if st.current.is_some() || st.queue.is_empty() || !st.open {
+			if st.current.is_some() || st.queue.is_empty() || !st.open || st.body_busy {
 				return;
 			}
 			let Some(mut r) = st.queue.pop_front() else { return };
@@ -580,6 +605,7 @@ impl StrisoClient {
 			}));
 			let bytes = r.bytes.clone();
 			let body = r.body.clone();
+			st.body_busy = body.is_some();
 			st.current = Some(r);
 			(id, bytes, body)
 		};
@@ -595,34 +621,43 @@ impl StrisoClient {
 		let rt = self.rt.clone();
 		self.rt
 			.spawn(async move {
-				if w.await.is_err() {
-					if let Some(c) = me.upgrade() {
+				let ok = w.await.is_ok();
+				let Some(b) = body else {
+					if !ok && let Some(c) = me.upgrade() {
 						c.finish(id, true);
 					}
 					return;
-				}
-				let Some(b) = body else { return };
-				for piece in b.data.chunks(b.piece) {
-					if b.stop.get() {
-						break;
-					}
-					let Some(c) = me.upgrade().filter(|c| c.is_current(id)) else { return };
-					let w = c.write_within(piece.to_vec(), b.write_timeout);
-					drop(c);
-					if w.await.is_err() {
-						if let Some(c) = me.upgrade() {
-							c.finish(id, true);
+				};
+				// the body's pieces, until all are sent, the board stops it, a write fails or the
+				// request ends (its timeout, the connection's end)
+				let mut failed = !ok;
+				if ok {
+					for piece in b.data.chunks(b.piece) {
+						if b.stop.get() {
+							break;
 						}
-						return;
+						let Some(c) = me.upgrade().filter(|c| c.is_current(id)) else { break };
+						let w = c.write_within(piece.to_vec(), b.write_timeout);
+						drop(c);
+						if w.await.is_err() {
+							failed = true;
+							break;
+						}
 					}
 				}
-				if b.stop.get() {
-					rt.sleep(BODY_QUIET).await;
-					if let Some(c) = me.upgrade() {
-						c.finish(id, false);
-					}
-				} else {
+				let all = !failed && !b.stop.get() && me.upgrade().is_some_and(|c| c.is_current(id));
+				if all {
 					b.sent_all.set(true);
+				} else {
+					// cut off part way: nothing else goes until the board has dropped what it had
+					if let Some(c) = me.upgrade() {
+						c.finish(id, failed);
+					}
+					rt.sleep(BODY_QUIET).await;
+				}
+				if let Some(c) = me.upgrade() {
+					c.st.borrow_mut().body_busy = false;
+					c.pump();
 				}
 			})
 			.detach();
@@ -808,21 +843,24 @@ impl StrisoClient {
 
 	/// The tuning and the pitch of every key (StcN). None when the firmware does not answer.
 	pub async fn get_tuning(&self) -> Option<TuningInfo> {
-		let mut header = false;
+		// the header, then the key lines it announces
+		let mut want: Option<usize> = None;
 		let mut keys = 0;
 		let r = self
 			.request(
 				Cmd::tuning(),
 				Box::new(move |l| {
-					if TUNING_HEADER_LINE.is_match(l) {
-						header = true;
-						return Take::More;
+					let l = l.trim();
+					let Some(n) = want else {
+						let Some(n) = tuning_key_count(l) else { return Take::No };
+						want = Some(n);
+						return if n == 0 { Take::Done } else { Take::More };
+					};
+					if !TUNING_KEY_LINE.is_match(l) {
+						return Take::No;
 					}
-					if header && TUNING_KEY_LINE.is_match(l) {
-						keys += 1;
-						return if keys >= 61 { Take::Done } else { Take::More };
-					}
-					Take::No
+					keys += 1;
+					if keys >= n { Take::Done } else { Take::More }
 				}),
 				ms(700),
 				ms(90),
@@ -964,8 +1002,9 @@ impl StrisoClient {
 	}
 
 	/// Puts an engine package into a slot (Stci): its bytes as they are, the firmware's progress
-	/// (`on_progress`: bytes it has, of the package's, checked against what was sent: zlib crc32 at
-	/// each line; then the slot it writes), then its slot or its reason. It waits as long as the
+	/// (`on_progress`: bytes it has, of the package's; then the slot it writes), then its slot or
+	/// its reason. The firmware checks what it received (the package's section and payload crcs)
+	/// before it writes: its answer decides. It waits as long as the
 	/// progress lines keep coming (20 s between two at most; the board takes about 64 KB/s, then
 	/// erases the slot's sector, up to 2.2 s, and writes it).
 	pub async fn install_module(&self, package: &[u8], on_progress: Option<ProgressHandler>) -> ModuleInstall {
@@ -977,13 +1016,11 @@ impl StrisoClient {
 		struct S {
 			begin: Option<crate::modules::ModuleBegin>,
 			end: Option<ModuleLine>,
-			mismatch: Option<String>,
-			progress: usize,
 		}
 		let total = package.len();
 		let pkg: Rc<Vec<u8>> = Rc::new(package.to_vec());
 		let s: Rc<RefCell<S>> = Rc::default();
-		let (s2, p2, prog) = (s.clone(), pkg.clone(), on_progress);
+		let (s2, prog) = (s.clone(), on_progress);
 		// the package 4 KB at a time, stopped at the board's first error: after "m err timeout"
 		// the board has left the package and would read the rest as commands. A piece waits for
 		// the board as long as the install waits for its progress
@@ -1000,16 +1037,8 @@ impl StrisoClient {
 						Take::More
 					}
 					ModuleLine::Progress(p) => {
-						s2.borrow_mut().progress += 1;
-						let bad = p.bytes < 0 || p.bytes as usize > total || crc32(&p2, 0, 0, Some(p.bytes as usize)) != p.crc;
-						if bad {
-							let mut s = s2.borrow_mut();
-							if s.mismatch.is_none() {
-								s.mismatch = Some(format!("the bytes arrived changed (at {} of {total})", p.bytes));
-							}
-						}
 						if let Some(f) = &prog {
-							f(InstallStep::Received { bytes: p.bytes.max(0) as usize, total });
+							f(InstallStep::Received { bytes: p.bytes.clamp(0, total as i64) as usize, total });
 						}
 						Take::More
 					}
@@ -1040,21 +1069,14 @@ impl StrisoClient {
 		let s = s.take();
 		let tag = s.begin.as_ref().map(|b| b.tag.clone());
 		match s.end {
-			Some(ModuleLine::Done(d)) => {
-				// a crc32 at every 4 KB boundary before the last byte (each checked above)
-				let want = total.saturating_sub(1) / 4096;
-				let error = s
-					.mismatch
-					.or_else(|| (s.progress != want).then(|| format!("the board reported {} crc32s of the {want} 4 KB steps", s.progress)));
-				ModuleInstall { done: Some(d), tag, error }
-			}
+			Some(ModuleLine::Done(d)) => ModuleInstall { done: Some(d), tag, error: None },
 			Some(ModuleLine::Error(e)) => {
 				ModuleInstall { done: None, tag, error: Some(if e.reason.is_empty() { "refused".into() } else { e.reason }) }
 			}
 			_ if s.begin.is_none() => {
 				ModuleInstall { done: None, tag: None, error: Some("no answer: this firmware has no engine slots".into()) }
 			}
-			_ => ModuleInstall { done: None, tag, error: Some(s.mismatch.unwrap_or_else(|| "the board stopped answering".into())) },
+			_ => ModuleInstall { done: None, tag, error: Some("the board stopped answering".into()) },
 		}
 	}
 
@@ -1364,13 +1386,13 @@ impl StrisoClient {
 
 	// parameters: the latest value per parameter goes out at most every 16 ms ------------------------
 
-	pub fn set_param(&self, target: Target, index: i32, value: f64) {
+	pub fn set_param(&self, target: Target, index: u8, value: f64) {
 		{
 			let mut st = self.st.borrow_mut();
 			if !st.open {
 				return;
 			}
-			let k = target.code() * 256 + index;
+			let k = (target, index);
 			let w = ParamWrite::new(target, index, value);
 			match st.dirty.iter_mut().find(|(key, _)| *key == k) {
 				Some(e) => e.1 = w,
@@ -1382,15 +1404,15 @@ impl StrisoClient {
 
 	/// The parameters of `target` (indices) whose latest value was not written before write number
 	/// `written`: still waiting to go (throttled), or written after it.
-	fn stale_params(&self, target: Target, written: u64) -> Vec<i32> {
+	fn stale_params(&self, target: Target, written: u64) -> Vec<u8> {
 		let st = self.st.borrow();
-		let mut v: Vec<i32> = st
+		let mut v: Vec<u8> = st
 			.dirty
 			.iter()
 			.map(|(k, _)| *k)
 			.chain(st.param_written.iter().filter(|(_, n)| **n > written).map(|(k, _)| *k))
-			.filter(|k| k / 256 == target.code())
-			.map(|k| k % 256)
+			.filter(|(t, _)| *t == target)
+			.map(|(_, i)| i)
 			.collect();
 		v.sort_unstable();
 		v.dedup();
@@ -1433,7 +1455,7 @@ impl StrisoClient {
 			let t = self.now();
 			let mut batch = Vec::new();
 			let mut wait = 1i64 << 30;
-			let keys: Vec<i32> = st.dirty.iter().map(|(k, _)| *k).collect();
+			let keys: Vec<(Target, u8)> = st.dirty.iter().map(|(k, _)| *k).collect();
 			for k in keys {
 				let since = t - st.last_sent.get(&k).copied().unwrap_or(-1_000_000);
 				if since >= PARAM_INTERVAL_MS {
@@ -1454,7 +1476,7 @@ impl StrisoClient {
 		let mut st = self.st.borrow_mut();
 		let n = st.writes;
 		for w in &batch {
-			st.param_written.insert(w.target.code() * 256 + w.index, n);
+			st.param_written.insert((w.target, w.index), n);
 		}
 		drop(st);
 		if let Some(w) = wait {

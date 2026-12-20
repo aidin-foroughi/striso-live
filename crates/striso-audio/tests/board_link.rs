@@ -1,5 +1,6 @@
 //! The board's side of Through PC on fake time: the first reply is the baseline, later ones reach
-//! ThroughPc, the ring target goes to the board, a board without Stct or StcU is not asked again.
+//! ThroughPc, the ring target goes to the board (asked again when it did not answer), a board without
+//! StcU is not asked again.
 mod support;
 
 use std::cell::{Cell, RefCell};
@@ -26,13 +27,7 @@ fn the_baseline_then_the_counters_and_the_target() {
 		m.rt(),
 		r.pc.clone(),
 		Box::new(move || {
-			let s = UsbAudioStats {
-				uac: Some(2),
-				underruns: Some(u.get()),
-				ring_target: Some(96),
-				streaming: Some(true),
-				..UsbAudioStats::default()
-			};
+			let s = UsbAudioStats { underruns: Some(u.get()), ring_target: Some(96), streaming: Some(true), ..UsbAudioStats::default() };
 			async move { Some(s) }.boxed_local()
 		}),
 		Box::new(move |v| {
@@ -45,9 +40,9 @@ fn the_baseline_then_the_counters_and_the_target() {
 	let l2 = link.clone();
 	let task = m.rt().spawn(async move { l2.run().await });
 	m.advance_ms(2000);
-	assert!(logs.borrow().iter().any(|l| l.contains("UAC2, ring target 96")), "{:?}", logs.borrow());
+	assert!(logs.borrow().iter().any(|l| l.contains("ring target 96")), "{:?}", logs.borrow());
 	assert_eq!(*targets.borrow(), vec![96], "the target set once");
-	assert_eq!(r.pc.board_target_supported(), Some(true));
+	assert!(r.pc.board_target_known());
 	assert_eq!(r.pc.dropouts_last_minute()[&DropSide::Board], 0, "the baseline is not counted");
 	underruns.set(2);
 	m.advance_ms(2000);
@@ -59,7 +54,7 @@ fn the_baseline_then_the_counters_and_the_target() {
 }
 
 #[test]
-fn a_board_without_stct_or_stcu_is_not_asked_again() {
+fn a_board_without_stcu_is_not_asked_again() {
 	let r = support::Rig::new(AudioPrefs { through: true, period: 128, ..AudioPrefs::default() });
 	r.run(300);
 	let m = ManualRuntime::new();
@@ -82,4 +77,39 @@ fn a_board_without_stct_or_stcu_is_not_asked_again() {
 	m.run(async move { l2.run().await });
 	assert_eq!(asked.get(), 3, "three misses, then no more");
 	assert!(logs.borrow().iter().any(|l| l.contains("does not report its USB audio counters")));
+}
+
+/// A Stct reply that did not come in time (the console busy for 400 ms) is not a board without
+/// Stct: the target is asked again at the next poll, and set once the board answers.
+#[test]
+fn a_target_not_answered_once_is_asked_again() {
+	let r = support::Rig::new(AudioPrefs { through: true, period: 128, ..AudioPrefs::default() });
+	r.run(300);
+	let m = ManualRuntime::new();
+	let asks = Rc::new(Cell::new(0));
+	let a = asks.clone();
+	let link = Rc::new(BoardAudioLink::new(
+		m.rt(),
+		r.pc.clone(),
+		Box::new(|| {
+			let s = UsbAudioStats { underruns: Some(0), ring_target: Some(96), streaming: Some(true), ..UsbAudioStats::default() };
+			async move { Some(s) }.boxed_local()
+		}),
+		Box::new(move |v| {
+			a.set(a.get() + 1);
+			let answered = a.get() > 1;
+			async move { answered.then_some(v) }.boxed_local()
+		}),
+		Box::new(|| true),
+		Box::new(|_: &str| {}),
+	));
+	let l2 = link.clone();
+	let _task = m.rt().spawn(async move { l2.run().await });
+	m.advance_ms(2000);
+	assert_eq!(asks.get(), 1);
+	assert!(!r.pc.board_target_known());
+	m.advance_ms(2000);
+	assert_eq!(asks.get(), 2, "asked again");
+	assert!(r.pc.board_target_known());
+	assert_eq!(link.target_set.get(), Some(96));
 }

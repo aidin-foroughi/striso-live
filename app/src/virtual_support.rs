@@ -275,7 +275,7 @@ impl VirtualStrisoRuntime {
 		if b.disposed() {
 			return;
 		}
-		let r = f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(f, b.flash()));
+		let r = crate::store::write_atomic(f, &b.flash());
 		if let Err(e) = r {
 			(self.log)(&format!("virtual: could not keep its settings in {}: {e}", f.display()));
 		}

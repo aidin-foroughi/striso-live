@@ -310,8 +310,8 @@ impl StrisoAudioLib {
 					let want = (size_of::<SaStatus>(), size_of::<SaDevice>(), size_of::<SaEvent>(), size_of::<SaMark>());
 					if v != API_VERSION || (ss as usize, sd as usize, se as usize, sm as usize) != want {
 						tried.push(format!(
-							"{p} (api {v}, status {ss} bytes, device {sd} bytes, event {se} bytes; this app expects api {API_VERSION}, {}, {}, {})",
-							want.0, want.1, want.2
+							"{p} (api {v}, status {ss} bytes, device {sd} bytes, event {se} bytes, mark {sm} bytes; this app expects api {API_VERSION}, {} {} {} {})",
+							want.0, want.1, want.2, want.3
 						));
 						continue;
 					}
@@ -742,8 +742,9 @@ impl AudioBackend for NativeAudioBackend {
 		unsafe { (self.l.request_mic)() }
 	}
 
-	fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
-		// SAFETY: fn_addr is an sa_source_fn (or 0) and user its pointer, as the caller gives them
+	unsafe fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
+		// SAFETY: fn_addr is an sa_source_fn (or 0) and user its pointer, valid as long as the
+		// caller promised (the trait's Safety)
 		unsafe { (self.l.set_source)(fn_addr as *mut c_void, user as *mut c_void) }
 	}
 }

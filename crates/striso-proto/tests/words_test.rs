@@ -24,7 +24,7 @@ fn the_header_and_a_line_index_icon_label_hover_dash_for_none() {
 
 #[test]
 fn the_words_go_onto_the_parameters_by_index_another_length_leaves_them() {
-	let p = |i: i32| Param::new(i, &format!("p{i}"), "g", 0.0, 1.0, 0.0, Kind::Continuous);
+	let p = |i: u8| Param::new(i, &format!("p{i}"), "g", 0.0, 1.0, 0.0, Kind::Continuous);
 	let mut ps = vec![p(0), p(1)];
 	apply_words(&mut ps, &[ParamWords::new(0, "level", "Level", "How loud."), ParamWords::new(1, "", "", "")]);
 	assert_eq!((ps[0].icon.as_str(), ps[0].label.as_str(), ps[0].hover.as_str(), ps[1].icon.as_str()), ("level", "Level", "How loud.", ""));

@@ -381,7 +381,7 @@ impl ParamsModel {
 	/// [`ParamList::stale`](striso_proto::client::ParamList)) names the writes that went after it.
 	/// An answer that disagrees with a write made before its request is the board's word only the
 	/// [`Pending::MISSES`]th time (the board refused or changed the value).
-	pub fn read_back_one(&mut self, t: Target, name: &str, params: Vec<Param>, complete: bool, stale: &[i32]) -> bool {
+	pub fn read_back_one(&mut self, t: Target, name: &str, params: Vec<Param>, complete: bool, stale: &[u8]) -> bool {
 		let shape_changed = {
 			let have = self.set(t);
 			have.params.len() != params.len() || (SOUND_TARGETS.contains(&t) && name != have.name)

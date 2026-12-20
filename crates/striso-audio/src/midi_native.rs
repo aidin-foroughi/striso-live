@@ -271,8 +271,9 @@ impl MidiBackend for NativeMidiBackend {
 		unsafe { (self.close_all_)() }
 	}
 
-	fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
-		// SAFETY: the addresses are the sinks' functions (or 0) and their user, as the caller gives them
+	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
+		// SAFETY: the addresses are the sinks' functions (or 0) and their user, valid as long as the
+		// caller promised (the trait's Safety)
 		unsafe { (self.set_sinks_)(midi1_fn as *mut c_void, ump_fn as *mut c_void, user as *mut c_void) }
 	}
 

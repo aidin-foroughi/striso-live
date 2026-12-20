@@ -415,7 +415,7 @@ impl AudioBackend for FakeAudioBackend {
 		self.0.borrow_mut().mic_requested = true;
 	}
 
-	fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
+	unsafe fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
 		let mut s = self.0.borrow_mut();
 		s.source_sets += 1;
 		if s.source_busy > 0 {

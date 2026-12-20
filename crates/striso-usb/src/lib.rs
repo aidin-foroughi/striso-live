@@ -26,6 +26,11 @@ use striso_proto::{Lost, LostWait, Transport, UsbError, UsbErrorCode, WRITE_TIME
 /// Bulk IN transfers kept in flight while connected.
 const READS_IN_FLIGHT: usize = 16;
 
+/// Halts of the IN endpoint in a row (each cleared, the reads started again) before the
+/// connection counts as lost. (On Windows WinUSB reports a transaction error, a marginal cable or a
+/// hub reset, as a halt too.)
+const STALLS_IN_A_ROW: u32 = 3;
+
 /// The process's monotonic clock in microseconds (from its first use), for latency measurements:
 /// when bytes arrived ([`UsbTransport::take_timed_data`]), when a write was submitted and when it
 /// completed ([`UsbTransport::write_timed`]).
@@ -196,11 +201,31 @@ impl Conn {
 		self.open.store(false, Ordering::SeqCst);
 		self.lost.lose(e);
 	}
+
+	/// Closed on purpose: the reader stops (and with it the writer; the interface and the
+	/// service's claim are let go on the reader's thread), the lost future never completes.
+	fn end(&self) {
+		self.closing.store(true, Ordering::SeqCst);
+		self.open.store(false, Ordering::SeqCst);
+		self.lost.disarm();
+	}
+}
+
+/// Ends a connection when dropped: a close whose future is dropped part way (a caller's timeout)
+/// still ends it.
+struct EndOnDrop(Arc<Conn>);
+
+impl Drop for EndOnDrop {
+	fn drop(&mut self) {
+		self.0.end();
+	}
 }
 
 type TimedTx = Arc<Mutex<Option<mpsc::UnboundedSender<(Vec<u8>, u64)>>>>;
 
-/// One connection to the Striso (see the crate's doc).
+/// One connection to the Striso (see the crate's doc). The service's claim (one connection at a
+/// time) is held from [`Transport::open`] until the reader's thread has let go of the interface;
+/// closing, or dropping the transport, ends the connection.
 pub struct UsbTransport {
 	service: UsbService,
 	conn: Arc<Conn>,
@@ -300,11 +325,15 @@ fn open_board() -> Result<(nusb::Interface, String), (WireError, String)> {
 /// The reader: 16 IN transfers in flight, what arrives sent on in batches, until the connection
 /// closes or the board goes.
 fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::UnboundedSender<Vec<u8>>, timed: TimedTx) {
-	while ep.pending() < READS_IN_FLIGHT {
-		let b = ep.allocate(Usb::PACKET);
-		ep.submit(b);
-	}
+	let fill = |ep: &mut nusb::Endpoint<Bulk, In>| {
+		while ep.pending() < READS_IN_FLIGHT {
+			let b = ep.allocate(Usb::PACKET);
+			ep.submit(b);
+		}
+	};
+	fill(&mut ep);
 	let mut lost: Option<(WireError, String)> = None;
+	let mut stalls = 0;
 	while !conn.closing.load(Ordering::SeqCst) {
 		let Some(first) = ep.wait_next_complete(Duration::from_millis(20)) else { continue };
 		let at = now_micros();
@@ -313,6 +342,7 @@ fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::Unbo
 		while let Some(done) = next.take() {
 			match done.status {
 				Ok(()) => {
+					stalls = 0;
 					batch.extend_from_slice(&done.buffer[..done.actual_len.min(done.buffer.len())]);
 					let mut b = done.buffer;
 					b.clear();
@@ -320,9 +350,28 @@ fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::Unbo
 					ep.submit(b);
 				}
 				Err(TransferError::Stall) => {
-					let _ = ep.clear_halt().wait();
-					let b = ep.allocate(Usb::PACKET);
-					ep.submit(b);
+					stalls += 1;
+					if stalls > STALLS_IN_A_ROW {
+						lost = Some((WireError::Io, "read ended: the endpoint stays halted".into()));
+						break;
+					}
+					// a halt is cleared with no transfer pending: every one back first (what had
+					// arrived kept), then the reads started again
+					ep.cancel_all();
+					let t0 = Instant::now();
+					while ep.pending() > 0 && t0.elapsed() < Duration::from_secs(1) {
+						if let Some(d) = ep.wait_next_complete(Duration::from_millis(10))
+							&& d.status.is_ok()
+						{
+							batch.extend_from_slice(&d.buffer[..d.actual_len.min(d.buffer.len())]);
+						}
+					}
+					if ep.clear_halt().wait().is_err() {
+						lost = Some((WireError::Io, "read ended: the halt could not be cleared".into()));
+						break;
+					}
+					fill(&mut ep);
+					break;
 				}
 				Err(TransferError::Cancelled) if conn.closing.load(Ordering::SeqCst) => {}
 				Err(e) => {
@@ -368,8 +417,11 @@ fn write_loop(mut ep: nusb::Endpoint<Bulk, Out>, conn: Arc<Conn>, jobs: std_mpsc
 			Ok(()) => Ok((at, now_micros())),
 			Err(e) => {
 				let code = transfer_lost(e);
+				// a halted OUT endpoint takes nothing until the halt is cleared (no transfer is
+				// pending here: one write at a time); one that can't be cleared is a lost connection
+				let stuck = e == TransferError::Stall && ep.clear_halt().wait().is_err();
 				let err = usb_error(code, &format!("write ended: {e}"));
-				if code == WireError::Unplugged && !conn.closing.load(Ordering::SeqCst) {
+				if (code == WireError::Unplugged || stuck) && !conn.closing.load(Ordering::SeqCst) {
 					conn.lose(err.clone());
 				}
 				Err(err)
@@ -406,6 +458,9 @@ impl Transport for UsbTransport {
 		}
 		self.owns.set(true);
 		let (conn, data, timed) = (self.conn.clone(), self.data_tx.clone(), self.timed.clone());
+		// the reader's thread owns the claim from here: it lets go of it when it has let go of the
+		// interface, however the connection ended
+		let claim = self.service.busy.clone();
 		let (opened_tx, opened_rx) = oneshot::channel::<Result<(String, Duration), UsbError>>();
 		let (job_tx, job_rx) = std_mpsc::channel::<WriteJob>();
 		let (done_tx, done_rx) = oneshot::channel::<()>();
@@ -433,6 +488,7 @@ impl Transport for UsbTransport {
 			let (iface, where_, ep_in, writer) = match started {
 				Ok(x) => x,
 				Err(e) => {
+					claim.store(false, Ordering::SeqCst);
 					let _ = opened_tx.send(Err(e));
 					let _ = done_tx.send(());
 					return;
@@ -445,6 +501,7 @@ impl Transport for UsbTransport {
 			// the writer ends when the transport drops its end of the queue (close)
 			let _ = writer.join();
 			drop(iface);
+			claim.store(false, Ordering::SeqCst);
 			let _ = done_tx.send(());
 		});
 		let busy = self.service.busy.clone();
@@ -461,10 +518,8 @@ impl Transport for UsbTransport {
 					took_cell.set(took);
 					Ok(())
 				}
-				Ok(Err(e)) => {
-					busy.store(false, Ordering::SeqCst);
-					Err(e)
-				}
+				Ok(Err(e)) => Err(e),
+				// the reader's thread ended without a word (a panic): nothing holds the claim
 				Err(_) => {
 					busy.store(false, Ordering::SeqCst);
 					Err(usb_error(WireError::Other, "the USB reader stopped"))
@@ -487,25 +542,33 @@ impl Transport for UsbTransport {
 		self.owns.set(false);
 		// the board keeps streaming into its queue otherwise
 		let off = if self.is_open() { Some(self.write_timed(Cmd::stream_off(), WRITE_TIMEOUT)) } else { None };
-		let conn = self.conn.clone();
+		// the lost future never completes now
+		self.conn.lost.disarm();
+		// ended after the stream-off went out, or when this future is dropped before
+		let end = EndOnDrop(self.conn.clone());
 		let writer = self.writer.borrow_mut().take();
 		let done = self.done.borrow_mut().take();
-		let busy = self.service.busy.clone();
 		async move {
 			if let Some(off) = off {
 				let _ = off.await;
 			}
-			conn.closing.store(true, Ordering::SeqCst);
-			conn.open.store(false, Ordering::SeqCst);
-			// the lost future never completes now
-			conn.lost.disarm();
+			drop(end);
 			drop(writer);
 			if let Some(d) = done {
 				let _ = d.await;
 			}
-			busy.store(false, Ordering::SeqCst);
 		}
 		.boxed_local()
+	}
+}
+
+impl Drop for UsbTransport {
+	/// A transport dropped without a close ends its connection: the reader stops and lets go of
+	/// the interface and the claim.
+	fn drop(&mut self) {
+		if self.owns.get() {
+			self.conn.end();
+		}
 	}
 }
 

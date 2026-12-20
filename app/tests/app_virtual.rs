@@ -941,3 +941,26 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 	});
 	board.dispose();
 }
+
+/// An edit is kept on this computer for its voice (the board forgets edits at a restart), also when
+/// another voice is chosen before the edit's 800 ms are up.
+#[test]
+fn an_edit_just_before_another_voice_is_chosen_is_kept_for_its_voice() {
+	let Some(lib) = need_virtual("edits kept") else { return };
+	let r = vrig(lib);
+	let ctl = r.ctl.clone();
+	r.play_virtual();
+	let voice = ctl.st().voice_name.clone();
+	let p = ctl.params(Target::Voice).into_iter().find(|p| p.kind == Kind::Continuous).unwrap();
+	let to = conform_value(&p, p.min + 0.7 * (p.max - p.min));
+	assert_ne!(to, p.value);
+	for phase in ["begin", "change", "end"] {
+		ctl.on_edit(Target::Voice, &p.name, to, phase, None, None);
+	}
+	let other = ctl.st().voices.iter().find(|v| v.name != voice).unwrap().index;
+	let c = ctl.clone();
+	r.run(10000, async move { c.select_voice(other).await });
+	assert_ne!(ctl.st().voice_name, voice);
+	let edits = r.store.raw("edits").expect("edits kept");
+	assert_eq!(edits[&voice][Target::Voice.code().to_string()][&p.name].as_f64(), Some(to), "{edits}");
+}

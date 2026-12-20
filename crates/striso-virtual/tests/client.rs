@@ -112,9 +112,9 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 
 		// a parameter past the voice's last: the board answers Q err
 		let (errs, sub) = collect(&c.q_errors);
-		c.set_param(Target::Voice, ps.count, 1.0);
+		c.set_param(Target::Voice, ps.count as u8, 1.0);
 		sleep(&rt, 80).await;
-		assert_eq!(*errs.borrow(), vec![QErr { target: Target::Voice, index: ps.count }]);
+		assert_eq!(*errs.borrow(), vec![QErr { target: Target::Voice, index: ps.count as u8 }]);
 		drop(sub);
 
 		// keys played on the board arrive as stream messages, with the motion sensor's; every id the
@@ -183,7 +183,7 @@ fn the_key_layout_stcg_the_keys_stcn_names_and_tunes_the_same_in_12_tet() {
 		assert!(!layout.flip, "the factory settings");
 		let t = c.get_tuning().await.expect("the tuning");
 		assert!(t.is_plain12());
-		assert_eq!(t.base, Some(layout.start_note as f64));
+		assert_eq!(t.base, layout.start_note as f64);
 		// StcN by key number: its names are the layout's, and every key plays its 12-TET pitch
 		let r = c
 			.request(
