@@ -91,7 +91,7 @@ const COLOURS: [(KeyColour, &str); 4] =
 
 /// The effect's on/off parameter (chorus, delay, reverb, trem), if it has one.
 pub fn fx_switch(fx: &[Param], p: &Param) -> Option<Param> {
-	fx.iter().find(|q| q.group == p.group && q.kind == Kind::ON_OFF && q.name != p.name).cloned()
+	fx.iter().find(|q| q.group == p.group && q.kind == Kind::OnOff && q.name != p.name).cloned()
 }
 
 impl Screen {
@@ -949,7 +949,7 @@ impl Screen {
 		let grid = |s: &mut Screen, ps: &[Param], t: i32, window: &mut Window, cx: &mut Context<Screen>| -> Div {
 			let mut g = div().flex().flex_wrap().gap_x(px(theme::S)).gap_y(px(theme::M));
 			for p in ps {
-				let el = if p.kind == Kind::ON_OFF {
+				let el = if p.kind == Kind::OnOff {
 					s.toggle_ctl(t, p, true, window, cx)
 				} else {
 					let en = if t == 1 { fx_switch(&all_fx, p) } else { None };
@@ -998,7 +998,7 @@ impl Screen {
 		let mut row = div().id("knob-strip").h(px(theme::KNOB_STRIP + 34.0)).flex_none().flex().items_start().overflow_x_scroll();
 		for (i, p) in knobs.iter().enumerate() {
 			let t = if i >= nk { 1 } else { 0 };
-			let el = if p.kind == Kind::ON_OFF {
+			let el = if p.kind == Kind::OnOff {
 				self.toggle_ctl(t, p, true, window, cx)
 			} else {
 				let en = if t == 1 { fx_switch(&all_fx, p) } else { None };

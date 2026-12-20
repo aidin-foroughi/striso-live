@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use striso_proto::protocol::Src;
 use striso_proto::rt::Rt;
 
 use crate::bindings::{
@@ -449,14 +450,14 @@ impl VirtualBoard {
 	/// A key message as the scanner sends it: id 0..67, values in 14 bit steps (8191 = 1.0; a hard
 	/// press goes past it: the synth gets it all, the stream saturates); pres 0 releases.
 	pub fn inject_key(&self, id: i32, pres: i32, velo: i32, x: i32, y: i32) {
-		self.inject_key_from(0, id, pres, velo, x, y);
+		self.inject_key_from(Src::Dis, id, pres, velo, x, y);
 	}
 
 	/// [`VirtualBoard::inject_key`] from another source than the key scanner (`src`).
-	pub fn inject_key_from(&self, src: i32, id: i32, pres: i32, velo: i32, x: i32, y: i32) {
+	pub fn inject_key_from(&self, src: Src, id: i32, pres: i32, velo: i32, x: i32, y: i32) {
 		// SAFETY: a plain call on a valid board
 		self.with((), |f, b| unsafe {
-			(f.inject_key)(b, src, id, pres, velo, x, y);
+			(f.inject_key)(b, src as i32, id, pres, velo, x, y);
 		});
 	}
 

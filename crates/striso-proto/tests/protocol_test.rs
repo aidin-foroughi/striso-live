@@ -25,7 +25,7 @@ fn collected() -> (StreamParser, Got) {
 	let (m, l) = (messages.clone(), lines.clone());
 	let p = StreamParser::new(
 		Box::new(move |src, id, v, n| {
-			let mut x = vec![src, id];
+			let mut x = vec![src as i32, id];
 			x.extend_from_slice(&v[..n]);
 			m.borrow_mut().push(x);
 		}),
@@ -81,13 +81,13 @@ fn values_14_bit_round_trip_like_main_c_pack() {
 
 #[test]
 fn message_header_layout_0x80_src_3_count_then_id() {
-	let m = encode_message_i(Src::DIS, 25, &[8191, -100, 0, 4000]);
+	let m = encode_message_i(Src::Dis, 25, &[8191, -100, 0, 4000]);
 	assert_eq!(m.len(), 10);
 	assert_eq!(m[0], 0x84);
 	assert_eq!(m[1], 25);
-	let a = encode_message_i(Src::ACCEL, 8, &[1, 2, 3, 4, 5, 6, 7]);
+	let a = encode_message_i(Src::Accel, 8, &[1, 2, 3, 4, 5, 6, 7]);
 	assert_eq!(a[0], 0x80 | (3 << 3) | 7);
-	assert_eq!(encode_message_i(Src::CONTROL, 1, &[1]), vec![0x91, 1, 0, 1]);
+	assert_eq!(encode_message_i(Src::Control, 1, &[1]), vec![0x91, 1, 0, 1]);
 }
 
 #[test]
@@ -116,17 +116,17 @@ fn stream_framing_with_text_interleaved_at_random_points_and_random_chunking() {
 			let n = (r() * (pending.len() + 1) as f64).floor() as usize;
 			bytes.extend_from_slice(&pending[..n]);
 			pending = pending[n..].to_vec();
-			let src = [Src::DIS, Src::CONTROL, Src::ACCEL, Src::SYS][(r() * 4.0).floor() as usize];
-			let count = if src == Src::DIS {
+			let src = [Src::Dis, Src::Control, Src::Accel, Src::Sys][(r() * 4.0).floor() as usize];
+			let count = if src == Src::Dis {
 				4
-			} else if src == Src::ACCEL {
+			} else if src == Src::Accel {
 				7
 			} else {
 				1
 			};
 			let vals: Vec<i32> = (0..count).map(|_| (r() * 16384.0).floor() as i32 - 8192).collect();
 			let id = (r() * 128.0).floor() as i32;
-			let mut e = vec![src, id];
+			let mut e = vec![src as i32, id];
 			e.extend(&vals);
 			expected_msgs.push(e);
 			bytes.extend(encode_message_i(src, id, &vals));
@@ -148,8 +148,8 @@ fn stream_framing_with_text_interleaved_at_random_points_and_random_chunking() {
 #[test]
 fn a_truncated_message_resyncs_at_the_next_header() {
 	let (mut p, (messages, lines)) = collected();
-	let a = encode_message_i(Src::DIS, 5, &[100, 200, 300, 400]);
-	let b = encode_message_i(Src::DIS, 6, &[1, 2, 3, 4]);
+	let a = encode_message_i(Src::Dis, 5, &[100, 200, 300, 400]);
+	let b = encode_message_i(Src::Dis, 6, &[1, 2, 3, 4]);
 	p.push(&a[..5]);
 	p.push(&b);
 	p.push(&ascii("ok\r\n"));
@@ -167,6 +167,15 @@ fn a_message_with_no_values_and_crlf_split_across_chunks() {
 	p.push(&[0x0a]);
 	assert_eq!(*messages.borrow(), vec![vec![4, 9]]);
 	assert_eq!(*lines.borrow(), vec!["Stcs"]);
+}
+
+#[test]
+fn a_message_of_a_source_this_app_does_not_know_is_framed_and_counted_not_handed_on() {
+	let (mut p, (messages, _)) = collected();
+	p.push(&[0x80 | (7 << 3) | 1, 3, 0, 1]);
+	p.push(&encode_message_i(Src::Control, 2, &[1]));
+	assert_eq!(*messages.borrow(), vec![vec![Src::Control as i32, 2, 1]]);
+	assert_eq!(p.stats.messages, 2);
 }
 
 #[test]
@@ -210,7 +219,10 @@ fn reply_parsers() {
 	);
 	assert_eq!(parse_params_header("params 1 fx 0"), Some(ParamsHeader { target: 1, name: "fx".into(), count: 0 }));
 	let p = parse_param_line("17 cut_env filter 00000000 42a00000 42380000 0").unwrap();
-	assert_eq!((p.index, p.name.as_str(), p.group.as_str(), p.min, p.max, p.value, p.kind), (17, "cut_env", "filter", 0.0, 80.0, 46.0, 0));
+	assert_eq!(
+		(p.index, p.name.as_str(), p.group.as_str(), p.min, p.max, p.value, p.kind),
+		(17, "cut_env", "filter", 0.0, 80.0, 46.0, Kind::Continuous)
+	);
 	assert!(parse_param_line("17 cut_env filter 00000000 42a00000 4238000 0").is_none());
 	assert_eq!(parse_q_err("Q err 0 99"), Some(QErr { target: 0, index: 99 }));
 	assert_eq!(parse_version("striso_control_strisoboard_v2.2.4 0043002B STRISO").fw, "strisoboard_v2.2.4");
@@ -218,11 +230,11 @@ fn reply_parsers() {
 
 #[test]
 fn values_conform_like_apply_params_clamp_then_round_integer_and_on_off_kinds() {
-	let mk = |min: f64, max: f64, kind: i32, value: f64| Param::new(0, "x", "g", min, max, value, kind);
-	let c = mk(0.0, 7.0, 1, 3.0);
+	let mk = |min: f64, max: f64, kind: Kind, value: f64| Param::new(0, "x", "g", min, max, value, kind);
+	let c = mk(0.0, 7.0, Kind::Integer, 3.0);
 	assert_eq!(conform_value(&c, 2.5), 3.0);
 	assert_eq!(conform_value(&c, 9.0), 7.0);
-	assert_eq!(conform_value(&mk(-1.0, 1.0, 0, 0.0), 0.3), to_float32(0.3));
-	assert_eq!(conform_value(&mk(-4.0, 4.0, 1, 0.0), -2.5), -3.0);
-	assert_eq!(conform_value(&mk(0.0, 1.0, 2, 1.0), f64::NAN), 1.0);
+	assert_eq!(conform_value(&mk(-1.0, 1.0, Kind::Continuous, 0.0), 0.3), to_float32(0.3));
+	assert_eq!(conform_value(&mk(-4.0, 4.0, Kind::Integer, 0.0), -2.5), -3.0);
+	assert_eq!(conform_value(&mk(0.0, 1.0, Kind::OnOff, 1.0), f64::NAN), 1.0);
 }

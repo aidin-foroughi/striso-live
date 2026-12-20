@@ -14,9 +14,9 @@ use support::{fixture_key_layout, read_fixture};
 #[allow(non_snake_case)]
 fn P() -> Vec<Param> {
 	vec![
-		Param::new(0, "gain", "level", 0.0, 4.0, 1.0, 0),
-		Param::new(1, "steps", "osc", 0.0, 7.0, 2.0, 1),
-		Param::new(2, "sync", "osc", 0.0, 1.0, 0.0, 2),
+		Param::new(0, "gain", "level", 0.0, 4.0, 1.0, Kind::Continuous),
+		Param::new(1, "steps", "osc", 0.0, 7.0, 2.0, Kind::Integer),
+		Param::new(2, "sync", "osc", 0.0, 1.0, 0.0, Kind::OnOff),
 	]
 }
 
@@ -110,7 +110,7 @@ fn params_history_coalesces_a_gesture_and_undoes_redoes_it() {
 fn params_presets_round_trip_through_json_and_export_to_c() {
 	let mut state = BTreeMap::new();
 	state.insert(0, P());
-	state.insert(1, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), 0)]);
+	state.insert(1, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), Kind::Continuous)]);
 	let pr = make_preset("Velvet pad #2", "va:pad", &state, None);
 	let back = parse_preset_file(&collection_json(std::slice::from_ref(&pr)));
 	assert!(back.errors.is_empty());
@@ -128,8 +128,8 @@ fn params_presets_round_trip_through_json_and_export_to_c() {
 	assert_eq!(c_float(46.0), "46.0f");
 	assert_eq!(c_float(1e-7), "1e-7f");
 	assert_eq!(c_ident("9 lives!"), "p_9_lives");
-	assert_eq!(format_value(0.0, 80.0, 0, 46.0), "46.0");
-	assert_eq!(format_value(-1.0, 1.0, 0, -0.0001), "0.00");
+	assert_eq!(format_value(0.0, 80.0, Kind::Continuous, 46.0), "46.0");
+	assert_eq!(format_value(-1.0, 1.0, Kind::Continuous, -0.0001), "0.00");
 }
 
 // touch -------------------------------------------------------------------------------------------
@@ -183,7 +183,7 @@ fn touch_peaks_of_each_press_and_full_scale_pressure() {
 	let kl = fixture_key_layout();
 	let (a, b) = (kl.key_ids[25], kl.key_ids[30]);
 	let mut live = LiveState::new(Some(kl));
-	let f = |live: &mut LiveState, id: i32, p: i32, t: f64| live.apply(Src::DIS, id, &[p, 0, 0, 0], 4, t);
+	let f = |live: &mut LiveState, id: i32, p: i32, t: f64| live.apply(Src::Dis, id, &[p, 0, 0, 0], 4, t);
 	let presses: Rc<RefCell<Vec<i32>>> = Rc::default();
 	let p2 = presses.clone();
 	live.press_listeners.push(Box::new(move |id, _| p2.borrow_mut().push(id)));

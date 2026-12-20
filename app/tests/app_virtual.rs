@@ -690,7 +690,7 @@ fn panels_switching_voice_reads_the_new_parameters_undo_and_redo() {
 	r.until("wine glass", 5000, || ctl.st().voice_name == "modal:wine glass" && !ctl.params(0).is_empty());
 	assert_eq!(ctl.virtual_rt.instrument().unwrap().board.state().voice, wine);
 	assert_eq!(ctl.now_preset(), "wine glass");
-	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::CONTINUOUS).unwrap();
+	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
 	let before = p.value;
 	ctl.on_edit(0, &p.name, p.min + (p.max - p.min) * 0.8, "begin", Some(&format!("Change {}", p.name)), None);
 	let now = ctl.find_param(0, &p.name).unwrap().value;
@@ -816,7 +816,7 @@ fn panels_stage_the_shortcuts_and_a_b() {
 	assert!(ctl.st().shortcuts_open);
 	ctl.set_shortcuts(false);
 	// A/B: the preset as loaded, then the edits; the board plays each
-	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::CONTINUOUS).unwrap();
+	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
 	ctl.on_edit(0, &p.name, p.min + (p.max - p.min) * 0.9, "begin", Some("x"), None);
 	let edited = ctl.find_param(0, &p.name).unwrap().value;
 	ctl.on_edit(0, &p.name, edited, "end", None, None);
@@ -871,7 +871,7 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 			p
 		});
 		m.load(0, ParamSet::new(r.name.clone(), params.collect()));
-		let p = m.list(0).iter().find(|q| q.kind == Kind::CONTINUOUS).cloned().unwrap();
+		let p = m.list(0).iter().find(|q| q.kind == Kind::Continuous).cloned().unwrap();
 		let (was, to) = (p.value, conform_value(&p, p.min + 0.7 * (p.max - p.min)));
 		assert!(!m.is_pending(0, &p.name));
 		m.on_edit(0, &p.name, to, "begin", Some("Edit"), None, 0.0);

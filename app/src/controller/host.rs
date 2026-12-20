@@ -162,8 +162,8 @@ impl AppController {
 	}
 
 	/// A stream message from the board: the live state, the MIDI monitor's line.
-	fn on_stream(&self, src: i32, id: i32, v: &[i32], n: usize) {
-		if src == Src::MIDI && self.st().midi_monitor {
+	fn on_stream(&self, src: Src, id: i32, v: &[i32], n: usize) {
+		if src == Src::Midi && self.st().midi_monitor {
 			self.log_kind(&Self::midi_monitor_line(id, v, n), LogKind::Out);
 		}
 		let now = self.clock_ms();

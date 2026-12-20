@@ -29,9 +29,9 @@ use crate::presets::{
 	preset_text_command, preset_upload_command, save_as_bytes,
 };
 use crate::protocol::{
-	Cmd, LoadReading, Param, ParamWords, ParamWrite, ParamsHeader, ParserStats, QErr, SettingsKeyReply, StreamParser, Target, VersionInfo,
-	VoiceEntry, VoiceSelect, command, command_char, pack_set_params, parse_load, parse_param_line, parse_params_header, parse_q_err,
-	parse_settings_key_reply, parse_version, parse_voice_line, parse_voice_select, parse_words_header, parse_words_line,
+	Cmd, LoadReading, Param, ParamWords, ParamWrite, ParamsHeader, ParserStats, QErr, SettingsKeyReply, Src, StreamParser, Target,
+	VersionInfo, VoiceEntry, VoiceSelect, command, command_char, pack_set_params, parse_load, parse_param_line, parse_params_header,
+	parse_q_err, parse_settings_key_reply, parse_version, parse_voice_line, parse_voice_select, parse_words_header, parse_words_line,
 	select_voice_command, settings_key_command,
 };
 use crate::rt::{Rt, Signal, Task};
@@ -105,7 +105,7 @@ pub struct ClientDiagnostics {
 }
 
 /// A stream message: source, id, the values (an array of 7, reused) and how many of them count.
-pub type StreamHandler = Rc<dyn Fn(i32, i32, &[i32], usize)>;
+pub type StreamHandler = Rc<dyn Fn(Src, i32, &[i32], usize)>;
 
 /// Progress of an install: the bytes the board has, of the package's, then its slot being written.
 pub type ProgressHandler = Rc<dyn Fn(InstallStep)>;
@@ -164,7 +164,7 @@ struct WriteJob {
 }
 
 enum ParserEvent {
-	Message(i32, i32, [i32; 7], usize),
+	Message(Src, i32, [i32; 7], usize),
 	Line(String),
 }
 

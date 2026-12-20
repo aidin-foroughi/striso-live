@@ -33,14 +33,26 @@ impl Usb {
 	pub const PACKET: usize = 64;
 }
 
-pub struct Src;
+/// A stream message's source (striso.h): the header's 4 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Src {
+	/// The keys (Dis: the note buttons).
+	Dis = 0,
+	Bas = 1,
+	/// The control buttons and the pedals (Idc).
+	Control = 2,
+	/// The motion sensor.
+	Accel = 3,
+	/// The system's reports (SysId).
+	Sys = 4,
+	Midi = 5,
+}
+
 impl Src {
-	pub const DIS: i32 = 0;
-	pub const BAS: i32 = 1;
-	pub const CONTROL: i32 = 2;
-	pub const ACCEL: i32 = 3;
-	pub const SYS: i32 = 4;
-	pub const MIDI: i32 = 5;
+	pub fn from_bits(b: u8) -> Option<Src> {
+		[Src::Dis, Src::Bas, Src::Control, Src::Accel, Src::Sys, Src::Midi].into_iter().find(|s| *s as u8 == b)
+	}
 }
 
 pub struct Idc;
@@ -65,12 +77,35 @@ impl SysId {
 	pub const TEMPERATURE: i32 = 6;
 }
 
-/// Parameter kinds of the firmware's ParamDesc.
-pub struct Kind;
+/// A parameter's kind (the firmware's ParamDesc: awva's ParamKind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+	/// Any value in [min, max].
+	Continuous,
+	/// Integers (writes are rounded).
+	Integer,
+	/// On or off: min or max.
+	OnOff,
+}
+
 impl Kind {
-	pub const CONTINUOUS: i32 = 0;
-	pub const INTEGER: i32 = 1;
-	pub const ON_OFF: i32 = 2;
+	/// Its number on the wire (Stcp) and in preset files.
+	pub fn code(self) -> i32 {
+		match self {
+			Kind::Continuous => 0,
+			Kind::Integer => 1,
+			Kind::OnOff => 2,
+		}
+	}
+
+	pub fn from_code(code: i32) -> Option<Kind> {
+		match code {
+			0 => Some(Kind::Continuous),
+			1 => Some(Kind::Integer),
+			2 => Some(Kind::OnOff),
+			_ => None,
+		}
+	}
 }
 
 /// Parameter targets: 0 voice, 1 effects, 2 touch, 3 keys.
@@ -301,10 +336,10 @@ pub fn encode14(v: i32) -> [u8; 2] {
 }
 
 /// A whole stream message as the firmware sends it (the tests use it). At most 7 values.
-pub fn encode_message(src: i32, id: i32, values: &[f64]) -> Vec<u8> {
+pub fn encode_message(src: Src, id: i32, values: &[f64]) -> Vec<u8> {
 	assert!(values.len() <= 7, "at most 7 values");
 	let mut out = vec![0u8; 2 + 2 * values.len()];
-	out[0] = 0x80 | (((src & 0x0f) as u8) << 3) | values.len() as u8;
+	out[0] = 0x80 | ((src as u8) << 3) | values.len() as u8;
 	out[1] = (id & 0x7f) as u8;
 	for (k, v) in values.iter().enumerate() {
 		let e = encode14(v.round() as i32);
@@ -315,7 +350,7 @@ pub fn encode_message(src: i32, id: i32, values: &[f64]) -> Vec<u8> {
 }
 
 /// [`encode_message`] of whole numbers.
-pub fn encode_message_i(src: i32, id: i32, values: &[i32]) -> Vec<u8> {
+pub fn encode_message_i(src: Src, id: i32, values: &[i32]) -> Vec<u8> {
 	let v: Vec<f64> = values.iter().map(|&x| x as f64).collect();
 	encode_message(src, id, &v)
 }
@@ -327,7 +362,8 @@ pub fn encode_message_i(src: i32, id: i32, values: &[i32]) -> Vec<u8> {
 // text never splits a message. A byte >= 0x80 inside a message aborts it and starts the next.
 
 /// A stream message: source, id, the values (a reused array of 7) and how many of them count.
-pub type MessageHandler = Box<dyn FnMut(i32, i32, &[i32], usize)>;
+/// (A message of a source this app does not know is framed and counted, not handed on.)
+pub type MessageHandler = Box<dyn FnMut(Src, i32, &[i32], usize)>;
 pub type LineHandler = Box<dyn FnMut(String)>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -343,7 +379,7 @@ pub struct StreamParser {
 	pub on_line: LineHandler,
 	pub stats: ParserStats,
 	need: usize,
-	src: i32,
+	src: Option<Src>,
 	count: usize,
 	pos: usize,
 	raw: [u8; 15],
@@ -364,7 +400,7 @@ impl StreamParser {
 			on_line,
 			stats: ParserStats::default(),
 			need: 0,
-			src: 0,
+			src: None,
 			count: 0,
 			pos: 0,
 			raw: [0; 15],
@@ -384,7 +420,7 @@ impl StreamParser {
 				if self.need > 0 {
 					self.stats.truncated += 1;
 				}
-				self.src = ((b >> 3) & 0x0f) as i32;
+				self.src = Src::from_bits((b >> 3) & 0x0f);
 				self.count = (b & 0x07) as usize;
 				self.need = 1 + 2 * self.count;
 				self.pos = 0;
@@ -417,7 +453,9 @@ impl StreamParser {
 			self.values[c] = decode14(self.raw[1 + 2 * c], self.raw[2 + 2 * c]);
 		}
 		self.stats.messages += 1;
-		(self.on_message)(self.src, self.raw[0] as i32, &self.values, self.count);
+		if let Some(src) = self.src {
+			(self.on_message)(src, self.raw[0] as i32, &self.values, self.count);
+		}
 	}
 }
 
@@ -535,7 +573,7 @@ pub struct Param {
 	pub group: String,
 	pub min: f64,
 	pub max: f64,
-	pub kind: i32,
+	pub kind: Kind,
 	pub value: f64,
 	pub load_value: f64,
 	/// Its words for people, from the board's Stcw (awva's label, hover text and icon: "concept" or
@@ -546,7 +584,7 @@ pub struct Param {
 }
 
 impl Param {
-	pub fn new(index: i32, name: &str, group: &str, min: f64, max: f64, value: f64, kind: i32) -> Self {
+	pub fn new(index: i32, name: &str, group: &str, min: f64, max: f64, value: f64, kind: Kind) -> Self {
 		Self {
 			index,
 			name: name.to_string(),
@@ -628,7 +666,7 @@ pub fn parse_param_line(line: &str) -> Option<Param> {
 		hex_to_float(&m[4]).ok()?,
 		hex_to_float(&m[5]).ok()?,
 		hex_to_float(&m[6]).ok()?,
-		num(&m[7])?,
+		Kind::from_code(num(&m[7])?)?,
 	))
 }
 
@@ -670,7 +708,7 @@ pub fn conform_value(p: &Param, v: f64) -> f64 {
 	conform_to(p.min, p.max, p.kind, v, p.value)
 }
 
-pub fn conform_to(min: f64, max: f64, kind: i32, v: f64, fallback: f64) -> f64 {
+pub fn conform_to(min: f64, max: f64, kind: Kind, v: f64, fallback: f64) -> f64 {
 	if !v.is_finite() {
 		return fallback;
 	}
@@ -681,7 +719,7 @@ pub fn conform_to(min: f64, max: f64, kind: i32, v: f64, fallback: f64) -> f64 {
 	} else {
 		v
 	};
-	if kind != Kind::CONTINUOUS {
+	if kind != Kind::Continuous {
 		v = (v + if v >= 0.0 { 0.5 } else { -0.5 }).trunc();
 	}
 	to_float32(v)

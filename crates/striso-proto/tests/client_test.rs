@@ -26,11 +26,11 @@ fn ascii(s: &str) -> Vec<u8> {
 const LOAD: &str = "synth blocks 1526 avg 40210 peak 61002 budget 314572 cycles\r\n";
 
 fn motion(k: i32) -> Vec<u8> {
-	encode_message_i(Src::ACCEL, 8, &[12 + k % 5, -30, 1021, 1024, 40 - k % 80, 3, -2])
+	encode_message_i(Src::Accel, 8, &[12 + k % 5, -30, 1021, 1024, 40 - k % 80, 3, -2])
 }
 
 fn key(id: i32, p: i32) -> Vec<u8> {
-	encode_message_i(Src::DIS, id, &[p, 120, -400, 900])
+	encode_message_i(Src::Dis, id, &[p, 120, -400, 900])
 }
 
 /// one second of board output: 62 motion frames, key frames for a held D4, an L reply that the
@@ -171,7 +171,7 @@ async fn connect_like_the_app(rt: &Rt, board: Rc<dyn Transport>, layout: KeyLayo
 }
 
 fn frame(live: &mut LiveState, id: i32, pres: i32, vpres: i32, x: i32, y: i32, t: f64) {
-	live.apply(Src::DIS, id, &[pres, vpres, x, y], 4, t);
+	live.apply(Src::Dis, id, &[pres, vpres, x, y], 4, t);
 }
 
 /// Calls `get_load` every `every`, as the app's load poll does.
@@ -301,14 +301,14 @@ fn board_byte_pattern_headers_0x9f_and_0x84_l_reply_split_by_frames_64_byte_pack
 		let mut p = StreamParser::new(
 			Box::new(move |src, id, v, n| {
 				let (mo, ke) = c2.get();
-				if src == Src::ACCEL && n == 7 {
+				if src == Src::Accel && n == 7 {
 					assert_eq!(v[2], 1021);
 					c2.set((mo + 1, ke));
-				} else if src == Src::DIS && n == 4 && id == d {
+				} else if src == Src::Dis && n == 4 && id == d {
 					assert_eq!(v[3], 900);
 					c2.set((mo, ke + 1));
 				} else {
-					panic!("unexpected message {src} {id} {n}");
+					panic!("unexpected message {src:?} {id} {n}");
 				}
 			}),
 			Box::new(move |l| l2.borrow_mut().push(l)),
@@ -460,8 +460,8 @@ fn live_state_motion_frames_as_the_lsm6dsl_path_sends_them_1024_per_g_8192_is_50
 	let abs_g = (((ax * ax + ay * ay + az * az) as f64).sqrt()) / 16384.0;
 	let vals = [sh(ax / 4), sh(ay / 4), sh(az / 4), sh((abs_g * 32768.0 / 8.0).trunc() as i32), sh(gx), sh(gy), sh(gz)];
 	let live = Rc::new(RefCell::new(LiveState::new(Some(fixture_key_layout()))));
-	let bytes = encode_message_i(0x13, 8, &vals);
-	assert_eq!((bytes[0] >> 3) & 0x0f, Src::ACCEL as u8);
+	let bytes = encode_message_i(Src::Accel, 8, &vals);
+	assert_eq!((bytes[0] >> 3) & 0x0f, Src::Accel as u8);
 	let l = live.clone();
 	StreamParser::new(Box::new(move |src, id, v, n| l.borrow_mut().apply(src, id, v, n, 5.0)), Box::new(|_| {})).push(&bytes);
 	let m = live.borrow().motion;
@@ -478,7 +478,7 @@ fn live_state_motion_frames_as_the_lsm6dsl_path_sends_them_1024_per_g_8192_is_50
 #[test]
 fn live_state_transposition_as_the_board_reports_it_no_guess_from_the_octave_buttons() {
 	let mut live = LiveState::new(Some(fixture_key_layout()));
-	let ctl = |live: &mut LiveState, id: i32, v: i32| live.apply(Src::CONTROL, id, &[v], 1, 1.0);
+	let ctl = |live: &mut LiveState, id: i32, v: i32| live.apply(Src::Control, id, &[v], 1, 1.0);
 	ctl(&mut live, Idc::OCT_UP, 1);
 	ctl(&mut live, Idc::OCT_UP, 0);
 	assert_eq!(live.transpose, 0, "the buttons alone say nothing: the board reports it");

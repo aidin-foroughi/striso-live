@@ -58,11 +58,11 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		let ids = Rc::new(RefCell::new(BTreeSet::new()));
 		let (k, m, i) = (keys.clone(), motions.clone(), ids.clone());
 		c.set_on_stream(Some(Rc::new(move |src, id, _vals: &[i32], n| {
-			if src == Src::DIS && n == 4 {
+			if src == Src::Dis && n == 4 {
 				k.set(k.get() + 1);
 				i.borrow_mut().insert(id);
 			}
-			if src == Src::ACCEL && n == 7 {
+			if src == Src::Accel && n == 7 {
 				m.set(m.get() + 1);
 			}
 		})));
@@ -92,11 +92,11 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		assert_eq!(ps.name, spaced.name);
 
 		// a burst of writes to one parameter is coalesced; the last value wins
-		let p = ps.params.iter().find(|x| x.kind == Kind::CONTINUOUS && x.max > x.min).expect("a continuous parameter").clone();
+		let p = ps.params.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous parameter").clone();
 		for k in 0..=100 {
 			c.set_param(Target::VOICE, p.index, p.min + (p.max - p.min) * k as f64 / 200.0);
 		}
-		let fp = f.params.iter().find(|x| x.kind == Kind::CONTINUOUS && x.max > x.min).expect("a continuous fx parameter").clone();
+		let fp = f.params.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous fx parameter").clone();
 		let f_target = conform_value(&fp, fp.min + 0.75 * (fp.max - fp.min));
 		c.set_param(Target::FX, fp.index, f_target);
 		sleep(&rt, 80).await;

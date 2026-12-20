@@ -120,7 +120,7 @@ fn live_parameters_a_write_lands_an_undo_restores_it_exactly() {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
 		let before = c.get_params(Target::VOICE).await.unwrap().params;
-		let p = before.iter().find(|x| x.kind == Kind::CONTINUOUS && x.max > x.min).expect("a continuous parameter").clone();
+		let p = before.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous parameter").clone();
 		let target = conform_value(&p, p.min + 0.25 * (p.max - p.min));
 		c.set_param(Target::VOICE, p.index, target);
 		sleep(&rt, 80).await;
@@ -218,7 +218,7 @@ fn a_b_two_parameter_sets_swapped_over_the_console_come_back_exactly() {
 		let ps = c.get_params(Target::VOICE).await.unwrap().params;
 		let a: Vec<f64> = ps.iter().map(|p| p.value).collect();
 		let b2: Vec<f64> =
-			ps.iter().map(|p| if p.kind == Kind::CONTINUOUS { conform_value(p, p.min + 0.7 * (p.max - p.min)) } else { p.value }).collect();
+			ps.iter().map(|p| if p.kind == Kind::Continuous { conform_value(p, p.min + 0.7 * (p.max - p.min)) } else { p.value }).collect();
 		for _ in 0..2 {
 			for set in [&b2, &a] {
 				for (i, v) in set.iter().enumerate() {
@@ -248,8 +248,8 @@ fn the_binary_stream_injected_keys_and_the_boards_motion_arrive_as_stream_messag
 		b.inject_key(30, 0, 0, 0, 0);
 		sleep(&rt, 50).await;
 		let got = got.borrow();
-		assert!(got.contains(&(Src::DIS, 30)));
-		assert!(got.iter().filter(|m| m.0 == Src::ACCEL).count() > 2); // ~60 a second
+		assert!(got.contains(&(Src::Dis, 30)));
+		assert!(got.iter().filter(|m| m.0 == Src::Accel).count() > 2); // ~60 a second
 	});
 }
 

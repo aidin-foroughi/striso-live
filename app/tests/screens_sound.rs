@@ -15,7 +15,7 @@ fn on_board(s: &mut ui::Shot, t: i32, index: i32) -> f64 {
 }
 
 fn first_continuous(s: &ui::Shot, t: i32) -> Param {
-	s.ctl.params(t).into_iter().find(|p| p.kind == Kind::CONTINUOUS && p.max > p.min).expect("a continuous parameter")
+	s.ctl.params(t).into_iter().find(|p| p.kind == Kind::Continuous && p.max > p.min).expect("a continuous parameter")
 }
 
 #[test]

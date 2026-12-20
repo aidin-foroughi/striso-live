@@ -88,7 +88,7 @@ fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 	r.until("violin again", 5000, || ctl.st().voice_name == "bowed:violin" && !ctl.main_knobs().is_empty());
 
 	// a live parameter and its undo: the board has the value, then the old one again
-	let p = ctl.params(0).into_iter().find(|x| x.kind == Kind::CONTINUOUS).unwrap();
+	let p = ctl.params(0).into_iter().find(|x| x.kind == Kind::Continuous).unwrap();
 	let was = p.value;
 	let to = p.min + 0.3 * (p.max - p.min);
 	ctl.on_edit(0, &p.name, to, "begin", Some("Edit"), None);

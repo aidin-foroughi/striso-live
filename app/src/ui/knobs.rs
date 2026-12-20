@@ -70,7 +70,7 @@ impl Screen {
 	/// one wheel step (`dir` in steps, `fine`: a tenth of one), conformed
 	fn knob_step(&mut self, t: i32, name: &str, dir: f64, fine: bool, cx: &mut Context<Self>) {
 		let Some(p) = self.ctl.find_param(t, name) else { return };
-		let step = if p.kind == Kind::INTEGER { 1.0 } else { span(&p) / if fine { 1000.0 } else { 100.0 } };
+		let step = if p.kind == Kind::Integer { 1.0 } else { span(&p) / if fine { 1000.0 } else { 100.0 } };
 		self.knob_set(t, &p, p.value + dir * step, "wheel", cx);
 	}
 
@@ -139,7 +139,7 @@ impl Screen {
 				pretty_name(&p.name),
 				format_param(p, Some(p.min)),
 				format_param(p, Some(p.max)),
-				if p.kind == Kind::INTEGER { ", steps" } else { "" }
+				if p.kind == Kind::Integer { ", steps" } else { "" }
 			),
 		);
 		let (name, en_name) = (p.name.clone(), enable.map(|e| e.name.clone()));
@@ -198,8 +198,8 @@ impl Screen {
 			}))
 			.on_key_down(cx.listener(move |s: &mut Screen, e: &KeyDownEvent, _, cx| {
 				let Some(p) = s.ctl.find_param(t, &n3) else { return };
-				let unit = if p.kind == Kind::INTEGER { 1.0 } else { span(&p) / 100.0 };
-				let fine = if e.keystroke.modifiers.shift && p.kind != Kind::INTEGER { 0.1 } else { 1.0 };
+				let unit = if p.kind == Kind::Integer { 1.0 } else { span(&p) / 100.0 };
+				let fine = if e.keystroke.modifiers.shift && p.kind != Kind::Integer { 0.1 } else { 1.0 };
 				let v = match e.keystroke.key.as_str() {
 					"pageup" => p.value + unit * 10.0 * fine,
 					"pagedown" => p.value - unit * 10.0 * fine,
@@ -223,8 +223,8 @@ impl Screen {
 		let keys = Keys {
 			arrow: Some(Rc::new(move |s, dir, fine, _, cx| {
 				if let Some(p) = s.ctl.find_param(t, &n5) {
-					let unit = if p.kind == Kind::INTEGER { 1.0 } else { span(&p) / 100.0 };
-					let f = if fine && p.kind != Kind::INTEGER { 0.1 } else { 1.0 };
+					let unit = if p.kind == Kind::Integer { 1.0 } else { span(&p) / 100.0 };
+					let f = if fine && p.kind != Kind::Integer { 0.1 } else { 1.0 };
 					s.knob_set(t, &p, p.value + dir as f64 * unit * f, "key", cx);
 				}
 			})),

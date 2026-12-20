@@ -279,7 +279,7 @@ fn connect_with_no_board_a_problem_with_its_fix_no_session() {
 }
 
 fn first_continuous(r: &Rig) -> striso_proto::protocol::Param {
-	r.ctl.params(0).into_iter().find(|q| q.kind == Kind::CONTINUOUS).expect("a continuous parameter")
+	r.ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).expect("a continuous parameter")
 }
 
 #[test]

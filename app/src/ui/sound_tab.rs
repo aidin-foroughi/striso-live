@@ -391,7 +391,7 @@ impl Screen {
 		for (name, ps) in Self::param_groups(&params) {
 			let mut knobs = div().flex().flex_wrap().items_center().gap(px(theme::S));
 			for p in &ps {
-				knobs = knobs.child(if p.kind == Kind::ON_OFF {
+				knobs = knobs.child(if p.kind == Kind::OnOff {
 					self.toggle_ctl(0, p, true, window, cx)
 				} else {
 					self.knob(0, p, theme::KNOB, None, window, cx)
@@ -422,14 +422,14 @@ impl Screen {
 		}
 		let mut col = div().flex().flex_col();
 		for (name, ps) in Self::param_groups(&params) {
-			let switches: Vec<Param> = ps.iter().filter(|p| p.kind == Kind::ON_OFF).cloned().collect();
+			let switches: Vec<Param> = ps.iter().filter(|p| p.kind == Kind::OnOff).cloned().collect();
 			let mut label = div().flex().flex_wrap().items_center().gap(px(theme::S)).child(micro(&pretty_name(&name), theme::TEXT3));
 			for sw in &switches {
 				label = label.child(self.toggle_ctl(1, sw, switches.len() > 1, window, cx));
 			}
 			let enable = switches.first().cloned();
 			let mut knobs = div().flex().flex_wrap().gap(px(theme::S));
-			for p in ps.iter().filter(|p| p.kind != Kind::ON_OFF) {
+			for p in ps.iter().filter(|p| p.kind != Kind::OnOff) {
 				knobs = knobs.child(self.knob(1, p, theme::KNOB, enable.as_ref(), window, cx));
 			}
 			col = col.child(label).child(div().h(px(theme::S))).child(knobs).child(div().h(px(theme::L)));

@@ -106,7 +106,7 @@ pub fn morph_values(params: &[Param], corners: &[Option<Snapshot>], weights: &[f
 			any = true;
 		}
 		if ok && any {
-			let x = if p.kind == Kind::ON_OFF { if v >= 0.5 { 1.0 } else { 0.0 } } else { v };
+			let x = if p.kind == Kind::OnOff { if v >= 0.5 { 1.0 } else { 0.0 } } else { v };
 			out.push((p.clone(), conform_value(p, x)));
 		}
 	}
@@ -171,9 +171,9 @@ pub fn mutate_values(params: &[Param], amount: f64, random: &mut Random, locked:
 		}
 		let span = p.max - p.min;
 		let mut v = p.value;
-		if p.kind == Kind::CONTINUOUS {
+		if p.kind == Kind::Continuous {
 			v += gauss(random) * amount * span * 0.5;
-		} else if p.kind == Kind::INTEGER {
+		} else if p.kind == Kind::Integer {
 			if random.next_double() < amount {
 				v += if random.next_double() < 0.5 { -1.0 } else { 1.0 };
 			}
@@ -320,12 +320,12 @@ pub struct PresetParam {
 	pub value: f64,
 	pub min: f64,
 	pub max: f64,
-	pub kind: i32,
+	pub kind: Kind,
 }
 
 impl PresetParam {
 	pub fn to_json(&self) -> Value {
-		json!({"index": self.index, "name": self.name, "group": self.group, "value": self.value, "min": self.min, "max": self.max, "kind": self.kind})
+		json!({"index": self.index, "name": self.name, "group": self.group, "value": self.value, "min": self.min, "max": self.max, "kind": self.kind.code()})
 	}
 
 	/// None when the entry has no name or value.
@@ -337,7 +337,7 @@ impl PresetParam {
 			value: j.get("value")?.as_f64()?,
 			min: j.get("min").and_then(Value::as_f64).unwrap_or(0.0),
 			max: j.get("max").and_then(Value::as_f64).unwrap_or(1.0),
-			kind: j.get("kind").and_then(Value::as_f64).map_or(0, |x| x as i32),
+			kind: j.get("kind").and_then(Value::as_f64).and_then(|x| Kind::from_code(x as i32)).unwrap_or(Kind::Continuous),
 		})
 	}
 }
@@ -536,11 +536,11 @@ pub fn preset_to_c(preset: &Preset) -> String {
 // ---------------------------------------------------------------------------------------------
 // display
 
-pub fn format_value(min: f64, max: f64, kind: i32, v: f64) -> String {
-	if kind == Kind::ON_OFF {
+pub fn format_value(min: f64, max: f64, kind: Kind, v: f64) -> String {
+	if kind == Kind::OnOff {
 		return if v >= 0.5 { "on" } else { "off" }.into();
 	}
-	if kind == Kind::INTEGER {
+	if kind == Kind::Integer {
 		return format!("{}", v.round() as i64);
 	}
 	let (a, span) = (v.abs(), (max - min).abs());

@@ -48,9 +48,9 @@ fn main() {
 		let (keys, motion, other) = (Rc::new(Cell::new(0u64)), Rc::new(Cell::new(0u64)), Rc::new(Cell::new(0u64)));
 		let (k, m, o) = (keys.clone(), motion.clone(), other.clone());
 		c.set_on_stream(Some(Rc::new(move |src, _id, _v: &[i32], _n| {
-			let n = if src == Src::DIS {
+			let n = if src == Src::Dis {
 				&k
-			} else if src == Src::ACCEL {
+			} else if src == Src::Accel {
 				&m
 			} else {
 				&o

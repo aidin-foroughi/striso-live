@@ -151,11 +151,11 @@ impl LiveState {
 
 	/// Every stream message; `v` holds 14 bit ints (a reused array), `n` of them count. `now` in
 	/// milliseconds.
-	pub fn apply(&mut self, src: i32, id: i32, v: &[i32], n: usize, now: f64) {
+	pub fn apply(&mut self, src: Src, id: i32, v: &[i32], n: usize, now: f64) {
 		self.messages += 1;
 		self.rate_count += 1;
 		let fs = FULL_SCALE as f64;
-		if src == Src::DIS && n == 4 && id >= 0 && (id as usize) < self.pres.len() && v.len() >= 4 {
+		if src == Src::Dis && n == 4 && id >= 0 && (id as usize) < self.pres.len() && v.len() >= 4 {
 			let i = id as usize;
 			let r = v[0] as f64 / fs;
 			let vp = v[1] as f64 / fs;
@@ -191,7 +191,7 @@ impl LiveState {
 			self.vpres[i] = if on || was { vp as f32 } else { 0.0 };
 			self.x[i] = if on { (v[2] as f64 / fs) as f32 } else { 0.0 };
 			self.y[i] = if on { (v[3] as f64 / fs) as f32 } else { 0.0 };
-		} else if src == Src::CONTROL && n >= 1 && (0..16).contains(&id) && !v.is_empty() {
+		} else if src == Src::Control && n >= 1 && (0..16).contains(&id) && !v.is_empty() {
 			let i = id as usize;
 			let is_down = v[0] != 0;
 			let before = self.controls[i] == 1;
@@ -200,7 +200,7 @@ impl LiveState {
 			for f in &mut self.control_listeners {
 				f(id, is_down, before);
 			}
-		} else if src == Src::ACCEL && n == 7 && v.len() >= 7 {
+		} else if src == Src::Accel && n == 7 && v.len() >= 7 {
 			let a = ACC_PER_G as f64;
 			let g = GYRO_FULL as f64;
 			self.motion = Motion {
