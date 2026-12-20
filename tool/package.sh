@@ -33,7 +33,7 @@ out="$root/build/app"
 notices="$root/target/THIRD-PARTY-NOTICES.txt"
 [ -s "$notices" ] || { echo "package.sh: no $notices (tool/notices.sh makes it)" >&2; exit 1; }
 sign="$root/tool/sign.sh"
-"$sign" check
+"$sign" check >&2
 mkdir -p "$out" dist
 py="$(command -v python3 || command -v python)"
 # WiX 5.0.2 (MS-RL; WiX 6 and later carry the Open Source Maintenance Fee), the NuGet package pinned
@@ -71,7 +71,7 @@ windows-x64)
     cp "$(cygpath -u "$f")" "$b/"
   done
   cp README.md "$notices" "$b/"
-  "$sign" windows "$b/StrisoLive.exe" "$b/striso_audio.dll"
+  "$sign" windows "$b/StrisoLive.exe" "$b/striso_audio.dll" >&2
   z="dist/StrisoLive-$version-windows-x64.zip"
   rm -f "$z"
   "$py" -I -c 'import shutil, sys; shutil.make_archive(sys.argv[1][:-4], "zip", sys.argv[2], sys.argv[3])' "$root/$z" "$out" "Striso Live"
@@ -79,9 +79,9 @@ windows-x64)
   rm -f "$m"
   "$(wix)" build -nologo -arch x64 -d "Version=$version" -d "Bundle=$(cygpath -w "$b")" \
     -d "Icon=$(cygpath -w "$root/assets/icon/StrisoLive.ico")" -o "$(cygpath -w "$root/$m")" \
-    "$(cygpath -w "$root/tool/installer.wxs")"
+    "$(cygpath -w "$root/tool/installer.wxs")" >&2
   rm -f "${m%.msi}.wixpdb"
-  "$sign" windows "$m"
+  "$sign" windows "$m" >&2
   echo "$z"
   echo "$m"
   ;;
@@ -91,7 +91,7 @@ macos-universal)
   rm -rf "$b"
   mkdir -p "$b/Contents/MacOS" "$b/Contents/Frameworks" "$b/Contents/Resources"
   cp "$app" "$b/Contents/MacOS/Striso Live"
-  sh native/striso_audio/build_macos.sh "$b/Contents/Frameworks"
+  sh native/striso_audio/build_macos.sh "$b/Contents/Frameworks" >&2
   # the icon: every size iconutil wants, from the 1024 px one
   set_dir="$(mktemp -d)/StrisoLive.iconset"
   mkdir -p "$set_dir"
@@ -132,7 +132,7 @@ END
     case " $archs " in *" x86_64 "*) ;; *) bad=1 ;; esac
   done
   [ "$bad" = 0 ] || { echo "package.sh: not universal (arm64 + x86_64): see above" >&2; exit 1; }
-  "$sign" macos-bundle "$b" "$root/tool/StrisoLive.entitlements"
+  "$sign" macos-bundle "$b" "$root/tool/StrisoLive.entitlements" >&2
   # the disk image: the app and a link to /Applications (signed, notarized and stapled with
   # SIGNING=true, and the app stapled with it), then the zip of the app as it is now
   zip="dist/StrisoLive-$version-macos.zip"
@@ -150,8 +150,8 @@ END
   done
   rm -rf "$stage"
   hdiutil verify -quiet "$dmg"
-  "$sign" macos-file "$root/$dmg"
-  "$sign" notarize "$root/$dmg" "$b"
+  "$sign" macos-file "$root/$dmg" >&2
+  "$sign" notarize "$root/$dmg" "$b" >&2
   ditto -c -k --sequesterRsrc --keepParent "$b" "$zip"
   echo "$zip"
   echo "$dmg"

@@ -153,12 +153,11 @@ mac_job() { # <job> <script>
   GIT_SSH_COMMAND="$ssh_cmd" git push --quiet --force "$mac:ci-work/$name.git" "$commit:refs/heads/ci/$1" '+refs/tags/*:refs/tags/*'
   # the token is the line after `read`, on stdin: never on a command line or in a file
   # shellcheck disable=SC2087 # expanded here on purpose (names, versions), the rest quoted for the Mac
+  # (each `read` takes the line after its own: the token after the first, then the credentials)
   {
-    cat << 'EOF'
-IFS= read -r GH_TOKEN
-while IFS= read -r l && [ "$l" != __end__ ]; do export "${l?}"; done
-EOF
+    echo 'IFS= read -r GH_TOKEN'
     echo "$token"
+    echo 'while IFS= read -r l && [ "$l" != __end__ ]; do export "${l?}"; done'
     sign_lines "$1"
     echo __end__
     cat << EOF
