@@ -92,7 +92,7 @@ ci_job app-windows windows signed app-windows bash ci/app.sh &
 ci_job virtual-windows windows bash ci/virtual.sh &
 ci_job release-windows windows signed release-windows bash ci/release_build.sh &
 ci_job app-macos mac ci/app.sh &
-ci_job app-linux here linux_job ci/app.sh 0-3 &
+ci_job app-linux linux linux_job ci/app.sh 0-3 &
 ci_job virtual-macos mac ci/virtual.sh &
 ci_job release-macos mac ci/release_build.sh &
 wait

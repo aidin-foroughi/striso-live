@@ -41,6 +41,7 @@ macos)
   ;;
 *)
   need cmake ninja clang git python3 cargo rustup pkg-config curl
+  common_check # (once, on Linux: the ci/ files shared with the other repositories, ioquay's)
   platform=linux-x64
   audio_lib="$root/build/striso_audio/libstriso_audio.so"
   exe="build/app/striso-live/StrisoLive"
