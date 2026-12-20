@@ -201,7 +201,7 @@ fn cli_the_options() {
 	let a = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
 	let o = cli::parse_args(&a("all --sim --n 20 --seconds 3 --minutes 0.05 --out-seconds 0.5 --json r.json")).unwrap();
 	assert_eq!(
-		(o.command.as_str(), o.sim, o.n, o.seconds, o.minutes, o.out_seconds, o.json.as_deref()),
+		(o.command.name(), o.sim, o.n, o.seconds, o.minutes, o.out_seconds, o.json.as_deref()),
 		("all", true, 20, 3.0, 0.05, Some(0.5), Some("r.json"))
 	);
 	assert_eq!(cli::parse_args(&a("through --period auto --targets 72,96")).unwrap().period, Some(0));

@@ -35,14 +35,14 @@ use striso_proto::rt::Rt;
 
 use crate::bench::{BenchEnv, run_out, run_through, run_usb_in};
 use crate::console::{BoardConsole, SimConsole, UsbConsole};
-use crate::report::{SCHEMA_ID, TIME_FORMAT, checks_of, validate_report};
+use crate::report::{Check, SCHEMA_ID, TIME_FORMAT, checks_of, validate_report};
 use crate::sim::sim_usb_in;
 use crate::system::{audio_driver_of, console_driver_of, midi_inputs, striso_pnp};
 use crate::timing::clock_offset;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-	pub command: String,
+	pub command: Command,
 	pub sim: bool,
 	pub keep_app: bool,
 	pub quiet: bool,
@@ -61,7 +61,7 @@ pub struct Options {
 impl Default for Options {
 	fn default() -> Self {
 		Self {
-			command: String::new(),
+			command: Command::All,
 			sim: false,
 			keep_app: false,
 			quiet: false,
@@ -79,10 +79,70 @@ impl Default for Options {
 	}
 }
 
-pub const COMMANDS: [&str; 7] = ["usb-in", "out", "through", "soak", "targets", "stats", "all"];
+/// A measurement, in the order `all` runs them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+	Stats,
+	UsbIn,
+	Out,
+	Through,
+	Targets,
+	Soak,
+}
+
+impl Step {
+	pub const ALL: [Step; 6] = [Step::Stats, Step::UsbIn, Step::Out, Step::Through, Step::Targets, Step::Soak];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Step::Stats => "stats",
+			Step::UsbIn => "usb-in",
+			Step::Out => "out",
+			Step::Through => "through",
+			Step::Targets => "targets",
+			Step::Soak => "soak",
+		}
+	}
+
+	/// It plays through the board's ring (and may leave its target changed).
+	fn sets_board_target(self) -> bool {
+		matches!(self, Step::Through | Step::Targets | Step::Soak)
+	}
+}
+
+/// The command: one step, or all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+	One(Step),
+	All,
+}
+
+impl Command {
+	pub fn parse(s: &str) -> Option<Command> {
+		if s == "all" {
+			return Some(Command::All);
+		}
+		Step::ALL.into_iter().find(|t| t.name() == s).map(Command::One)
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Command::One(s) => s.name(),
+			Command::All => "all",
+		}
+	}
+
+	pub fn steps(self) -> Vec<Step> {
+		match self {
+			Command::One(s) => vec![s],
+			Command::All => Step::ALL.to_vec(),
+		}
+	}
+}
 
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
 	let mut o = Options::default();
+	let mut command = None;
 	let mut i = 0;
 	while i < args.len() {
 		let a = args[i].as_str();
@@ -113,22 +173,19 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
 					.map(|t| t.trim().parse::<i64>().map_err(|_| format!("--targets: not a number: {t}")))
 					.collect::<Result<_, _>>()?;
 			}
-			_ => {
-				if a.starts_with("--") {
-					return Err(format!("unknown option {a}"));
-				}
-				if !o.command.is_empty() {
-					return Err(format!("one command at a time ({a})"));
-				}
-				o.command = a.to_string();
-			}
+			_ if a.starts_with("--") => return Err(format!("unknown option {a}")),
+			_ if command.is_some() => return Err(format!("one command at a time ({a})")),
+			_ => command = Some(Command::parse(a).ok_or_else(commands_help)?),
 		}
 		i += 1;
 	}
-	if !COMMANDS.contains(&o.command.as_str()) {
-		return Err(format!("command: {}", COMMANDS.join(" | ")));
-	}
+	o.command = command.ok_or_else(commands_help)?;
 	Ok(o)
+}
+
+fn commands_help() -> String {
+	let names: Vec<&str> = Step::ALL.iter().map(|s| s.name()).chain(["all"]).collect();
+	format!("command: {}", names.join(" | "))
 }
 
 /// The repository root (crates/striso-bench/../..), for a development build of the library.
@@ -175,6 +232,139 @@ fn hostname() -> String {
 	std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default()
 }
 
+/// The Through PC settings the bench plays with: the user's (the null backend's input for --sim),
+/// with the command line's overrides.
+fn through_prefs(o: &Options) -> AudioPrefs {
+	let mut p = if o.sim {
+		// the null backend has no Striso: its input stands in
+		AudioPrefs { input: Some("NULL Capture Device".into()), exclusive: false, exclusive_output: false, ..AudioPrefs::default() }
+	} else {
+		user_prefs()
+	};
+	if let Some(e) = o.excl_in {
+		p.exclusive = e;
+	}
+	if let Some(e) = o.excl_out {
+		p.exclusive_output = e;
+	}
+	if let Some(period) = o.period {
+		p.period = period;
+	}
+	p
+}
+
+fn prefs_note(o: &Options, p: &AudioPrefs) -> String {
+	let overridden = o.excl_in.is_some() || o.excl_out.is_some() || o.period.is_some();
+	let from = if o.sim {
+		""
+	} else if overridden {
+		" (settings.json, overridden on the command line)"
+	} else {
+		" (settings.json)"
+	};
+	format!(
+		"Through PC settings: input {}, output {}, buffer {}{from}",
+		if p.exclusive { "exclusive" } else { "shared" },
+		if p.exclusive_output { "exclusive" } else { "shared" },
+		if p.is_auto() { "Auto".to_string() } else { p.period.to_string() }
+	)
+}
+
+/// The board's console: the simulated one for --sim; else the Striso's (Striso Live closed first,
+/// unless --keep-app), when the command needs it.
+async fn open_board(
+	rt: &Rt,
+	o: &Options,
+	audio: &Rc<NativeAudioBackend>,
+	log: &dyn Fn(&str),
+	notes: &mut Vec<String>,
+) -> Option<Rc<dyn BoardConsole>> {
+	if o.sim {
+		let a = audio.clone();
+		return Some(Rc::new(SimConsole::new(Box::new(move || a.clock_us()))));
+	}
+	if o.command == Command::One(Step::Out) {
+		return None;
+	}
+	if !o.keep_app && close_striso_live() {
+		notes.push("closed Striso Live (it held the board's console)".into());
+	}
+	let a = audio.clone();
+	let (off, unc) = clock_offset(|| striso_usb::now_micros() as i64, || a.clock_us(), 64);
+	log(&format!("clock offset (audio - USB) {off} us +-{unc}"));
+	let board =
+		UsbConsole::open(rt, off, Duration::from_secs(45), Duration::from_secs(3), log).await.map(|c| Rc::new(c) as Rc<dyn BoardConsole>);
+	if board.is_none() {
+		notes.push("no board console: the Striso is not connected, or another program holds it".into());
+	}
+	board
+}
+
+/// The stats step: the board's StcU, the USB functions and their drivers, the MIDI port.
+async fn stats(env: &BenchEnv, version: &Option<String>) -> Result<Value, String> {
+	let (audio, sim) = (&env.audio, env.sim);
+	let s = match &env.board {
+		Some(b) => b.usb_stats().await,
+		None => None,
+	};
+	let pnp = striso_pnp();
+	let midi = midi_inputs();
+	if !audio.init() {
+		return Err("the audio system did not start".to_string());
+	}
+	let g = audio.status().devices_gen;
+	audio.request_devices();
+	let t = Instant::now();
+	while audio.status().devices_gen == g && t.elapsed() < Duration::from_secs(5) {
+		env.rt.sleep(Duration::from_millis(20)).await;
+	}
+	let ins = audio.devices(true);
+	let striso = pick_input(&ins, None).cloned();
+	audio.shutdown();
+	Ok(json!({
+		"board": match &s {
+			None => json!({"available": false}),
+			Some(s) => json!({"lines": s.lines, "underruns": s.underruns, "host_skipped": s.host_skipped, "ring_target": s.ring_target, "streaming": s.streaming, "uac": s.uac}),
+		},
+		"firmware": version,
+		"pnp": pnp,
+		"audio_driver": if sim { Some("usbaudio2".to_string()) } else { audio_driver_of(&pnp) },
+		"console_driver": if sim { Some("WINUSB".to_string()) } else { console_driver_of(&pnp) },
+		"midi_inputs": midi,
+		"midi_port": if sim { Some("Striso".to_string()) } else { midi.iter().find(|m| m.to_lowercase().contains("striso")).cloned() },
+		"audio_input": if sim { Some("sim".to_string()) } else { striso.as_ref().map(|d| d.name.clone()) },
+		"audio_input_by_usb_ids": striso.map(|d| d.is_striso),
+	}))
+}
+
+/// One step's results, each under its name in the report (usb-in has one per mode; a soak of 0
+/// minutes none).
+async fn run_step(step: Step, env: &BenchEnv, o: &Options, version: &Option<String>) -> Vec<(String, Result<Value, String>)> {
+	let one = |name: &str, r| vec![(name.to_string(), r)];
+	(env.log)(&format!("-- {}", step.name()));
+	match step {
+		Step::Stats => one("stats", stats(env, version).await),
+		Step::UsbIn => {
+			let mut out = Vec::new();
+			// shared mode is Windows' alone (the simulation has both)
+			for excl in [true, false].into_iter().filter(|&e| e || cfg!(windows) || o.sim) {
+				let name = format!("usb_in_{}", if excl { "exclusive" } else { "shared" });
+				let r = if o.sim { sim_usb_in(o.n, excl) } else { run_usb_in(env, excl, o.n).await };
+				out.push((name, Ok(r)));
+			}
+			out
+		}
+		Step::Out => one("out", run_out(env, &[true, false], &[128, 256, 0], o.out_seconds.unwrap_or(if o.sim { 1.0 } else { 3.0 })).await),
+		Step::Through => one("through", run_through(env, o.seconds, 1.0, None, "through").await),
+		Step::Targets => {
+			let seconds = if o.command == Command::All { 20.0 } else { o.seconds };
+			one("targets", run_through(env, seconds, 0.0, Some(&o.targets), "targets").await)
+		}
+		Step::Soak if o.minutes > 0.0 => one("soak", run_through(env, o.minutes * 60.0, 10.0, None, "soak").await),
+		Step::Soak => Vec::new(),
+	}
+}
+
 /// The bench: parses `args`, runs the command, prints the report (its last line on stdout) and
 /// returns the exit code.
 pub async fn run_cli(rt: Rt, args: Vec<String>) -> i32 {
@@ -193,7 +383,6 @@ pub async fn run_cli(rt: Rt, args: Vec<String>) -> i32 {
 	});
 	let started = Local::now();
 	let t0 = Instant::now();
-	let mut notes: Vec<String> = Vec::new();
 	let lib = o.lib.clone().or_else(default_audio_lib);
 	let audio = match NativeAudioBackend::try_load(lib.as_deref(), if o.sim { BACKEND_NULL } else { BACKEND_SYSTEM }) {
 		Ok(a) => Rc::new(a),
@@ -204,188 +393,48 @@ pub async fn run_cli(rt: Rt, args: Vec<String>) -> i32 {
 			return 2;
 		}
 	};
-	// the null backend has no Striso: its input stands in
-	let prefs = if o.sim {
-		AudioPrefs { input: Some("NULL Capture Device".into()), exclusive: false, exclusive_output: false, ..AudioPrefs::default() }
-	} else {
-		user_prefs()
+	let mut notes: Vec<String> = Vec::new();
+	let board = open_board(&rt, &o, &audio, &*log, &mut notes).await;
+	let version = match &board {
+		Some(b) => b.version().await,
+		None => None,
 	};
-	let mut prefs1 = prefs;
-	if let Some(e) = o.excl_in {
-		prefs1.exclusive = e;
-	}
-	if let Some(e) = o.excl_out {
-		prefs1.exclusive_output = e;
-	}
-	if let Some(p) = o.period {
-		prefs1.period = p;
-	}
-	let mut board: Option<Rc<dyn BoardConsole>> = None;
-	let mut version = None;
-	let needs_board = o.command != "out";
-	if o.sim {
-		let a = audio.clone();
-		board = Some(Rc::new(SimConsole::new(Box::new(move || a.clock_us()))));
-	} else if needs_board {
-		if !o.keep_app && close_striso_live() {
-			notes.push("closed Striso Live (it held the board's console)".into());
-		}
-		let a = audio.clone();
-		let (off, unc) = clock_offset(|| striso_usb::now_micros() as i64, || a.clock_us(), 64);
-		log(&format!("clock offset (audio - USB) {off} us +-{unc}"));
-		board = UsbConsole::open(&rt, off, Duration::from_secs(45), Duration::from_secs(3), &*log)
-			.await
-			.map(|c| Rc::new(c) as Rc<dyn BoardConsole>);
-		if board.is_none() {
-			notes.push("no board console: the Striso is not connected, or another program holds it".into());
-		}
-	}
-	if let Some(b) = &board {
-		version = b.version().await;
-	}
-	let env = BenchEnv { audio: audio.clone(), board: board.clone(), sim: o.sim, prefs: prefs1.clone(), log: log.clone(), rt: rt.clone() };
-	let overridden = o.excl_in.is_some() || o.excl_out.is_some() || o.period.is_some();
-	let from = if o.sim {
-		""
-	} else if overridden {
-		" (settings.json, overridden on the command line)"
-	} else {
-		" (settings.json)"
-	};
-	notes.push(format!(
-		"Through PC settings: input {}, output {}, buffer {}{from}",
-		if prefs1.exclusive { "exclusive" } else { "shared" },
-		if prefs1.exclusive_output { "exclusive" } else { "shared" },
-		if prefs1.is_auto() { "Auto".to_string() } else { prefs1.period.to_string() }
-	));
+	let prefs = through_prefs(&o);
+	notes.push(prefs_note(&o, &prefs));
+	let env = BenchEnv { audio: audio.clone(), board: board.clone(), sim: o.sim, prefs, log: log.clone(), rt: rt.clone() };
+
+	let steps = o.command.steps();
 	let mut results = Map::new();
-	let mut touched_target = false;
-	let cmd = o.command.as_str();
-	let all = cmd == "all";
-
-	// a step's result, or its error (noted)
-	let mut put = |name: &str, r: Result<Value, String>, results: &mut Map<String, Value>| match r {
-		Ok(v) => {
-			results.insert(name.into(), v);
+	for &step in &steps {
+		for (name, r) in run_step(step, &env, &o, &version).await {
+			let v = r.unwrap_or_else(|e| {
+				log(&format!("{name}: {e}"));
+				notes.push(format!("{name} failed: {e}"));
+				json!({"error": e})
+			});
+			results.insert(name, v);
 		}
-		Err(e) => {
-			log(&format!("{name}: {e}"));
-			notes.push(format!("{name} failed: {e}"));
-			results.insert(name.into(), json!({"error": e}));
-		}
-	};
-
-	if cmd == "stats" || all {
-		log("-- stats");
-		let r = async {
-			let s = match &board {
-				Some(b) => b.usb_stats().await,
-				None => None,
-			};
-			let pnp = striso_pnp();
-			let midi = midi_inputs();
-			if !audio.init() {
-				return Err("the audio system did not start".to_string());
-			}
-			let g = audio.status().devices_gen;
-			audio.request_devices();
-			let t = Instant::now();
-			while audio.status().devices_gen == g && t.elapsed() < Duration::from_secs(5) {
-				rt.sleep(Duration::from_millis(20)).await;
-			}
-			let ins = audio.devices(true);
-			let striso = pick_input(&ins, None).cloned();
-			audio.shutdown();
-			Ok(json!({
-				"board": match &s {
-					None => json!({"available": false}),
-					Some(s) => json!({"lines": s.lines, "underruns": s.underruns, "host_skipped": s.host_skipped, "ring_target": s.ring_target, "streaming": s.streaming, "uac": s.uac}),
-				},
-				"firmware": version,
-				"pnp": pnp,
-				"audio_driver": if o.sim { Some("usbaudio2".to_string()) } else { audio_driver_of(&pnp) },
-				"console_driver": if o.sim { Some("WINUSB".to_string()) } else { console_driver_of(&pnp) },
-				"midi_inputs": midi,
-				"midi_port": if o.sim { Some("Striso".to_string()) } else { midi.iter().find(|m| m.to_lowercase().contains("striso")).cloned() },
-				"audio_input": if o.sim { Some("sim".to_string()) } else { striso.as_ref().map(|d| d.name.clone()) },
-				"audio_input_by_usb_ids": striso.map(|d| d.is_striso),
-			}))
-		}
-		.await;
-		put("stats", r, &mut results);
-	}
-	if cmd == "usb-in" || all {
-		for excl in [true, false] {
-			if !excl && !cfg!(windows) && !o.sim {
-				continue;
-			}
-			let name = format!("usb_in_{}", if excl { "exclusive" } else { "shared" });
-			log(&format!("-- {name}"));
-			let r = if o.sim { sim_usb_in(o.n, excl) } else { run_usb_in(&env, excl, o.n).await };
-			put(&name, Ok(r), &mut results);
-		}
-	}
-	if cmd == "out" || all {
-		log("-- out");
-		let r = run_out(&env, &[true, false], &[128, 256, 0], o.out_seconds.unwrap_or(if o.sim { 1.0 } else { 3.0 })).await;
-		put("out", r, &mut results);
-	}
-	if cmd == "through" || all {
-		log("-- through");
-		let r = run_through(&env, o.seconds, 1.0, None, "through").await;
-		put("through", r, &mut results);
-	}
-	if cmd == "targets" || all {
-		touched_target = true;
-		log("-- targets");
-		let r = run_through(&env, if all { 20.0 } else { o.seconds }, 0.0, Some(&o.targets), "targets").await;
-		put("targets", r, &mut results);
-	}
-	if (cmd == "soak" || all) && o.minutes > 0.0 {
-		log("-- soak");
-		let r = run_through(&env, o.minutes * 60.0, 10.0, None, "soak").await;
-		put("soak", r, &mut results);
-	}
-	drop(put);
-	if cmd == "through" || cmd == "soak" {
-		touched_target = true;
 	}
 	if let Some(b) = &board {
-		if touched_target || all {
+		if steps.iter().any(|s| s.sets_board_target()) {
 			let t = b.set_target(96).await;
 			notes.push(format!("board ring target left at {} frames (the default 96)", t.map_or("?".to_string(), |t| t.to_string())));
 		}
 		b.close().await;
 	}
+
 	let results = Value::Object(results);
 	let checks = checks_of(&results, o.sim);
-	let errors = results.as_object().is_some_and(|m| m.values().any(|v| v.get("error").is_some()));
-	let mut report = json!({
-		"schema": SCHEMA_ID,
-		"command": cmd,
-		"started": started.format(TIME_FORMAT).to_string(),
-		"duration_s": t0.elapsed().as_millis() as f64 / 1000.0,
-		"host": {
-			"os": std::env::consts::OS,
-			"arch": std::env::consts::ARCH,
-			"runtime": format!("striso-bench {} (Rust)", env!("CARGO_PKG_VERSION")),
-			"audio": audio.description(),
-			"sim": o.sim,
-			"hostname": hostname(),
-		},
-		"board": board.as_ref().map(|b| json!({"console": b.label(), "version": version})),
-		"results": results,
-		"checks": checks.iter().map(|c| c.to_json()).collect::<Vec<_>>(),
-		"ok": checks.iter().all(|c| c.ok) && !errors,
-		"notes": notes,
+	let host = json!({
+		"os": std::env::consts::OS,
+		"arch": std::env::consts::ARCH,
+		"runtime": format!("striso-bench {} (Rust)", env!("CARGO_PKG_VERSION")),
+		"audio": audio.description(),
+		"sim": o.sim,
+		"hostname": hostname(),
 	});
-	let problems = validate_report(&report);
-	if !problems.is_empty() {
-		if let Some(Value::Array(n)) = report.get_mut("notes") {
-			n.push(json!(format!("report schema problems: {}", problems.join("; "))));
-		}
-		report["ok"] = json!(false);
-	}
+	let board = board.as_ref().map(|b| json!({"console": b.label(), "version": version}));
+	let report = report_of(&o, started, t0.elapsed(), host, board, results, &checks, notes);
 	if let Some(path) = &o.json {
 		if let Some(d) = Path::new(path).parent() {
 			let _ = std::fs::create_dir_all(d);
@@ -397,4 +446,38 @@ pub async fn run_cli(rt: Rt, args: Vec<String>) -> i32 {
 	}
 	println!("{}", serde_json::to_string(&report).unwrap_or_default());
 	if report["ok"] == json!(true) { 0 } else { 1 }
+}
+
+/// The report (report.rs' schema): ok when every check passed and no step failed; a report that
+/// does not meet the schema is not ok, and says why in its notes.
+fn report_of(
+	o: &Options,
+	started: chrono::DateTime<Local>,
+	took: Duration,
+	host: Value,
+	board: Option<Value>,
+	results: Value,
+	checks: &[Check],
+	mut notes: Vec<String>,
+) -> Value {
+	let errors = results.as_object().is_some_and(|m| m.values().any(|v| v.get("error").is_some()));
+	let mut report = json!({
+		"schema": SCHEMA_ID,
+		"command": o.command.name(),
+		"started": started.format(TIME_FORMAT).to_string(),
+		"duration_s": took.as_millis() as f64 / 1000.0,
+		"host": host,
+		"board": board,
+		"results": results,
+		"checks": checks.iter().map(|c| c.to_json()).collect::<Vec<_>>(),
+		"ok": checks.iter().all(|c| c.ok) && !errors,
+		"notes": notes,
+	});
+	let problems = validate_report(&report);
+	if !problems.is_empty() {
+		notes.push(format!("report schema problems: {}", problems.join("; ")));
+		report["notes"] = json!(notes);
+		report["ok"] = json!(false);
+	}
+	report
 }
