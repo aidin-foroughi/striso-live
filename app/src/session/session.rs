@@ -134,6 +134,30 @@ pub struct Session {
 	_subs: Vec<Subscription>,
 }
 
+/// One connect: its mode, whether it is quiet (a reconnect: a missing or busy board waits
+/// instead of failing), the reboot it comes back from, and its generation (a newer connect or a
+/// teardown makes it stale).
+struct Attempt {
+	mode: Mode,
+	quiet: bool,
+	reboot: Option<String>,
+	generation: u64,
+}
+
+/// Why a connect did not go live.
+enum NotLive {
+	/// Nothing more to do: the attempt is stale, or the machine has moved on (lost, waiting).
+	Quietly,
+	/// It failed (a reboot's connect goes back to the reboot instead).
+	Failed(FailEv),
+}
+
+impl NotLive {
+	fn fail(kind: FailKind, message: impl Into<String>) -> Self {
+		NotLive::Failed(FailEv::new(kind, message))
+	}
+}
+
 impl Session {
 	pub fn new(
 		rt: Rt,
@@ -402,28 +426,42 @@ impl Session {
 		if s.live() && s.mode() == Some(m) {
 			return true;
 		}
-		if s.live() || matches!(&s, SessionState::Rebooting { mode, .. } if *mode != m) {
+		let Some(a) = self.start_attempt(m, quiet, &s).await else { return false };
+		let live = match self.open_board(&a).await {
+			Ok(b) => self.bring_live(&a, b).await,
+			Err(e) => Err(e),
+		};
+		match live {
+			Ok(()) => true,
+			Err(NotLive::Quietly) => false,
+			Err(NotLive::Failed(f)) => match a.reboot {
+				// a reboot's connect that does not get the board yet stays in the reboot (comeBack
+				// tries again)
+				Some(why) => {
+					self.machine.on(SessionEvent::Reboot(why));
+					false
+				}
+				None => self.fail(f),
+			},
+		}
+	}
+
+	/// The connect's start: another mode ended, the machine in Connecting, a new generation. None
+	/// when the machine refuses it.
+	async fn start_attempt(&self, mode: Mode, quiet: bool, s: &SessionState) -> Option<Attempt> {
+		if s.live() || matches!(s, SessionState::Rebooting { mode: r, .. } if *r != mode) {
 			self.disconnect(IdleWhy::ModeSwitch).await;
 		}
 		if !quiet {
 			self.inner.borrow_mut().busy_until = None;
 		}
-		let reboot = match &s {
+		let reboot = match s {
 			SessionState::Rebooting { why, .. } => Some(why.clone()),
 			_ => None,
 		};
-		if !self.machine.on(SessionEvent::Connect { mode: m, quiet }).accepted {
-			return false;
+		if !self.machine.on(SessionEvent::Connect { mode, quiet }).accepted {
+			return None;
 		}
-		// a reboot's connect that does not get the board yet stays in the reboot (comeBack tries again)
-		let fail = |f: FailEv| -> bool {
-			if let Some(r) = &reboot {
-				self.machine.on(SessionEvent::Reboot(r.clone()));
-				return false;
-			}
-			self.fail(f)
-		};
-
 		self.cancel_due();
 		if let Some(h) = self.host() {
 			h.clear_banner();
@@ -433,57 +471,69 @@ impl Session {
 			i.generation += 1;
 			i.generation
 		};
+		Some(Attempt { mode, quiet, reboot, generation })
+	}
 
-		// the board
-		let b: Rc<dyn Board> = if m == Mode::Striso {
-			let Some(usb) = self.usb.clone() else {
-				return fail(FailEv::new(FailKind::NoUsb, "USB is switched off in this run (--no-usb). Play the virtual Striso instead."));
-			};
-			self.machine.on(SessionEvent::Step("looking for the Striso".into()));
-			let p = self.probe().await;
-			if !self.is_current(generation) {
-				return false;
-			}
-			self.inner.borrow_mut().last_present = Some(p);
-			if !p {
-				if quiet && reboot.is_none() {
-					self.machine.on(SessionEvent::Lost { unplugged: true, note: None });
-					return false;
-				}
-				return fail(FailEv::new(FailKind::NotFound, "No Striso on USB."));
-			}
-			Rc::new(StrisoBoard::new(&self.rt, usb.transport()))
-		} else {
-			let Some(v) = self.virtual_rt.clone() else {
-				return fail(FailEv::new(FailKind::Library, "The virtual Striso is not available in this run."));
-			};
-			self.machine.on(SessionEvent::Step("starting the virtual Striso".into()));
-			let b = match v.open().await {
-				Ok(b) => b,
-				Err(e) => return fail(FailEv::new(FailKind::Library, e.0)),
-			};
-			if !self.is_current(generation) {
-				v.stop().await;
-				return false;
-			}
-			b
+	/// The mode's board, its console open.
+	async fn open_board(&self, a: &Attempt) -> Result<Rc<dyn Board>, NotLive> {
+		let b = match a.mode {
+			Mode::Striso => self.find_striso(a).await?,
+			Mode::Virtual => self.start_virtual(a).await?,
 		};
+		self.open_console(a, &b).await?;
+		Ok(b)
+	}
 
-		// the console
+	async fn find_striso(&self, a: &Attempt) -> Result<Rc<dyn Board>, NotLive> {
+		let Some(usb) = self.usb.clone() else {
+			return Err(NotLive::fail(FailKind::NoUsb, "USB is switched off in this run (--no-usb). Play the virtual Striso instead."));
+		};
+		self.machine.on(SessionEvent::Step("looking for the Striso".into()));
+		let present = self.probe().await;
+		if !self.is_current(a.generation) {
+			return Err(NotLive::Quietly);
+		}
+		self.inner.borrow_mut().last_present = Some(present);
+		if !present {
+			if a.quiet && a.reboot.is_none() {
+				self.machine.on(SessionEvent::Lost { unplugged: true, note: None });
+				return Err(NotLive::Quietly);
+			}
+			return Err(NotLive::fail(FailKind::NotFound, "No Striso on USB."));
+		}
+		Ok(Rc::new(StrisoBoard::new(&self.rt, usb.transport())))
+	}
+
+	async fn start_virtual(&self, a: &Attempt) -> Result<Rc<dyn Board>, NotLive> {
+		let Some(v) = self.virtual_rt.clone() else {
+			return Err(NotLive::fail(FailKind::Library, "The virtual Striso is not available in this run."));
+		};
+		self.machine.on(SessionEvent::Step("starting the virtual Striso".into()));
+		let b = v.open().await.map_err(|e| NotLive::fail(FailKind::Library, e.0))?;
+		if !self.is_current(a.generation) {
+			v.stop().await;
+			return Err(NotLive::Quietly);
+		}
+		Ok(b)
+	}
+
+	/// Opens the board's console. A busy board on a quiet connect is tried again later (Waiting),
+	/// while the busy window lasts.
+	async fn open_console(&self, a: &Attempt, b: &Rc<dyn Board>) -> Result<(), NotLive> {
 		self.machine.on(SessionEvent::Step("opening".into()));
 		if let Err(e) = b.open().await {
-			if !self.is_current(generation) {
-				return false;
+			if !self.is_current(a.generation) {
+				return Err(NotLive::Quietly);
 			}
 			let busy = matches!(e.code, UsbErrorCode::Busy | UsbErrorCode::Denied);
-			if busy && reboot.is_some() {
-				return fail(FailEv::new(FailKind::Busy, e.message));
+			if busy && a.reboot.is_some() {
+				return Err(NotLive::fail(FailKind::Busy, e.message));
 			}
 			let busy_until = self.inner.borrow().busy_until;
-			if busy && quiet && busy_until.is_some_and(|u| self.rt.now() + BUSY_RETRY < u) {
+			if busy && a.quiet && busy_until.is_some_and(|u| self.rt.now() + BUSY_RETRY < u) {
 				self.note(&format!("board busy: {e}"), false);
 				self.wait("Board busy (being updated?)", BUSY_RETRY);
-				return false;
+				return Err(NotLive::Quietly);
 			}
 			self.inner.borrow_mut().busy_until = None;
 			let kind = if busy {
@@ -493,21 +543,24 @@ impl Session {
 			} else {
 				FailKind::Other
 			};
-			if reboot.is_some() {
-				return fail(FailEv::new(kind, e.message));
-			}
-			if m == Mode::Virtual
+			if a.reboot.is_none()
+				&& a.mode == Mode::Virtual
 				&& let Some(v) = &self.virtual_rt
 			{
 				v.stop().await;
 			}
-			return self.fail(FailEv::new(kind, e.message));
+			return Err(NotLive::fail(kind, e.message));
 		}
 		self.inner.borrow_mut().busy_until = None;
-		if !self.is_current(generation) {
+		if !self.is_current(a.generation) {
 			b.close().await;
-			return false;
+			return Err(NotLive::Quietly);
 		}
+		Ok(())
+	}
+
+	/// The open board becomes the session's: watched for its loss, read by the host, then live.
+	async fn bring_live(&self, a: &Attempt, b: Rc<dyn Board>) -> Result<(), NotLive> {
 		self.inner.borrow_mut().board = Some(b.clone());
 		self.resources.up(Res::CONSOLE, &b.label());
 		{
@@ -522,6 +575,7 @@ impl Session {
 		}
 
 		self.machine.on(SessionEvent::Step("reading the board".into()));
+		let generation = a.generation;
 		let f = match self.host() {
 			None => None,
 			Some(h) => {
@@ -535,24 +589,24 @@ impl Session {
 			}
 		};
 		if !self.is_current(generation) || !self.board().is_some_and(|x| Rc::ptr_eq(&x, &b)) {
-			return false;
+			return Err(NotLive::Quietly);
 		}
 		if f.is_some() || !b.client().is_open() {
 			self.end().await;
-			return fail(f.unwrap_or_else(|| FailEv::new(FailKind::Other, "The board went away while connecting.")));
+			return Err(NotLive::Failed(f.unwrap_or_else(|| FailEv::new(FailKind::Other, "The board went away while connecting."))));
 		}
 		if !self.machine.on(SessionEvent::Ready).accepted {
-			return false;
+			return Err(NotLive::Quietly);
 		}
-		if m == Mode::Striso {
+		if a.mode == Mode::Striso {
 			self.set_intent(UsbIntent::Connected);
 			self.inner.borrow_mut().last_present = Some(true);
 		}
-		self.store.set(VIRTUAL_KEY, m == Mode::Virtual);
+		self.store.set(VIRTUAL_KEY, a.mode == Mode::Virtual);
 		if let Some(h) = self.host() {
 			h.board_live(b);
 		}
-		true
+		Ok(())
 	}
 
 	/// The session failed: the state carries the kind and the message; the host shows the problem
