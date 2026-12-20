@@ -19,8 +19,8 @@ use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
 use striso_proto::rt::Rt;
 use striso_proto::save_touch::{SaveTouchOptions, save_touch};
 use striso_proto::tuning::{TuningInfo, quarter_tone_label};
-use striso_proto::{UsbErrorCode, client::StrisoClient};
-use striso_virtual::{BoardOptions, VirtualBoard, VirtualPlayer};
+use striso_proto::{Transport, UsbErrorCode, WRITE_TIMEOUT, client::StrisoClient};
+use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport, VirtualPlayer};
 use support::{TempDir, boot, connect, run, sleep, until10};
 
 fn realtime(o: BoardOptions) -> VirtualBoard {
@@ -39,25 +39,29 @@ fn a_write_past_what_the_console_buffers_goes_through_in_pieces_waiting_while_it
 	let _g = support::serial();
 	need_library!();
 	run(|rt| async move {
-		let s = boot(&rt, None).await;
-		let (b, c) = (&s.b, &s.c);
-		// 4.5 MB of zero bytes (no command): past the 4 MB the board buffers, so a piece is refused
-		// (sv_console_write's 0) until the board has read some; the transport waits and goes on
+		let b = realtime(BoardOptions::default());
+		let t = VirtualBoardTransport::new(b.clone(), rt.clone());
+		t.open().await.expect("open");
+		let mut data = t.take_data();
+		// 4.5 MB of zero bytes (no command) in one write: past the 4 MB the host buffers, so a piece
+		// is refused (sv_console_write's 0) until the board has read some; the write waits and goes
+		// on, and is done when the board has taken the last byte
 		let big = vec![0u8; 4608 * 1024];
 		let t0 = Instant::now();
-		c.send(big).await.expect("written");
-		println!("4.5 MB written in {} ms", t0.elapsed().as_millis());
-		// the board reads its console at about 128 KB/s: the 4 MB still buffered drain first
-		let mut v = None;
+		t.write(big, Duration::from_secs(120)).await.expect("written");
+		println!("4.5 MB taken by the board in {} ms", t0.elapsed().as_millis());
+		t.write(Cmd::version(), WRITE_TIMEOUT).await.expect("StcV");
+		let mut text = String::new();
 		let w = Instant::now();
-		while v.is_none() && w.elapsed() < Duration::from_secs(90) {
-			v = c.get_version().await;
+		while !text.contains("\n") && w.elapsed() < Duration::from_secs(10) {
+			if let Ok(bytes) = data.try_recv() {
+				text.extend(bytes.iter().filter(|c| c.is_ascii_graphic() || **c == b' ' || **c == b'\n').map(|c| *c as char));
+			}
+			sleep(&rt, 20).await;
 		}
-		println!("answered {} ms after the start", t0.elapsed().as_millis());
-		assert!(
-			v.is_some_and(|v| v.line.starts_with(&b.firmware_version())),
-			"every byte went through, and the console answers after them"
-		);
+		assert!(text.contains(&b.firmware_version()), "every byte went through, and the console answers after them: {text:?}");
+		t.close().await;
+		b.dispose();
 	});
 }
 

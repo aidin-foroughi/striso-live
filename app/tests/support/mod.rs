@@ -142,7 +142,7 @@ impl Transport for BusyTransport {
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		futures::future::ready(Err(UsbError::busy())).boxed_local()
 	}
-	fn write(&self, _: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, _: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		futures::future::ready(Ok(())).boxed_local()
 	}
 	fn close(&self) -> LocalBoxFuture<'static, ()> {
@@ -413,14 +413,14 @@ impl Transport for CannedTransport {
 		}
 		.boxed_local()
 	}
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		if let Some(c) = command_of(&bytes)
 			&& let Some(a) = self.answers.borrow().get(&c)
 		{
 			let _ = self.tx.unbounded_send(lines_of(a));
 			return futures::future::ready(Ok(())).boxed_local();
 		}
-		self.board.write(bytes)
+		self.board.write(bytes, timeout)
 	}
 	fn close(&self) -> LocalBoxFuture<'static, ()> {
 		self.forward.borrow_mut().take();
@@ -449,7 +449,7 @@ impl Transport for ScriptedTransport {
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		futures::future::ready(Ok(())).boxed_local()
 	}
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, bytes: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		if let Some(a) = command_of(&bytes).and_then(|c| self.answers.get(&c)) {
 			let _ = self.tx.unbounded_send(lines_of(a));
 		}

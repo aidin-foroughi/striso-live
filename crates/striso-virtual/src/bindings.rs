@@ -100,6 +100,8 @@ pub(crate) struct Fns {
 	pub usb_generation: unsafe extern "C" fn(B) -> u32,
 	pub console_write: unsafe extern "C" fn(B, *const u8, i32) -> i32,
 	pub console_read: unsafe extern "C" fn(B, *mut u8, i32) -> i32,
+	pub console_unsent: unsafe extern "C" fn(B) -> i32,
+	pub console_cancel: unsafe extern "C" fn(B) -> i32,
 	pub midi_write: unsafe extern "C" fn(B, *const u8, i32) -> i32,
 	pub midi_read: unsafe extern "C" fn(B, *mut u8, i32) -> i32,
 	/// MIDI 2.0 in (API 2): whole Universal MIDI Packets, 32-bit words.
@@ -454,7 +456,9 @@ impl StrisoVirtualLib {
 						return Err(LoadFailure::new(
 							LoadFailureKind::NotLibrary,
 							abs,
-							format!("{abs} is not a striso_virtual library of API {SV_API_VERSION} ({e})"),
+							format!(
+								"{abs} lacks a function of striso_virtual API {SV_API_VERSION} that this app uses ({e}): use a firmware build for this app"
+							),
 						));
 					}
 				}
@@ -493,6 +497,8 @@ impl StrisoVirtualLib {
 			usb_generation: sym!(b"sv_usb_generation\0"),
 			console_write: sym!(b"sv_console_write\0"),
 			console_read: sym!(b"sv_console_read\0"),
+			console_unsent: sym!(b"sv_console_unsent\0"),
+			console_cancel: sym!(b"sv_console_cancel\0"),
 			midi_write: sym!(b"sv_midi_write\0"),
 			midi_read: sym!(b"sv_midi_read\0"),
 			ump_write: sym!(b"sv_ump_write\0"),

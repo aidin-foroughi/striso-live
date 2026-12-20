@@ -26,6 +26,12 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   stops at the board's first `m err` (after `m err timeout` the board would read the rest as
   commands); the console then stays quiet a moment before the next command. The board's crc32s are
   read in either case of hex, and an install must report one at every 4 KB step.
+- **Installing an engine waits for the slot's erase.** The erase holds the board's console for 1.1
+  to 2.2 s while its USB queue is full; a piece of the package now waits for the board as long as
+  the install waits for its progress (20 s), where every write used to fail after 1 s part way
+  through the package. Virtual's writes are USB transfers too (done when the board has taken the
+  bytes, cancelled at their timeout), so its tests fail where the board would: they need a
+  firmware with `sv_console_unsent` (Virtual says so with an older one).
 - **`--board-smoke`.** The real board's check in seconds, unattended: connect, the connect time,
   the firmware, the voice, preset, parameter and slot counts, the console's round trips, a clean
   disconnect, exit 0 or 1.

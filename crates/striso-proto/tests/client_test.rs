@@ -119,7 +119,7 @@ impl Transport for ScriptedBoard {
 		}));
 		async { Ok(()) }.boxed_local()
 	}
-	fn write(&self, b: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, b: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		let reply = |s: &str| {
 			let tx = self.tx.clone();
 			let s = s.to_string();
@@ -472,7 +472,7 @@ fn live_state_transposition_as_the_board_reports_it_no_guess_from_the_octave_but
 
 /// A board that takes an install (Stci) as the firmware does: "m begin", a crc32 (upper-case hex,
 /// as chprintf writes it) at every 4 KB boundary, "m ok"; or, with `fail_at`, "m err <why>" once
-/// that many package bytes arrived. Every write is noted with its time.
+/// that many package bytes arrived. Every write is noted with its time, and its timeout.
 struct InstallBoard {
 	rt: Rt,
 	tx: RefCell<Option<mpsc::UnboundedSender<Vec<u8>>>>,
@@ -484,6 +484,7 @@ struct InstallBoard {
 	want: Cell<usize>,
 	answered: Cell<bool>,
 	writes: RefCell<Vec<(Duration, Vec<u8>)>>,
+	timeouts: RefCell<Vec<Duration>>,
 }
 
 impl InstallBoard {
@@ -500,6 +501,7 @@ impl InstallBoard {
 			want: Cell::new(0),
 			answered: Cell::new(false),
 			writes: RefCell::default(),
+			timeouts: RefCell::default(),
 		})
 	}
 
@@ -557,8 +559,9 @@ impl Transport for InstallBoard {
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		async { Ok(()) }.boxed_local()
 	}
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		self.writes.borrow_mut().push((self.rt.now(), bytes.clone()));
+		self.timeouts.borrow_mut().push(timeout);
 		self.take(&bytes);
 		// a USB write takes a moment: the board's reply to a piece comes before the next one goes
 		let rt = self.rt.clone();
@@ -596,6 +599,26 @@ fn an_install_sends_the_package_4_kb_at_a_time_its_upper_case_crc32s_checked() {
 	assert_eq!(pieces.len(), 70000_usize.div_ceil(4096), "{pieces:?}");
 	assert!(pieces.iter().all(|&n| n <= 4096));
 	assert_eq!(*b.pkg.borrow(), pkg);
+}
+
+/// The slot's erase holds the board's console for up to 2.2 s (its queue full): the package's
+/// pieces wait for the board as long as the install waits for its progress; the command itself,
+/// like every other write, has the transport's 1 s.
+#[test]
+fn an_installs_pieces_wait_for_the_board_as_long_as_its_progress_the_command_1_s() {
+	let m = ManualRuntime::new();
+	let b = InstallBoard::new(m.rt(), None, false);
+	let c = StrisoClient::new(b.clone(), m.rt());
+	let r = m.run(async move {
+		c.connect().await.unwrap();
+		c.install_module_with_stall(&package(20000), None, Duration::from_secs(20)).await
+	});
+	assert_eq!(r.error, None);
+	let (w, t) = (b.writes.borrow(), b.timeouts.borrow());
+	let at = w.iter().position(|(_, x)| x.starts_with(b"Stci")).unwrap();
+	assert_eq!(t[at], WRITE_TIMEOUT);
+	assert_eq!(t[at + 1..].len(), 20000_usize.div_ceil(4096));
+	assert!(t[at + 1..].iter().all(|&d| d == Duration::from_secs(20)), "{:?}", &t[at + 1..]);
 }
 
 #[test]

@@ -4,7 +4,10 @@
 //! ([`VirtualBoard::start_realtime`]); what it sends is read every couple of milliseconds on a
 //! thread of the transport's own (so the app's thread is woken only when bytes come). A reset of
 //! the board (StcB, settings + key 67) takes it off the bus like a cable pulled: [`Transport::lost`]
-//! completes and a new transport connects after.
+//! completes and a new transport connects after. A write is a USB host's bulk OUT transfer: done
+//! when the board has taken every byte, cancelled at its timeout (as striso-usb's): the board's
+//! flash erases hold its console as the real one's do, so a write the real board would fail fails
+//! here too.
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,7 +56,8 @@ pub async fn write_all(
 }
 
 /// The defaults of [`write_all`]: 10 s without progress is an error, a refused piece is tried again
-/// every 2 ms.
+/// every 2 ms. (A write of the transport's looks at its progress as often, and fails after 10 s of
+/// the board's time standing still.)
 pub const WRITE_STALL: Duration = Duration::from_secs(10);
 pub const WRITE_RETRY: Duration = Duration::from_millis(2);
 
@@ -76,6 +80,48 @@ pub fn write_pieces(bytes: &[u8], from: usize, mut write: impl FnMut(usize, usiz
 		off += n;
 	}
 	off as isize
+}
+
+/// One write to the board's console as a USB host's bulk OUT transfer: the host takes the bytes
+/// (sv_console_write: a piece its buffer can't hold now is tried again), and it is done when the
+/// board has taken every one (sv_console_unsent 0). At `timeout` what the board has not taken is
+/// dropped (sv_console_cancel) and it is an error, as a transfer cancelled at its timeout. The
+/// timeout counts the board's own time: a real board's USB takes bytes as its time passes, and a
+/// virtual board's time falls behind the clock while its host is busy (a reset loads its library
+/// again); a board whose time stands still for [`WRITE_STALL`] is an error too. Ok(false): the
+/// board is gone (off the bus before the host had every byte).
+async fn transfer(rt: &Rt, board: &VirtualBoard, bytes: &[u8], timeout: Duration) -> Result<bool, String> {
+	let board_ms = |frames: u64| Duration::from_millis(frames * 1000 / 48000);
+	let t0 = board.time_frames();
+	let (mut seen, mut seen_at) = (t0, rt.now());
+	let mut at = 0usize;
+	loop {
+		let n = board.console_write(bytes, at);
+		if n < 0 {
+			return Ok(false);
+		}
+		at = n as usize;
+		// off the bus once the host had every byte: the reset or the bootloader those bytes asked
+		// for (the board acts on bytes it has taken); before that, the board is gone
+		let Some(unsent) = board.console_unsent() else { return Ok(at == bytes.len()) };
+		if at == bytes.len() && unsent == 0 {
+			return Ok(true);
+		}
+		let now = board.time_frames();
+		if now != seen {
+			(seen, seen_at) = (now, rt.now());
+		}
+		let late = board_ms(now.saturating_sub(t0)) >= timeout;
+		if late || rt.now() - seen_at >= WRITE_STALL {
+			let _ = board.console_cancel();
+			return Err(if late {
+				format!("the virtual board took {} of {} bytes in {} ms", at - unsent, bytes.len(), timeout.as_millis())
+			} else {
+				format!("the virtual board's time stood still for {} s", WRITE_STALL.as_secs())
+			});
+		}
+		rt.sleep(WRITE_RETRY).await;
+	}
 }
 
 /// What the reader thread and the app's side share.
@@ -205,13 +251,13 @@ impl Transport for VirtualBoardTransport {
 		futures::future::ready(r).boxed_local()
 	}
 
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		let (board, shared, rt) = (self.board.clone(), self.shared.clone(), self.rt.clone());
 		async move {
 			if !shared.open.load(Ordering::SeqCst) {
 				return Err(UsbError::new(UsbErrorCode::Other, "not connected"));
 			}
-			match write_all(&rt, |from| board.console_write(&bytes, from), bytes.len(), WRITE_STALL, WRITE_RETRY).await {
+			match transfer(&rt, &board, &bytes, timeout).await {
 				Ok(true) => Ok(()),
 				Ok(false) => {
 					shared.gone();

@@ -12,8 +12,8 @@ use futures::{FutureExt, StreamExt};
 use regex::Regex;
 use striso_proto::rt::{Completer, Rt, Signal, Task};
 use striso_proto::{
-	Cmd, Transport, UsbAudioStats, UsbErrorCode, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats, parse_usb_audio_target,
-	select_voice_command,
+	Cmd, Transport, UsbAudioStats, UsbErrorCode, WRITE_TIMEOUT, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats,
+	parse_usb_audio_target, select_voice_command,
 };
 use striso_usb::{UsbService, UsbTransport, now_micros};
 
@@ -169,7 +169,7 @@ impl UsbConsole {
 						}
 					});
 					let c = UsbConsole { rt: rt.clone(), service, t, clock_offset_us, lines, _reader: reader };
-					let _ = c.t.write(Cmd::stream_off()).await; // nothing but replies from here
+					let _ = c.t.write(Cmd::stream_off(), WRITE_TIMEOUT).await; // nothing but replies from here
 					rt.sleep(Duration::from_millis(150)).await;
 					return Some(c);
 				}
@@ -196,7 +196,7 @@ impl UsbConsole {
 				d.complete((v, *at));
 			}
 		});
-		let (s0, w0) = match self.t.write_timed(bytes).await {
+		let (s0, w0) = match self.t.write_timed(bytes, WRITE_TIMEOUT).await {
 			Ok((s, w)) => (s as i64, w as i64),
 			Err(_) => (now_micros() as i64, now_micros() as i64),
 		};

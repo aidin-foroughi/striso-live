@@ -5,9 +5,9 @@ mod support;
 
 use std::time::Duration;
 
-use striso_proto::Transport;
 use striso_proto::protocol::Cmd;
 use striso_proto::rt::RealRuntime;
+use striso_proto::{Transport, WRITE_TIMEOUT};
 use striso_virtual::{BoardOptions, LoadFailureKind, SV_API_VERSION, StrisoVirtualLib, VirtualBoard, VirtualBoardTransport};
 use support::TempDir;
 
@@ -34,7 +34,7 @@ fn boot_once(path: &str) -> String {
 	let got = real.block_on(async {
 		t.open().await.expect("open");
 		let mut data = t.take_data();
-		t.write(Cmd::version()).await.expect("the version asked");
+		t.write(Cmd::version(), WRITE_TIMEOUT).await.expect("the version asked");
 		rt.sleep(Duration::from_millis(300)).await;
 		let mut got = Vec::new();
 		while let Ok(Some(b)) = data.try_recv().map(Some) {

@@ -1,6 +1,7 @@
 //! A byte transport to the board: the USB console (striso-usb, nusb), the virtual board
 //! (striso-virtual), or a test double. The client (client.rs) holds one as `Rc<dyn Transport>`.
 use std::fmt;
+use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
@@ -54,6 +55,10 @@ impl fmt::Display for UsbError {
 
 impl std::error::Error for UsbError {}
 
+/// A write's longest time, but for a payload the board may hold up: it takes a command's bytes
+/// within milliseconds.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// The bytes to and from a board's console. Everything happens on the runtime's thread (rt.rs);
 /// an implementation that reads on a thread of its own sends what it reads through the channel
 /// [`Transport::take_data`] gives.
@@ -71,7 +76,11 @@ pub trait Transport {
 
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>>;
 
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>>;
+	/// Done when the board has taken every byte (a USB bulk OUT transfer); an error when that takes
+	/// longer than `timeout`, and what it had not taken is dropped. [`WRITE_TIMEOUT`], but for a
+	/// payload the board holds up (an engine install: the slot's erase holds its console for up to
+	/// 2.2 s while its queue is full).
+	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>>;
 
 	/// Stream off, the interface released, the device closed.
 	fn close(&self) -> LocalBoxFuture<'static, ()>;

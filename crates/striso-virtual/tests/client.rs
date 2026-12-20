@@ -2,7 +2,8 @@
 //! list and the parameter lists while the stream runs, a voice switch, a burst of writes coalesced,
 //! writes the board clamps or refuses (Q err), replies to back to back commands kept apart, the key
 //! layout (StcG) against what the stream, the key list and StcN say of the keys, and an engine
-//! package into a slot with its progress, as the board lists it, and the board's refusals.
+//! package into a slot with its progress, as the board lists it, and the board's refusals; the
+//! slot's erase holding the console, a write of 1 s failing through it as on the board.
 //! What the board answers is what is expected. The client without a board: striso-proto's
 //! tests/client.rs.
 mod support;
@@ -12,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use striso_proto::WRITE_TIMEOUT;
 use striso_proto::client::{ParamList, Take};
-use striso_proto::modules::SlotState;
+use striso_proto::modules::{SlotState, module_install_head};
 use striso_proto::protocol::{Cmd, Kind, QErr, Src, Target, apply_words, conform_value, to_float32};
 use striso_proto::tuning::TUNING_KEY_LINE;
 use support::{TempDir, boot, collect, run, sleep};
@@ -219,6 +221,50 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 		assert_eq!(voice.map(|p: ParamList| p.target), Some(Target::VOICE));
 		assert!(load.expect("the load").blocks >= 0);
 		assert_eq!(fx.map(|p| p.target), Some(Target::FX));
+	});
+}
+
+/// The slot's erase holds the board's console for up to 2.2 s while its queue is full (on the
+/// board 1.1 to 2.2 s; the virtual board's erases take the longest), and a write waits for the
+/// board as a USB transfer does: a write of [`WRITE_TIMEOUT`] through it fails part way, as Striso
+/// Live's install did on the board, and the board gives the cut upload up. An install's own writes
+/// wait for the erase.
+#[test]
+fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_installs_writes_wait() {
+	let _g = support::serial();
+	need_library!();
+	let Some(accordion) = support::test_package("accordion") else {
+		eprintln!("skipped: no accordion.awvapkg ($STRISO_PACKAGE_DIR or the firmware build)");
+		return;
+	};
+	run(|rt| async move {
+		let dir = TempDir::new("sv-erase");
+		let s = boot(&rt, Some(dir.file("modules.bin"))).await;
+		let c = &s.c;
+		let pkg = std::fs::read(&accordion).expect("the package");
+		// the package 4 KB a write, as the install writes it: the board takes the pieces until this
+		// PC's image starts the slot's erase, and the piece then waiting fails at 1 s
+		c.send(module_install_head(pkg.len())).await.expect("the install's command");
+		// (the board's time: the transport's timeouts count it)
+		let board_ms = || Duration::from_millis(s.b.time_frames() * 1000 / 48000);
+		let mut failed = None;
+		for (k, piece) in pkg.chunks(4096).enumerate() {
+			let t0 = board_ms();
+			if c.send(piece.to_vec()).await.is_err() {
+				failed = Some((k, board_ms() - t0));
+				break;
+			}
+		}
+		let (k, took) = failed.expect("a write of 1 s through the slot's erase fails");
+		assert!(took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT + Duration::from_millis(500), "piece {k}: {took:?}");
+		// the rest of the erase, then the board's 2 s for a stopped upload: it gives it up, and its
+		// console works again
+		sleep(&rt, 5000).await;
+		let slots = c.list_module_slots().await.expect("the console answers again");
+		assert!(!slots.iter().any(|s| s.holds_engine()));
+		let r = c.install_module(&pkg, None).await;
+		assert!(r.ok(), "{:?}", r.error);
+		drop(s);
 	});
 }
 

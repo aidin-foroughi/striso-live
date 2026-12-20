@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::channel::mpsc;
@@ -151,7 +152,7 @@ impl Transport for SilentTransport {
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		async { Ok(()) }.boxed_local()
 	}
-	fn write(&self, _bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, _bytes: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		async { Ok(()) }.boxed_local()
 	}
 	fn close(&self) -> LocalBoxFuture<'static, ()> {

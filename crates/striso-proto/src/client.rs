@@ -37,7 +37,7 @@ use crate::protocol::{
 };
 use crate::rt::{Rt, Signal, Task};
 use crate::save_touch::{ConfigError, parse_config_reply};
-use crate::transport::{Transport, UsbError, UsbErrorCode};
+use crate::transport::{Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
 use crate::tuning::{TUNING_HEADER_LINE, TUNING_KEY_LINE, TuningInfo, parse_tuning_reply};
 use crate::usb_audio_stats::{UsbAudioStats, is_last_usb_audio_line, is_usb_audio_line, parse_usb_audio_stats, parse_usb_audio_target};
 use crate::voice_keys::{VoiceKeyReply, VoiceKeys, parse_voice_key_reply, parse_voice_keys};
@@ -134,19 +134,22 @@ struct Request {
 /// must still be the current one and `stop` unset (its collector sets it at the board's first
 /// error: a payload the board stopped taking must not go on, or the board would read the rest as
 /// commands). Stopped, nothing else is sent for [`BODY_QUIET`] (the board drops a payload cut off
-/// after 100 ms without a byte), then the request ends.
+/// after 100 ms without a byte), then the request ends. A piece's write waits up to
+/// `write_timeout` for the board to take it (the board may hold the payload up: an engine
+/// install's erase).
 #[derive(Clone)]
 pub struct Body {
 	pub data: Rc<Vec<u8>>,
 	pub piece: usize,
+	pub write_timeout: Duration,
 	pub stop: Rc<Cell<bool>>,
 	/// every piece was sent (the collector may end the request at an error from then on)
 	pub sent_all: Rc<Cell<bool>>,
 }
 
 impl Body {
-	pub fn new(data: Rc<Vec<u8>>, piece: usize) -> Self {
-		Self { data, piece: piece.max(1), stop: Rc::default(), sent_all: Rc::default() }
+	pub fn new(data: Rc<Vec<u8>>, piece: usize, write_timeout: Duration) -> Self {
+		Self { data, piece: piece.max(1), write_timeout, stop: Rc::default(), sent_all: Rc::default() }
 	}
 }
 
@@ -154,10 +157,10 @@ impl Body {
 /// interval, 100 ms, and a margin).
 pub const BODY_QUIET: Duration = Duration::from_millis(250);
 
-/// A write for the writer task: bytes (None: only a mark that every earlier write is done), and
-/// where its result goes.
+/// A write for the writer task: bytes and their longest time ([`Transport::write`]; None: only a
+/// mark that every earlier write is done), and where its result goes.
 struct WriteJob {
-	bytes: Option<Vec<u8>>,
+	write: Option<(Vec<u8>, Duration)>,
 	done: oneshot::Sender<Result<(), UsbError>>,
 }
 
@@ -319,8 +322,8 @@ impl StrisoClient {
 		let writer = self.rt.spawn(async move {
 			while let Some(job) = jobs.next().await {
 				let open = me.upgrade().is_some_and(|c| c.st.borrow().open);
-				let r = match job.bytes {
-					Some(b) if open => transport.write(b).await,
+				let r = match job.write {
+					Some((b, timeout)) if open => transport.write(b, timeout).await,
 					_ => Ok(()),
 				};
 				if let Some(c) = me.upgrade() {
@@ -358,7 +361,7 @@ impl StrisoClient {
 			let tx = st.write_tx.clone();
 			tx.and_then(|tx| {
 				let (done, rx) = oneshot::channel();
-				tx.unbounded_send(WriteJob { bytes: None, done }).ok()?;
+				tx.unbounded_send(WriteJob { write: None, done }).ok()?;
 				st.in_flight += 1;
 				Some(rx)
 			})
@@ -477,13 +480,17 @@ impl StrisoClient {
 	// writes, in order ----------------------------------------------------------------------------
 
 	fn write(&self, bytes: Vec<u8>) -> impl Future<Output = Result<(), UsbError>> + use<> {
+		self.write_within(bytes, WRITE_TIMEOUT)
+	}
+
+	fn write_within(&self, bytes: Vec<u8>, timeout: Duration) -> impl Future<Output = Result<(), UsbError>> + use<> {
 		let rx = {
 			let mut st = self.st.borrow_mut();
 			match &st.write_tx {
 				None => None,
 				Some(tx) => {
 					let (done, rx) = oneshot::channel();
-					let sent = tx.unbounded_send(WriteJob { bytes: Some(bytes), done }).is_ok();
+					let sent = tx.unbounded_send(WriteJob { write: Some((bytes, timeout)), done }).is_ok();
 					if sent {
 						st.in_flight += 1;
 						st.writes += 1;
@@ -596,7 +603,7 @@ impl StrisoClient {
 						break;
 					}
 					let Some(c) = me.upgrade().filter(|c| c.is_current(id)) else { return };
-					let w = c.write(piece.to_vec());
+					let w = c.write_within(piece.to_vec(), b.write_timeout);
 					drop(c);
 					if w.await.is_err() {
 						if let Some(c) = me.upgrade() {
@@ -988,8 +995,10 @@ impl StrisoClient {
 		let s: Rc<RefCell<S>> = Rc::default();
 		let (s2, p2, prog) = (s.clone(), pkg.clone(), on_progress.clone());
 		// the package 4 KB at a time, stopped at the board's first error: after "m err timeout"
-		// the board has left the package and would read the rest as commands
-		let body = Body::new(pkg.clone(), 4096);
+		// the board has left the package and would read the rest as commands. The slot's erase
+		// holds the board's console (up to 2.2 s, its queue full): a piece waits for the board as
+		// long as the install waits for its progress
+		let body = Body::new(pkg.clone(), 4096, stall);
 		let (stop, sent_all) = (body.stop.clone(), body.sent_all.clone());
 		self.request_with_body(
 			module_install_head(total),

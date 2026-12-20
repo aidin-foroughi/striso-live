@@ -358,6 +358,23 @@ impl VirtualBoard {
 		)
 	}
 
+	/// The bytes of [`VirtualBoard::console_write`] the board has not taken yet: a host's write is
+	/// done when this is 0 (the board takes them as its console reads; its flash erases hold the
+	/// console). None when not attached.
+	pub fn console_unsent(&self) -> Option<usize> {
+		// SAFETY: a plain call on a valid board
+		let n = self.with(-2, |f, b| unsafe { (f.console_unsent)(b) });
+		usize::try_from(n).ok()
+	}
+
+	/// Drops the bytes the board has not taken yet, as a host cancels a transfer at its timeout;
+	/// how many. None when not attached.
+	pub fn console_cancel(&self) -> Option<usize> {
+		// SAFETY: a plain call on a valid board
+		let n = self.with(-2, |f, b| unsafe { (f.console_cancel)(b) });
+		usize::try_from(n).ok()
+	}
+
 	/// What the board sent since the last read (empty when nothing, None when not attached).
 	pub fn console_read(&self) -> Option<Vec<u8>> {
 		let mut out = Vec::new();

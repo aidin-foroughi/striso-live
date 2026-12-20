@@ -5,8 +5,8 @@
 //! A connection runs on two threads of its own, so nothing here blocks the app's thread:
 //! - the reader keeps 16 bulk IN transfers of one packet in flight (as the web app's WebUSB reads
 //!   did), and sends what arrives to the app's thread in batches, with when it arrived;
-//! - the writer runs the writes in order, each one a bulk OUT transfer (1 s at most, or the
-//!   transport's [`UsbTransport::set_write_timeout`]).
+//! - the writer runs the writes in order, each one a bulk OUT transfer, cancelled at the write's
+//!   timeout ([`Transport::write`]).
 //!
 //! Windows needs the WinUSB driver on interface 2 (the board asks for it itself; Zadig sets it),
 //! macOS and Linux need nothing.
@@ -22,7 +22,7 @@ use futures::future::{LocalBoxFuture, Shared};
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
 use nusb::{ErrorKind, MaybeFuture};
 use striso_proto::protocol::{Cmd, Usb};
-use striso_proto::{Transport, UsbError, UsbErrorCode};
+use striso_proto::{Transport, UsbError, UsbErrorCode, WRITE_TIMEOUT};
 
 /// Bulk IN transfers kept in flight while connected.
 const READS_IN_FLIGHT: usize = 16;
@@ -181,9 +181,6 @@ impl UsbService {
 	}
 }
 
-/// A write's longest time by default: the board takes its bytes within milliseconds.
-pub const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
-
 /// A write for the writer thread: the bytes, its longest time, and where its result goes (when it
 /// was submitted and when it completed, or the error).
 type WriteJob = (Vec<u8>, Duration, oneshot::Sender<Result<(u64, u64), UsbError>>);
@@ -221,7 +218,6 @@ pub struct UsbTransport {
 	where_: Rc<RefCell<String>>,
 	open_took: Rc<Cell<Duration>>,
 	owns: Cell<bool>,
-	write_timeout: Cell<Duration>,
 }
 
 impl UsbTransport {
@@ -240,7 +236,6 @@ impl UsbTransport {
 			where_: Rc::new(RefCell::new(String::new())),
 			open_took: Rc::new(Cell::new(Duration::ZERO)),
 			owns: Cell::new(false),
-			write_timeout: Cell::new(WRITE_TIMEOUT),
 		}
 	}
 
@@ -258,13 +253,6 @@ impl UsbTransport {
 		self.conn.open.load(Ordering::SeqCst)
 	}
 
-	/// The longest a write waits for the board to take its bytes, from the next write on (default
-	/// [`WRITE_TIMEOUT`]). An engine install's erase holds the board's console for seconds while
-	/// its USB queue (512 bytes) is full: a tool that writes a package through it waits longer.
-	pub fn set_write_timeout(&self, d: Duration) {
-		self.write_timeout.set(d);
-	}
-
 	/// What arrives, with when it arrived on the reader thread ([`now_micros`]), for latency
 	/// measurements; from now on, besides [`Transport::take_data`].
 	pub fn take_timed_data(&self) -> mpsc::UnboundedReceiver<(Vec<u8>, u64)> {
@@ -275,14 +263,14 @@ impl UsbTransport {
 
 	/// [`Transport::write`], returning when the writer submitted the transfer and when it completed
 	/// ([`now_micros`]; the OUT packets were on the bus in between).
-	pub fn write_timed(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(u64, u64), UsbError>> {
+	pub fn write_timed(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(u64, u64), UsbError>> {
 		let not = || futures::future::ready(Err(UsbError::new(UsbErrorCode::Other, "not connected"))).boxed_local();
 		if !self.is_open() {
 			return not();
 		}
 		let Some(w) = self.writer.borrow().clone() else { return not() };
 		let (tx, rx) = oneshot::channel();
-		if w.send((bytes, self.write_timeout.get(), tx)).is_err() {
+		if w.send((bytes, timeout, tx)).is_err() {
 			return futures::future::ready(Err(usb_error(WireError::Unplugged, "not connected"))).boxed_local();
 		}
 		async move { rx.await.unwrap_or_else(|_| Err(usb_error(WireError::Unplugged, "not connected"))) }.boxed_local()
@@ -496,8 +484,8 @@ impl Transport for UsbTransport {
 		.boxed_local()
 	}
 
-	fn write(&self, bytes: Vec<u8>) -> LocalBoxFuture<'static, Result<(), UsbError>> {
-		let f = self.write_timed(bytes);
+	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		let f = self.write_timed(bytes, timeout);
 		async move { f.await.map(|_| ()) }.boxed_local()
 	}
 
@@ -508,7 +496,7 @@ impl Transport for UsbTransport {
 		}
 		self.owns.set(false);
 		// the board keeps streaming into its queue otherwise
-		let off = if self.is_open() { Some(self.write_timed(Cmd::stream_off())) } else { None };
+		let off = if self.is_open() { Some(self.write_timed(Cmd::stream_off(), WRITE_TIMEOUT)) } else { None };
 		let conn = self.conn.clone();
 		let writer = self.writer.borrow_mut().take();
 		let done = self.done.borrow_mut().take();
@@ -588,7 +576,7 @@ mod tests {
 		let s = UsbService::new();
 		let t = s.transport();
 		assert_eq!(t.label(), "Striso (USB)");
-		let w = futures::executor::block_on(t.write(vec![1]));
+		let w = futures::executor::block_on(t.write(vec![1], WRITE_TIMEOUT));
 		assert_eq!(w.unwrap_err().message, "not connected");
 		futures::executor::block_on(t.close());
 		s.dispose();
