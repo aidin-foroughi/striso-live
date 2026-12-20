@@ -529,7 +529,7 @@ pub async fn run_out(env: &BenchEnv, modes: &[bool], periods: &[i64], seconds: f
 			m.insert("exclusive_asked".into(), json!(excl));
 			m.insert("exclusive".into(), json!(s.playback_exclusive));
 			if excl && !s.playback_exclusive {
-				let why = if s.playback_excl_result == -17 {
+				let why = if s.playback_excl_result == striso_audio::EXCL_BUSY {
 					"another program holds it exclusively".to_string()
 				} else {
 					format!("it would not open exclusively ({})", s.playback_excl_result)

@@ -168,7 +168,7 @@ typedef struct sa_status {
     int32_t playback_periods;
     int32_t playback_buffer;
     int32_t playback_exclusive; /* Windows: opened in exclusive mode */
-    int32_t playback_excl_result;   /* MA_BUSY (-17): another program holds the output; SA_EXCL_NO_VOLUME: its
+    int32_t playback_excl_result;   /* IOQ_EXCL_BUSY: another program holds the output; SA_EXCL_NO_VOLUME: its
                                        system volume could not be read (exclusive would bypass it) */
     int32_t playback_dev_min;
     int32_t playback_dev_default;

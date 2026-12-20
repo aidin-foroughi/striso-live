@@ -773,8 +773,8 @@ static void open_playback(void) {
     ioq_stream_status st;
     memset(&st, 0, sizeof(st));
     if (s) ioq_stream_status_get(s, &st);
-    G.play_excl_result = c.exclusive && !st.exclusive ? st.excl_result : 0; /* MA_BUSY (-17): another program holds it */
-    if (!s || st.state != IOQ_STREAM_RUNNING) {
+    G.play_excl_result = c.exclusive && !st.exclusive ? st.excl_result : 0; /* IOQ_EXCL_BUSY: another program holds it */
+    if (!s || st.state != IOQ_STREAM_OPENED) { /* (opened paused: started below) */
         if (s) ioq_stream_close(s);
         G.play_state = SA_DEV_FAILED;
         G.play_error = s ? err_of(st.error, 0) : SA_ERR_OPEN_PLAYBACK;

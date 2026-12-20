@@ -220,7 +220,7 @@ impl FakeAudioBackend {
 		st.capture_exclusive = cr && c.exclusive;
 		st.playback = play;
 		st.playback_exclusive = pr && c.exclusive_output && !busy;
-		st.playback_excl_result = if pr && c.exclusive_output && busy { -17 } else { 0 };
+		st.playback_excl_result = if pr && c.exclusive_output && busy { crate::EXCL_BUSY } else { 0 };
 		st.playback_buffer = if pr { c.period.max(min_buf) } else { 0 };
 		st.underruns = 0;
 		st.in_ms = if pr { 0.5 } else { 0.0 };

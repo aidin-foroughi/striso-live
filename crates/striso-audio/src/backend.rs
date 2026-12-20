@@ -269,6 +269,10 @@ impl Mic {
 	pub const AUTHORIZED: i64 = 3;
 }
 
+/// A status' `playback_excl_result` when another program holds the output (ioquay.h's
+/// IOQ_EXCL_BUSY, which striso_audio passes on).
+pub const EXCL_BUSY: i64 = -1003;
+
 /// A snapshot of sa_status.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioStatus {

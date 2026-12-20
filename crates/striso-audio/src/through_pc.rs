@@ -435,8 +435,6 @@ pub struct ThroughCore {
 	effects: Vec<Effect>,
 }
 
-/// MA_BUSY: another program holds the device.
-const MA_BUSY: i64 = -17;
 /// SA_EXCL_NO_VOLUME: the output's system volume could not be read (exclusive would bypass it).
 const EXCL_NO_VOLUME: i64 = -1000;
 
@@ -1334,7 +1332,7 @@ impl ThroughCore {
 	/// Why an output asked exclusive plays shared.
 	fn shared_why(&self) -> String {
 		match self.st.playback_excl_result {
-			MA_BUSY => "Shared output: another program holds it exclusively.".into(),
+			crate::EXCL_BUSY => "Shared output: another program holds it exclusively.".into(),
 			EXCL_NO_VOLUME => "Shared output: its Windows volume could not be read, so it would play at full level exclusively.".into(),
 			_ => "Shared output: it would not open exclusively.".into(),
 		}

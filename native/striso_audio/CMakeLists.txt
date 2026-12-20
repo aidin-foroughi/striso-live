@@ -20,8 +20,9 @@ project(striso_audio LANGUAGES C CXX)
 option(STRISO_AUDIO_CHECK "Build striso_audio_check (self-test and hardware checks)" ON)
 
 set(IOQ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ioquay" CACHE PATH "ioquay's source")
-set(IOQ_SHARED OFF CACHE BOOL "" FORCE)
-set(IOQ_CHECK OFF CACHE BOOL "" FORCE)
+# (ioquay builds only what is asked of it in another project: its objects, and its test build's)
+set(IOQ_OBJECTS ON CACHE BOOL "" FORCE)
+set(IOQ_TEST_BUILD ON CACHE BOOL "" FORCE)
 add_subdirectory("${IOQ_DIR}" ioquay EXCLUDE_FROM_ALL)
 
 # a striso_audio library on ioquay's objects ioq; testing: the test build
