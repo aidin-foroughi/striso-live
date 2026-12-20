@@ -186,15 +186,15 @@ fn commands() {
 	assert_eq!(select_voice_command(0x1234).unwrap(), vec![0x53, 0x74, 0x63, 0x57, 0x34, 0x12], "little endian");
 	assert!(select_voice_command(-1).is_err());
 	assert!(select_voice_command(0x10000).is_err());
-	let q = set_param_command(1, 7, 1.5);
+	let q = set_param_command(Target::Fx, 7, 1.5);
 	assert_eq!(q.len(), SET_PARAM_LENGTH);
 	assert_eq!(q, vec![0x53, 0x74, 0x63, 0x51, 1, 7, 0x00, 0x00, 0xc0, 0x3f]);
-	let many = pack_set_params(&(0..13).map(|i| ParamWrite::new(0, i, i as f64)).collect::<Vec<_>>());
+	let many = pack_set_params(&(0..13).map(|i| ParamWrite::new(Target::Voice, i, i as f64)).collect::<Vec<_>>());
 	assert_eq!(many.iter().map(Vec::len).collect::<Vec<_>>(), vec![60, 60, 10]);
 	assert!(many.iter().all(|b| b.len() <= 64));
 	assert_eq!(many[1][5], 6);
-	assert_eq!(Cmd::params(2), ascii("Stcg"));
-	assert_eq!(Cmd::params(3), ascii("Stck"));
+	assert_eq!(Cmd::params(Target::Touch), ascii("Stcg"));
+	assert_eq!(Cmd::params(Target::Keys), ascii("Stck"));
 }
 
 #[test]
@@ -215,16 +215,16 @@ fn reply_parsers() {
 	assert!((l.peak_pct() - 20.0).abs() < 0.01);
 	assert_eq!(
 		parse_params_header("params 0 modal:wine glass 20"),
-		Some(ParamsHeader { target: 0, name: "modal:wine glass".into(), count: 20 })
+		Some(ParamsHeader { target: Target::Voice, name: "modal:wine glass".into(), count: 20 })
 	);
-	assert_eq!(parse_params_header("params 1 fx 0"), Some(ParamsHeader { target: 1, name: "fx".into(), count: 0 }));
+	assert_eq!(parse_params_header("params 1 fx 0"), Some(ParamsHeader { target: Target::Fx, name: "fx".into(), count: 0 }));
 	let p = parse_param_line("17 cut_env filter 00000000 42a00000 42380000 0").unwrap();
 	assert_eq!(
 		(p.index, p.name.as_str(), p.group.as_str(), p.min, p.max, p.value, p.kind),
 		(17, "cut_env", "filter", 0.0, 80.0, 46.0, Kind::Continuous)
 	);
 	assert!(parse_param_line("17 cut_env filter 00000000 42a00000 4238000 0").is_none());
-	assert_eq!(parse_q_err("Q err 0 99"), Some(QErr { target: 0, index: 99 }));
+	assert_eq!(parse_q_err("Q err 0 99"), Some(QErr { target: Target::Voice, index: 99 }));
 	assert_eq!(parse_version("striso_control_strisoboard_v2.2.4 0043002B STRISO").fw, "strisoboard_v2.2.4");
 }
 

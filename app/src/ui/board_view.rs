@@ -21,6 +21,7 @@ use striso_proto::harmony::{
 	key_relation, pc_of, scale_degree, solfege, tonal_function,
 };
 use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, KeyInfo, KeyLayout, Plate};
+use striso_proto::protocol::Target;
 use striso_proto::settings_map::group_color;
 use striso_proto::tuning::cents_text;
 
@@ -517,7 +518,7 @@ pub fn paint_board(p: &mut Painter, ctl: &AppController, f: &Frame, an: &mut Boa
 			let st = ctl.st();
 			(st.eq_on, st.settings_on)
 		};
-		if f.overlays && eq_on && !settings_on && !ctl.params(3).is_empty() {
+		if f.overlays && eq_on && !settings_on && !ctl.params(Target::Keys).is_empty() {
 			draw_eq(p, ctl, &ctl.st(), keys, &g, r);
 		}
 		if f.overlays && settings_on {

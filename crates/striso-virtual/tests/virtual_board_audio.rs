@@ -104,7 +104,7 @@ fn a_parameter_change_alters_the_render_the_same_inputs_render_the_same() {
 		b.select_voice(1); // va:classic
 		b.render(2400).unwrap();
 		if let Some(g) = gain {
-			let cmd = set_param_command(Target::VOICE, 0, g);
+			let cmd = set_param_command(Target::Voice, 0, g);
 			assert_eq!(b.console_write(&cmd, 0), cmd.len() as isize);
 		}
 		b.render(480).unwrap();

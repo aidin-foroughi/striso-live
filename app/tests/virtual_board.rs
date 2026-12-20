@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+use striso_proto::protocol::Target;
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -40,7 +41,7 @@ fn names(v: Vec<striso_proto::protocol::Param>) -> Vec<String> {
 	v.into_iter().map(|p| p.name).collect()
 }
 
-fn board_value(r: &Rig, t: i32, index: i32) -> f64 {
+fn board_value(r: &Rig, t: Target, index: i32) -> f64 {
 	let c = r.ctl.client().expect("a console");
 	r.run(5000, async move { c.get_params(t).await }).expect("the list").params[index as usize].value
 }
@@ -72,7 +73,7 @@ fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 	let violin = voice("bowed:violin");
 	let c = ctl.clone();
 	r.run(10000, async move { c.select_voice(violin).await });
-	r.until("violin", 5000, || ctl.st().voice_name == "bowed:violin" && !ctl.params(0).is_empty());
+	r.until("violin", 5000, || ctl.st().voice_name == "bowed:violin" && !ctl.params(Target::Voice).is_empty());
 	// the hero knobs are the firmware's (StcH): the engine's list, a preset's own, every name listed
 	r.until("heroes", 5000, || !ctl.main_knobs().is_empty());
 	assert_eq!(names(ctl.main_knobs()), ["force_hi", "pos", "rosin", "bright", "body_amt", "damp", "vibrato", "ensemble"]);
@@ -88,31 +89,31 @@ fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 	r.until("violin again", 5000, || ctl.st().voice_name == "bowed:violin" && !ctl.main_knobs().is_empty());
 
 	// a live parameter and its undo: the board has the value, then the old one again
-	let p = ctl.params(0).into_iter().find(|x| x.kind == Kind::Continuous).unwrap();
+	let p = ctl.params(Target::Voice).into_iter().find(|x| x.kind == Kind::Continuous).unwrap();
 	let was = p.value;
 	let to = p.min + 0.3 * (p.max - p.min);
-	ctl.on_edit(0, &p.name, to, "begin", Some("Edit"), None);
-	ctl.on_edit(0, &p.name, to, "end", None, None);
+	ctl.on_edit(Target::Voice, &p.name, to, "begin", Some("Edit"), None);
+	ctl.on_edit(Target::Voice, &p.name, to, "end", None, None);
 	r.pass(200);
-	assert_eq!(board_value(&r, 0, p.index), conform_value(&p, to));
+	assert_eq!(board_value(&r, Target::Voice, p.index), conform_value(&p, to));
 	assert!(ctl.edited());
 	// A/B: A is the preset on the board, B the edit
 	ctl.set_ab(true);
 	r.pass(200);
-	assert_eq!(board_value(&r, 0, p.index), was);
+	assert_eq!(board_value(&r, Target::Voice, p.index), was);
 	ctl.set_ab(false);
 	r.pass(200);
-	assert_ne!(board_value(&r, 0, p.index), was);
+	assert_ne!(board_value(&r, Target::Voice, p.index), was);
 	ctl.undo();
 	r.pass(200);
-	assert_eq!(board_value(&r, 0, p.index), was);
+	assert_eq!(board_value(&r, Target::Voice, p.index), was);
 
 	// touch and key parameters
-	ctl.set_value(2, "pressure", 1.6, true, true);
-	ctl.set_value(3, "D_3", 1.3, true, true);
+	ctl.set_value(Target::Touch, "pressure", 1.6, true, true);
+	ctl.set_value(Target::Keys, "D_3", 1.3, true, true);
 	r.pass(200);
-	assert!((board_value(&r, 2, 0) - 1.6).abs() < 1e-6);
-	assert!((board_value(&r, 3, 30) - 1.3).abs() < 1e-6);
+	assert!((board_value(&r, Target::Touch, 0) - 1.6).abs() < 1e-6);
+	assert!((board_value(&r, Target::Keys, 30) - 1.3).abs() < 1e-6);
 
 	// StcK: a tuning from the settings overlay, StcN, the quarter-tone labels
 	ctl.toggle_settings(Some(true));
@@ -193,14 +194,14 @@ fn virtual_played_by_hand_saved_to_its_flash_through_its_drive() {
 	r.until("a key down", 4000, || ctl.live().active_count() > 0);
 	ctl.play_board().unwrap().release(30, 0.0);
 	// Save to Striso: StcB, the virtual drive, the restart, read back
-	ctl.set_value(2, "pressure", 2.2, true, true);
+	ctl.set_value(Target::Touch, "pressure", 2.2, true, true);
 	r.pass(200);
 	assert!(ctl.can_save().is_none());
 	let c = ctl.clone();
 	r.run(60000, async move { c.do_save().await });
 	assert_eq!(ctl.st().save_status.cls, "ok", "{}", ctl.st().save_status.text);
 	r.until("back after the save", 15000, || ctl.client().is_some() && !ctl.st().lists_loading);
-	assert!((ctl.find_param(2, "pressure").unwrap().value - 2.2).abs() < 1e-6);
+	assert!((ctl.find_param(Target::Touch, "pressure").unwrap().value - 2.2).abs() < 1e-6);
 	r.finish();
 }
 

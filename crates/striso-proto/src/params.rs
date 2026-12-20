@@ -11,7 +11,7 @@ use crate::num_fmt::to_fixed;
 use crate::protocol::{Kind, Param, Target, conform_value, re};
 
 /// Sound targets: 0 voice, 1 master effects.
-pub const SOUND_TARGETS: [i32; 2] = [Target::VOICE, Target::FX];
+pub const SOUND_TARGETS: [Target; 2] = [Target::Voice, Target::Fx];
 
 // ---------------------------------------------------------------------------------------------
 // snapshots: {voice, values: {target: {name: value}}}
@@ -19,12 +19,12 @@ pub const SOUND_TARGETS: [i32; 2] = [Target::VOICE, Target::FX];
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
 	pub voice: String,
-	pub values: BTreeMap<i32, BTreeMap<String, f64>>,
+	pub values: BTreeMap<Target, BTreeMap<String, f64>>,
 	pub label: String,
 }
 
 impl Snapshot {
-	pub fn new(voice: &str, values: BTreeMap<i32, BTreeMap<String, f64>>) -> Self {
+	pub fn new(voice: &str, values: BTreeMap<Target, BTreeMap<String, f64>>) -> Self {
 		Self { voice: voice.into(), values, label: String::new() }
 	}
 
@@ -32,7 +32,7 @@ impl Snapshot {
 		let values: Map<String, Value> = self
 			.values
 			.iter()
-			.map(|(t, m)| (t.to_string(), Value::Object(m.iter().map(|(n, v)| (n.clone(), json!(v))).collect())))
+			.map(|(t, m)| (t.code().to_string(), Value::Object(m.iter().map(|(n, v)| (n.clone(), json!(v))).collect())))
 			.collect();
 		json!({"voice": self.voice, "label": self.label, "values": values})
 	}
@@ -42,7 +42,7 @@ impl Snapshot {
 		let mut values = BTreeMap::new();
 		for (k, v) in j.get("values")?.as_object()? {
 			let m = v.as_object()?.iter().filter_map(|(n, x)| Some((n.clone(), x.as_f64()?))).collect();
-			values.insert(k.parse().ok()?, m);
+			values.insert(Target::from_code(k.parse().ok()?)?, m);
 		}
 		Some(Self {
 			voice: j.get("voice")?.as_str()?.to_string(),
@@ -53,7 +53,7 @@ impl Snapshot {
 }
 
 /// The sound now: every sound target's values by name.
-pub fn snapshot(state: &BTreeMap<i32, Vec<Param>>, voice_name: &str) -> Snapshot {
+pub fn snapshot(state: &BTreeMap<Target, Vec<Param>>, voice_name: &str) -> Snapshot {
 	let values = SOUND_TARGETS
 		.iter()
 		.map(|t| (*t, state.get(t).map_or(BTreeMap::new(), |ps| ps.iter().map(|p| (p.name.clone(), p.value)).collect())))
@@ -88,7 +88,7 @@ pub fn corner_weights(u: f64, v: f64, filled: &[bool]) -> [f64; 4] {
 }
 
 /// Interpolated values for one target's parameters, for parameters present in every filled corner.
-pub fn morph_values(params: &[Param], corners: &[Option<Snapshot>], weights: &[f64], target: i32) -> Vec<(Param, f64)> {
+pub fn morph_values(params: &[Param], corners: &[Option<Snapshot>], weights: &[f64], target: Target) -> Vec<(Param, f64)> {
 	let mut out = Vec::new();
 	for p in params {
 		let mut v = 0.0;
@@ -193,7 +193,7 @@ pub fn mutate_values(params: &[Param], amount: f64, random: &mut Random, locked:
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
-	pub target: i32,
+	pub target: Target,
 	pub name: String,
 	pub from: f64,
 	pub to: f64,
@@ -216,7 +216,7 @@ struct Open {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryStep {
 	pub label: String,
-	pub changes: Vec<(i32, String, f64)>,
+	pub changes: Vec<(Target, String, f64)>,
 }
 
 pub struct History {
@@ -248,12 +248,12 @@ impl History {
 		self.open = Some(Open { label: label.into(), key: key.map(str::to_string), changes: Vec::new() });
 	}
 
-	pub fn record(&mut self, target: i32, name: &str, from: f64, to: f64) {
+	pub fn record(&mut self, target: Target, name: &str, from: f64, to: f64) {
 		if self.open.is_none() {
 			self.begin("Edit", None);
 		}
 		let Some(o) = &mut self.open else { return };
-		let k = format!("{target}:{name}");
+		let k = format!("{}:{name}", target.code());
 		if let Some((_, c)) = o.changes.iter_mut().find(|(key, _)| *key == k) {
 			c.to = to;
 		} else {
@@ -369,8 +369,8 @@ impl Preset {
 }
 
 /// The sound now as a preset; `now`: its creation time (None: now).
-pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<i32, Vec<Param>>, now: Option<SystemTime>) -> Preset {
-	let strip = |t: i32| -> Vec<PresetParam> {
+pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<Target, Vec<Param>>, now: Option<SystemTime>) -> Preset {
+	let strip = |t: Target| -> Vec<PresetParam> {
 		state.get(&t).map_or(Vec::new(), |l| {
 			l.iter()
 				.map(|p| PresetParam {
@@ -390,8 +390,8 @@ pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<i32, Vec<Param
 		voice: voice_name.into(),
 		engine: voice_name.split(':').next().unwrap_or("").to_string(),
 		created: Civil::from_system_time(now.unwrap_or_else(SystemTime::now)).iso8601(),
-		params: strip(Target::VOICE),
-		fx: strip(Target::FX),
+		params: strip(Target::Voice),
+		fx: strip(Target::Fx),
 	}
 }
 

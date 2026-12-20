@@ -14,7 +14,7 @@ use gpui::{
 	ScrollEvent, SharedString, Window, canvas, div, px,
 };
 use striso_proto::params::format_param;
-use striso_proto::protocol::{Kind, Param, conform_value};
+use striso_proto::protocol::{Kind, Param, Target, conform_value};
 
 use super::controls::{Keys, pip, tip};
 use super::icons::{self, Icon};
@@ -36,7 +36,7 @@ pub fn param_tip(label: &str, hover: &str, rest: &str) -> String {
 /// A knob's drag in progress: the unconformed value it has reached, whether the edit began.
 #[derive(Clone, Debug)]
 pub struct KnobDrag {
-	pub t: i32,
+	pub t: Target,
 	pub name: String,
 	pub raw: f64,
 	pub began: bool,
@@ -50,13 +50,13 @@ fn span(p: &Param) -> f64 {
 	if p.max - p.min == 0.0 { 1.0 } else { p.max - p.min }
 }
 
-fn knob_id(t: i32, index: i32) -> SharedString {
-	SharedString::from(format!("knob-{t}-{index}"))
+fn knob_id(t: Target, index: i32) -> SharedString {
+	SharedString::from(format!("knob-{}-{index}", t.code()))
 }
 
 impl Screen {
 	/// The edit of a wheel or key step ends 700 ms after the last one (one undo entry).
-	fn knob_soon_end(&mut self, t: i32, name: &str, cx: &mut Context<Self>) {
+	fn knob_soon_end(&mut self, t: Target, name: &str, cx: &mut Context<Self>) {
 		let ctl = self.ctl.clone();
 		let name = name.to_string();
 		self.sound.knob_end = Some(cx.spawn(async move |_, cx| {
@@ -68,18 +68,18 @@ impl Screen {
 	}
 
 	/// one wheel step (`dir` in steps, `fine`: a tenth of one), conformed
-	fn knob_step(&mut self, t: i32, name: &str, dir: f64, fine: bool, cx: &mut Context<Self>) {
+	fn knob_step(&mut self, t: Target, name: &str, dir: f64, fine: bool, cx: &mut Context<Self>) {
 		let Some(p) = self.ctl.find_param(t, name) else { return };
 		let step = if p.kind == Kind::Integer { 1.0 } else { span(&p) / if fine { 1000.0 } else { 100.0 } };
 		self.knob_set(t, &p, p.value + dir * step, "wheel", cx);
 	}
 
-	fn knob_set(&mut self, t: i32, p: &Param, v: f64, key: &str, cx: &mut Context<Self>) {
+	fn knob_set(&mut self, t: Target, p: &Param, v: f64, key: &str, cx: &mut Context<Self>) {
 		let v = conform_value(p, v);
 		if v == p.value {
 			return;
 		}
-		self.ctl.on_edit(t, &p.name, v, "begin", Some(&format!("Change {}", p.name)), Some(&format!("{key}:{t}:{}", p.index)));
+		self.ctl.on_edit(t, &p.name, v, "begin", Some(&format!("Change {}", p.name)), Some(&format!("{key}:{}:{}", t.code(), p.index)));
 		self.knob_soon_end(t, &p.name, cx);
 		cx.notify();
 	}
@@ -88,7 +88,7 @@ impl Screen {
 	/// on (off: drawn at 40%, still editable; a tap switches it on).
 	pub fn knob(
 		&mut self,
-		t: i32,
+		t: Target,
 		p: &Param,
 		size: f32,
 		enable: Option<&Param>,
@@ -237,7 +237,7 @@ impl Screen {
 
 	/// An on/off parameter: a pill toggle with its name at the right (`show_name`, led by its icon),
 	/// faint while the board has not read it back; an accent dot when edited, a lock when locked.
-	pub fn toggle_ctl(&mut self, t: i32, p: &Param, show_name: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+	pub fn toggle_ctl(&mut self, t: Target, p: &Param, show_name: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let on = p.value >= 0.5;
 		let locked = self.ctl.is_locked(t, &p.name);
 		let pending = self.ctl.sound().is_pending(t, &p.name);
@@ -245,7 +245,7 @@ impl Screen {
 		let label = pretty_name(&p.name);
 		let tooltip = param_tip(&p.label, &p.hover, &format!("{label}: on/off. Alt+click locks."));
 		let toggle = self.toggle(
-			&format!("toggle-{t}-{}", p.index),
+			&format!("toggle-{}-{}", t.code(), p.index),
 			on,
 			if show_name { Some(label.as_str()) } else { None },
 			&tooltip,
@@ -313,11 +313,11 @@ fn knob_up(s: &mut Screen, _: Point<Pixels>, mods: Modifiers, _: &mut Window, cx
 		}
 	} else if !d.moved
 		&& !mods.alt
-		&& let Some(en) = d.enable.as_ref().and_then(|n| s.ctl.find_param(1, n))
+		&& let Some(en) = d.enable.as_ref().and_then(|n| s.ctl.find_param(Target::Fx, n))
 		&& en.value < 0.5
 	{
-		s.ctl.on_edit(1, &en.name, 1.0, "begin", Some(&format!("Switch {} on", en.name)), None);
-		s.ctl.on_edit(1, &en.name, 1.0, "end", None, None);
+		s.ctl.on_edit(Target::Fx, &en.name, 1.0, "begin", Some(&format!("Switch {} on", en.name)), None);
+		s.ctl.on_edit(Target::Fx, &en.name, 1.0, "end", None, None);
 	}
 	cx.notify();
 }

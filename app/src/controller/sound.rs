@@ -20,12 +20,12 @@ impl AppController {
 	// the parameters ---------------------------------------------------------------------------
 
 	/// A parameter by its target and name, as the app holds it now.
-	pub fn find_param(&self, t: i32, name: &str) -> Option<Param> {
+	pub fn find_param(&self, t: Target, name: &str) -> Option<Param> {
 		self.sound().find_param(t, name).cloned()
 	}
 
 	/// The list of a target (0 voice, 1 effect, 2 touch, 3 keys).
-	pub fn params(&self, t: i32) -> Vec<Param> {
+	pub fn params(&self, t: Target) -> Vec<Param> {
 		self.sound().list(t).to_vec()
 	}
 
@@ -50,12 +50,12 @@ impl AppController {
 	}
 
 	/// The one place values change: model, board (throttled by the client) and history.
-	pub fn set_value(&self, t: i32, name: &str, v: f64, record: bool, send: bool) -> bool {
+	pub fn set_value(&self, t: Target, name: &str, v: f64, record: bool, send: bool) -> bool {
 		self.with_sound(|s| s.set_value(t, name, v, record, send))
 	}
 
 	/// A gesture on a parameter: phase "begin" | "change" | "end".
-	pub fn on_edit(&self, t: i32, name: &str, v: f64, phase: &str, label: Option<&str>, key: Option<&str>) {
+	pub fn on_edit(&self, t: Target, name: &str, v: f64, phase: &str, label: Option<&str>, key: Option<&str>) {
 		let now = self.clock_ms();
 		self.with_sound(|s| s.on_edit(t, name, v, phase, label, key, now));
 	}
@@ -70,8 +70,8 @@ impl AppController {
 		self.with_sound(|s| s.redo(now));
 	}
 
-	pub fn mutate_scope(&self) -> String {
-		self.sound().mutate_scope.clone()
+	pub fn mutate_scope(&self) -> MutateScope {
+		self.sound().mutate_scope
 	}
 
 	pub fn mutate_amount(&self) -> f64 {
@@ -82,7 +82,7 @@ impl AppController {
 		self.with_sound(|s| s.mutate_amount = v);
 	}
 
-	pub fn set_mutate_scope(&self, scope: &str) {
+	pub fn set_mutate_scope(&self, scope: MutateScope) {
 		self.with_sound(|s| s.set_mutate_scope(scope));
 	}
 
@@ -96,11 +96,11 @@ impl AppController {
 		self.with_sound(|s| s.reset_all(now));
 	}
 
-	pub fn toggle_lock(&self, t: i32, name: &str) {
+	pub fn toggle_lock(&self, t: Target, name: &str) {
 		self.with_sound(|s| s.toggle_lock(t, name));
 	}
 
-	pub fn is_locked(&self, t: i32, name: &str) -> bool {
+	pub fn is_locked(&self, t: Target, name: &str) -> bool {
 		self.sound().locks.get(&t).is_some_and(|l| l.contains(name))
 	}
 
@@ -113,9 +113,9 @@ impl AppController {
 		self.with_sound(|s| s.flush());
 	}
 
-	fn sound_state(&self) -> BTreeMap<i32, Vec<Param>> {
+	fn sound_state(&self) -> BTreeMap<Target, Vec<Param>> {
 		let s = self.sound();
-		[(0, s.list(0).to_vec()), (1, s.list(1).to_vec())].into_iter().collect()
+		SOUND_TARGETS.iter().map(|&t| (t, s.list(t).to_vec())).collect()
 	}
 
 	// the morph pad ------------------------------------------------------------------------------
@@ -239,7 +239,7 @@ impl AppController {
 		self.with_sound(|s| {
 			s.history.begin(&format!("Recall {}", pr.name), None);
 			for t in SOUND_TARGETS {
-				for q in if t == 1 { &pr.fx } else { &pr.params } {
+				for q in if t == Target::Fx { &pr.fx } else { &pr.params } {
 					if s.find_param(t, &q.name).is_some() {
 						s.set_value(t, &q.name, q.value, true, true);
 					} else {
@@ -587,7 +587,7 @@ impl AppController {
 	pub fn key_param(&self, button_id: i32) -> Option<Param> {
 		let n = self.live().layout()?.key_number_of(button_id)?;
 		let s = self.sound();
-		let list = s.list(3);
+		let list = s.list(Target::Keys);
 		if let Some(p) = list.get(n as usize)
 			&& p.index == n
 		{
@@ -667,7 +667,7 @@ impl AppController {
 		let sel = self.st().eq_selected;
 		let Some(p) = self.key_param(sel) else { return };
 		let label = self.eq_label(sel);
-		self.on_edit(3, &p.name, (v * 1000.0).round() / 1000.0, phase, Some(&label), Some(&format!("eq:{}", p.index)));
+		self.on_edit(Target::Keys, &p.name, (v * 1000.0).round() / 1000.0, phase, Some(&label), Some(&format!("eq:{}", p.index)));
 	}
 
 	pub fn eq_step(&self, f: f64) {
@@ -675,24 +675,24 @@ impl AppController {
 		let Some(p) = self.key_param(sel) else { return };
 		let v = (p.value * f * 1000.0).round() / 1000.0;
 		let label = self.eq_label(sel);
-		self.on_edit(3, &p.name, v, "begin", Some(&label), None);
-		self.on_edit(3, &p.name, v, "end", None, None);
+		self.on_edit(Target::Keys, &p.name, v, "begin", Some(&label), None);
+		self.on_edit(Target::Keys, &p.name, v, "end", None, None);
 	}
 
 	pub fn eq_reset_key(&self) {
 		let sel = self.st().eq_selected;
 		let Some(p) = self.key_param(sel) else { return };
 		let l = format!("Reset {}", self.eq_label(sel).to_lowercase());
-		self.on_edit(3, &p.name, 1.0, "begin", Some(&l), None);
-		self.on_edit(3, &p.name, 1.0, "end", None, None);
+		self.on_edit(Target::Keys, &p.name, 1.0, "begin", Some(&l), None);
+		self.on_edit(Target::Keys, &p.name, 1.0, "end", None, None);
 	}
 
 	pub fn eq_reset_all(&self) {
 		self.with_sound(|s| {
 			s.history.begin("Reset all key factors", None);
-			let names: Vec<String> = s.list(3).iter().map(|p| p.name.clone()).collect();
+			let names: Vec<String> = s.list(Target::Keys).iter().map(|p| p.name.clone()).collect();
 			for n in names {
-				s.set_value(3, &n, 1.0, true, true);
+				s.set_value(Target::Keys, &n, 1.0, true, true);
 			}
 			s.history.commit();
 			s.flush();
@@ -729,7 +729,7 @@ impl AppController {
 			s.history.begin("Suggest key factors", None);
 			let mut n = 0;
 			for (name, to) in &changes {
-				if s.set_value(3, name, *to, true, true) {
+				if s.set_value(Target::Keys, name, *to, true, true) {
 					n += 1;
 				}
 			}
@@ -762,7 +762,7 @@ impl AppController {
 			self.toast("Connect the Striso first", "warn");
 			return Some("not connected");
 		}
-		if self.sound().list(2).is_empty() && self.sound().list(3).is_empty() {
+		if self.sound().list(Target::Touch).is_empty() && self.sound().list(Target::Keys).is_empty() {
 			self.toast("This firmware has no touch settings to save", "warn");
 			return Some("no settings");
 		}
@@ -781,13 +781,15 @@ impl AppController {
 		self.notify();
 		let kept_here = b.caps().kept_here;
 		// the values as the board lists them right now
-		self.refresh_params(&[2, 3], false).await;
+		self.refresh_params(&[Target::Touch, Target::Keys], false).await;
 		// and the voice keys' edits as the board lists them now (Stca)
 		if let Some(vk) = c.get_voice_keys().await {
 			self.st_mut().voice_keys = vk;
 		}
-		let expect: Vec<(i32, Vec<(String, f64)>)> =
-			[2, 3].iter().map(|&t| (t, self.sound().list(t).iter().map(|p| (p.name.clone(), p.value)).collect())).collect();
+		let expect: Vec<(Target, Vec<(String, f64)>)> = [Target::Touch, Target::Keys]
+			.iter()
+			.map(|&t| (t, self.sound().list(t).iter().map(|p| (p.name.clone(), p.value)).collect()))
+			.collect();
 		// the config to write, as the firmware builds it from what it plays now (Stcc)
 		let config = match c.get_config_uf2().await {
 			Ok(c) => c,
@@ -892,9 +894,9 @@ impl AppController {
 		let Some(Value::Object(all)) = self.store.raw("edits") else { return };
 		let voice = self.st().voice_name.clone();
 		let Some(Value::Object(mine)) = all.get(&voice) else { return };
-		let mut changes: Vec<(i32, String, f64)> = Vec::new();
+		let mut changes: Vec<(Target, String, f64)> = Vec::new();
 		for t in SOUND_TARGETS {
-			let Some(Value::Object(m)) = mine.get(&t.to_string()) else { continue };
+			let Some(Value::Object(m)) = mine.get(&t.code().to_string()) else { continue };
 			for (name, v) in m {
 				let (Some(p), Some(v)) = (self.find_param(t, name), v.as_f64()) else { continue };
 				if conform_value(&p, v) != p.value {
@@ -960,7 +962,7 @@ impl AppController {
 				let m: serde_json::Map<String, Value> =
 					s.list(t).iter().filter(|p| p.value != p.load_value).map(|p| (p.name.clone(), json!(p.value))).collect();
 				any |= !m.is_empty();
-				mine.insert(t.to_string(), Value::Object(m));
+				mine.insert(t.code().to_string(), Value::Object(m));
 			}
 		}
 		if any {
@@ -1000,8 +1002,11 @@ impl MorphHost for AppController {
 			return;
 		}
 		let (Some(weights), Some(corners)) = (weights, corners) else { return };
-		let targets: &[i32] =
-			if self.morph.try_borrow().map(|m| m.include_fx).unwrap_or_else(|_| self.morph_fx.get()) { &[0, 1] } else { &[0] };
+		let targets: &[Target] = if self.morph.try_borrow().map(|m| m.include_fx).unwrap_or_else(|_| self.morph_fx.get()) {
+			&SOUND_TARGETS
+		} else {
+			&[Target::Voice]
+		};
 		let record = phase == "change";
 		self.with_sound(|s| {
 			for &t in targets {

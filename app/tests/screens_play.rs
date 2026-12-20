@@ -14,6 +14,7 @@ use striso_live::ui::paint::Painter;
 use striso_live::ui::scale_picker::scale_search;
 use striso_live::ui::voice_keys::keys_to_offer;
 use striso_proto::harmony::{ChordRole, barry_harris_text, chord_role, scale_formula};
+use striso_proto::protocol::Target;
 
 /// one Virtual at a time (the board's library is process-wide)
 static ONE: Mutex<()> = Mutex::new(());
@@ -290,7 +291,9 @@ fn engines_and_voices_by_click() {
 	let glass = s.ctl.st().voices.iter().find(|v| v.name == "modal:wine glass").map(|v| v.index).expect("modal:wine glass");
 	s.pump(200);
 	click_on(&mut s, &format!("preset-{glass}"));
-	s.until("wine glass plays with its parameters", 10.0, |c| c.st().voice_name == "modal:wine glass" && !c.params(0).is_empty());
+	s.until("wine glass plays with its parameters", 10.0, |c| {
+		c.st().voice_name == "modal:wine glass" && !c.params(Target::Voice).is_empty()
+	});
 	assert_eq!(s.ctl.sound_title(), "wine glass");
 	s.pump(100);
 	let (x, y) = key_at(&mut s, 30);

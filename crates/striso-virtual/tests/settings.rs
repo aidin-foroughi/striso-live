@@ -17,29 +17,29 @@ fn touch_and_key_lists_through_the_client_writes_and_errors() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let touch = c.get_params(Target::TOUCH).await.expect("touch");
+		let touch = c.get_params(Target::Touch).await.expect("touch");
 		assert_eq!(touch.count as usize, touch.params.len());
 		for p in &touch.params {
 			assert!(p.value >= p.min && p.value <= p.max, "{}", p.name);
 		}
-		let keys = c.get_params(Target::KEYS).await.expect("keys");
+		let keys = c.get_params(Target::Keys).await.expect("keys");
 		assert_eq!(keys.count, 61);
 		assert_eq!(keys.params[0].name, c.get_key_layout().await.expect("layout").keys[0].name);
 		let last = touch.params.len() - 1;
 		let (errs, sub) = collect(&c.q_errors);
-		c.set_param(Target::TOUCH, 0, 2.5);
-		c.set_param(Target::TOUCH, last as i32, touch.params[last].max + 8.0); // clamped to its max
-		c.set_param(Target::KEYS, 27, 1.25);
-		c.set_param(Target::KEYS, 28, keys.params[28].max * 2.0); // out of range: Q err
-		c.set_param(Target::KEYS, 61, 1.0); // no such key: Q err
+		c.set_param(Target::Touch, 0, 2.5);
+		c.set_param(Target::Touch, last as i32, touch.params[last].max + 8.0); // clamped to its max
+		c.set_param(Target::Keys, 27, 1.25);
+		c.set_param(Target::Keys, 28, keys.params[28].max * 2.0); // out of range: Q err
+		c.set_param(Target::Keys, 61, 1.0); // no such key: Q err
 		sleep(&rt, 80).await;
-		let t2 = c.get_params(Target::TOUCH).await.unwrap().params;
+		let t2 = c.get_params(Target::Touch).await.unwrap().params;
 		assert_eq!(t2[0].value, 2.5);
 		assert_eq!(t2[last].value, touch.params[last].max);
-		let k2 = c.get_params(Target::KEYS).await.unwrap().params;
+		let k2 = c.get_params(Target::Keys).await.unwrap().params;
 		assert_eq!(k2[27].value, 1.25);
 		assert_eq!(k2[28].value, keys.params[28].value);
-		assert_eq!(*errs.borrow(), vec![QErr { target: Target::KEYS, index: 28 }, QErr { target: Target::KEYS, index: 61 }]);
+		assert_eq!(*errs.borrow(), vec![QErr { target: Target::Keys, index: 28 }, QErr { target: Target::Keys, index: 61 }]);
 		drop(sub);
 	});
 }
@@ -52,7 +52,7 @@ fn stch_follows_the_voice_each_engines_hero_knobs_are_parameters_of_its_voice_or
 		let s = boot(&rt, None).await;
 		let c = &s.c;
 		let voices = c.list_voices().await;
-		let fx: BTreeSet<String> = c.get_params(Target::FX).await.expect("fx").params.into_iter().map(|p| p.name).collect();
+		let fx: BTreeSet<String> = c.get_params(Target::Fx).await.expect("fx").params.into_iter().map(|p| p.name).collect();
 		let mut firsts = BTreeMap::new();
 		for v in &voices {
 			firsts.entry(v.engine.clone()).or_insert_with(|| v.clone());
@@ -62,7 +62,7 @@ fn stch_follows_the_voice_each_engines_hero_knobs_are_parameters_of_its_voice_or
 			assert!(c.select_voice(v.index).await.is_some_and(|s| s.ok), "{}", v.name);
 			let h = c.get_heroes().await.expect("the heroes");
 			assert_eq!(h.voice, v.index, "{}", v.name);
-			let own: BTreeSet<String> = c.get_params(Target::VOICE).await.expect("p").params.into_iter().map(|p| p.name).collect();
+			let own: BTreeSet<String> = c.get_params(Target::Voice).await.expect("p").params.into_iter().map(|p| p.name).collect();
 			for p in &h.params {
 				assert!(own.contains(p), "{}: {p}", v.name);
 			}

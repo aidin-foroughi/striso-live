@@ -6,6 +6,7 @@
 mod ui;
 
 use striso_live::controller::{AppTab, SetupMode};
+use striso_proto::protocol::Target;
 
 fn setup(lib: &std::path::Path, w: f32, h: f32) -> ui::Shot {
 	let mut s = ui::open(Some(&lib.to_path_buf()), w, h);
@@ -57,7 +58,7 @@ fn touch_sliders_and_the_key_equalizer() {
 	s.drag(x0 + w * 0.8, y);
 	s.up(x0 + w * 0.8, y, 1);
 	s.pump(400);
-	let p = s.ctl.find_param(2, "pressure").expect("pressure");
+	let p = s.ctl.find_param(Target::Touch, "pressure").expect("pressure");
 	assert!(p.value > 1.0, "the slider turned pressure up: {}", p.value);
 	assert!(s.ctl.can_undo(), "one undo entry");
 	// the key equalizer, its toggle and four keys pressed unevenly on the instrument
@@ -79,7 +80,7 @@ fn touch_sliders_and_the_key_equalizer() {
 	assert!(s.dialog().is_none());
 	let layout = s.ctl.key_layout().expect("the key layout");
 	let c = s.ctl.client().expect("a board");
-	let on_board = s.rt.block_on(async move { c.get_params(3).await }).expect("the key factors").params;
+	let on_board = s.rt.block_on(async move { c.get_params(Target::Keys).await }).expect("the key factors").params;
 	let n = |id: i32| layout.key_number_of(id).expect("a key") as usize;
 	for id in [25, 27, 29, 31] {
 		assert!((on_board[n(id)].value - s.ctl.key_param(id).expect("a factor").value).abs() < 1e-6, "key {id}");
@@ -95,8 +96,8 @@ fn touch_sliders_and_the_key_equalizer() {
 fn save_to_virtual_confirmed_and_its_status() {
 	let Some(lib) = ui::need_virtual("save") else { return };
 	let mut s = setup(&lib, 1600.0, 1000.0);
-	s.ctl.on_edit(2, "pressure", 1.5, "begin", Some("Touch pressure"), None);
-	s.ctl.on_edit(2, "pressure", 1.5, "end", None, None);
+	s.ctl.on_edit(Target::Touch, "pressure", 1.5, "begin", Some("Touch pressure"), None);
+	s.ctl.on_edit(Target::Touch, "pressure", 1.5, "end", None, None);
 	s.pump(200);
 	s.click_on("btn-save-board");
 	assert_eq!(s.dialog().as_deref(), Some("Save touch settings to the Striso?"));

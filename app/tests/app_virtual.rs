@@ -7,6 +7,7 @@ mod support;
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use striso_proto::protocol::Target;
 
 use serde_json::json;
 use striso_audio::{AudioConfig, AudioDevice, AudioPrefs, AudioRoute, AudioTransport, BLUETOOTH_NOTICE, FakeAudioBackend, gain_of};
@@ -59,7 +60,7 @@ fn settings_key_on_board(r: &Rig, id: i32) {
 	pl.control(Idc::ALT, false);
 }
 
-fn board_params(r: &Rig, t: i32) -> Vec<striso_proto::protocol::Param> {
+fn board_params(r: &Rig, t: Target) -> Vec<striso_proto::protocol::Param> {
 	let c = r.ctl.client().unwrap();
 	r.run(5000, async move { c.get_params(t).await }).unwrap().params
 }
@@ -498,7 +499,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	let ctl = r.ctl.clone();
 	r.play_virtual();
 	r.until("tuning", 5000, || ctl.st().tuning_supported == Some(true));
-	let touch = |name: &str| board_params(&r, 2).into_iter().find(|p| p.name == name).unwrap().value;
+	let touch = |name: &str| board_params(&r, Target::Touch).into_iter().find(|p| p.name == name).unwrap().value;
 	ctl.set_tab(AppTab::Setup);
 	ctl.set_setup_mode(SetupMode::Settings);
 	let k1 = tuning_key(&ctl, 1);
@@ -515,8 +516,8 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	assert_eq!(touch("pressure"), pressure);
 	assert_eq!(ctl.st().settings_selected, dial_key);
 	// a settings preset: the touch settings are read back, with a toast
-	ctl.on_edit(2, "pressure", 2.5, "begin", None, None);
-	ctl.on_edit(2, "pressure", 2.5, "end", None, None);
+	ctl.on_edit(Target::Touch, "pressure", 2.5, "begin", None, None);
+	ctl.on_edit(Target::Touch, "pressure", 2.5, "end", None, None);
 	r.pass(200);
 	assert!((touch("pressure") - 2.5).abs() < 1e-6);
 	let (pk, ptitle) = {
@@ -526,9 +527,12 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 		(*k, v.title.clone())
 	};
 	assert!(ctl.settings_click(pk));
-	r.until("read back", 5000, || (ctl.find_param(2, "pressure").unwrap().value - 2.5).abs() > 1e-6);
+	r.until("read back", 5000, || (ctl.find_param(Target::Touch, "pressure").unwrap().value - 2.5).abs() > 1e-6);
 	r.pass(300);
-	assert!((ctl.find_param(2, "pressure").unwrap().value - touch("pressure")).abs() < 1e-6, "the preset as the board loaded it");
+	assert!(
+		(ctl.find_param(Target::Touch, "pressure").unwrap().value - touch("pressure")).abs() < 1e-6,
+		"the preset as the board loaded it"
+	);
 	assert!(ctl.toasts().iter().any(|t| t.text.contains(&ptitle.replacen("Load ", "Loaded ", 1))));
 	// MIDI mode and panic answer ok; the refused keys are not switchable at all
 	let mono = *ctl.st().settings_layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::MIDI && k.short == "Mono").unwrap().0;
@@ -669,10 +673,10 @@ fn panels_virtual_fills_voices_now_playing_and_the_lists() {
 	let engines: std::collections::BTreeSet<String> = ctl.st().voices.iter().map(|v| v.engine.clone()).collect();
 	assert_eq!(engines, ctl.engines().into_iter().map(|e| e.engine).collect(), "an engine button per engine the board lists");
 	assert!(!ctl.main_knobs().is_empty());
-	let p0 = board_params(&r, 0);
-	let p1 = board_params(&r, 1);
-	assert_eq!(ctl.params(0).iter().map(|p| &p.name).collect::<Vec<_>>(), p0.iter().map(|p| &p.name).collect::<Vec<_>>());
-	assert_eq!(ctl.params(1).iter().map(|p| &p.name).collect::<Vec<_>>(), p1.iter().map(|p| &p.name).collect::<Vec<_>>());
+	let p0 = board_params(&r, Target::Voice);
+	let p1 = board_params(&r, Target::Fx);
+	assert_eq!(ctl.params(Target::Voice).iter().map(|p| &p.name).collect::<Vec<_>>(), p0.iter().map(|p| &p.name).collect::<Vec<_>>());
+	assert_eq!(ctl.params(Target::Fx).iter().map(|p| &p.name).collect::<Vec<_>>(), p1.iter().map(|p| &p.name).collect::<Vec<_>>());
 	r.finish();
 }
 
@@ -687,22 +691,22 @@ fn panels_switching_voice_reads_the_new_parameters_undo_and_redo() {
 	let wine = ctl.st().voices.iter().find(|v| v.name == "modal:wine glass").unwrap().index;
 	let c = ctl.clone();
 	r.run(10000, async move { c.select_voice(wine).await });
-	r.until("wine glass", 5000, || ctl.st().voice_name == "modal:wine glass" && !ctl.params(0).is_empty());
+	r.until("wine glass", 5000, || ctl.st().voice_name == "modal:wine glass" && !ctl.params(Target::Voice).is_empty());
 	assert_eq!(ctl.virtual_rt.instrument().unwrap().board.state().voice, wine);
 	assert_eq!(ctl.now_preset(), "wine glass");
-	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
+	let p = ctl.params(Target::Voice).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
 	let before = p.value;
-	ctl.on_edit(0, &p.name, p.min + (p.max - p.min) * 0.8, "begin", Some(&format!("Change {}", p.name)), None);
-	let now = ctl.find_param(0, &p.name).unwrap().value;
-	ctl.on_edit(0, &p.name, now, "end", None, None);
+	ctl.on_edit(Target::Voice, &p.name, p.min + (p.max - p.min) * 0.8, "begin", Some(&format!("Change {}", p.name)), None);
+	let now = ctl.find_param(Target::Voice, &p.name).unwrap().value;
+	ctl.on_edit(Target::Voice, &p.name, now, "end", None, None);
 	assert_ne!(now, before);
 	// (the board applies a write at its synth's next block: its read-back, waited for)
-	r.until("the board has it", 5000, || board_params(&r, 0)[p.index as usize].value == now);
+	r.until("the board has it", 5000, || board_params(&r, Target::Voice)[p.index as usize].value == now);
 	ctl.undo();
-	r.until("undone", 5000, || ctl.find_param(0, &p.name).unwrap().value == before);
-	r.until("the board has it back", 5000, || board_params(&r, 0)[p.index as usize].value == before);
+	r.until("undone", 5000, || ctl.find_param(Target::Voice, &p.name).unwrap().value == before);
+	r.until("the board has it back", 5000, || board_params(&r, Target::Voice)[p.index as usize].value == before);
 	ctl.redo();
-	assert_ne!(ctl.find_param(0, &p.name).unwrap().value, before);
+	assert_ne!(ctl.find_param(Target::Voice, &p.name).unwrap().value, before);
 	r.finish();
 }
 
@@ -729,8 +733,8 @@ fn panels_the_key_equalizer_live_peaks_and_suggest() {
 	let r = vrig(lib);
 	let ctl = r.ctl.clone();
 	r.play_virtual();
-	assert_eq!(ctl.params(2).len(), board_params(&r, 2).len());
-	assert_eq!(ctl.params(3).len(), board_params(&r, 3).len());
+	assert_eq!(ctl.params(Target::Touch).len(), board_params(&r, Target::Touch).len());
+	assert_eq!(ctl.params(Target::Keys).len(), board_params(&r, Target::Keys).len());
 	ctl.set_eq_on(true);
 	assert!(ctl.st().eq_on);
 	// four keys pressed unevenly on the instrument: the peaks are the firmware's, and differ
@@ -748,7 +752,7 @@ fn panels_the_key_equalizer_live_peaks_and_suggest() {
 	ctl.eq_apply(&s);
 	assert!(ctl.can_undo());
 	r.pass(200);
-	let on_board = board_params(&r, 3);
+	let on_board = board_params(&r, Target::Keys);
 	let layout = ctl.key_layout().unwrap();
 	for id in keys {
 		let n = layout.key_number_of(id).unwrap() as usize;
@@ -790,15 +794,15 @@ fn panels_save_to_striso_the_boards_drive_restart_and_read_back() {
 	let r = vrig(lib);
 	let ctl = r.ctl.clone();
 	r.play_virtual();
-	ctl.on_edit(2, "pressure", 1.5, "begin", Some("Touch pressure"), None);
-	ctl.on_edit(2, "pressure", 1.5, "end", None, None);
+	ctl.on_edit(Target::Touch, "pressure", 1.5, "begin", Some("Touch pressure"), None);
+	ctl.on_edit(Target::Touch, "pressure", 1.5, "end", None, None);
 	r.pass(300); // (the confirmation's dialog)
 	let c = ctl.clone();
 	r.run(60000, async move { c.do_save().await });
 	assert_eq!(ctl.st().save_status.cls, "ok", "{}", ctl.st().save_status.text);
 	assert!(ctl.st().save_status.text.starts_with("Saved and read back"));
 	r.until("back", 15000, || ctl.client().is_some() && !ctl.st().lists_loading);
-	assert!((ctl.find_param(2, "pressure").unwrap().value - 1.5).abs() < 1e-6);
+	assert!((ctl.find_param(Target::Touch, "pressure").unwrap().value - 1.5).abs() < 1e-6);
 	assert!(ctl.virtual_rt.instrument().unwrap().board.state().resets > 0, "the board restarted on its saved flash");
 	r.finish();
 }
@@ -816,20 +820,20 @@ fn panels_stage_the_shortcuts_and_a_b() {
 	assert!(ctl.st().shortcuts_open);
 	ctl.set_shortcuts(false);
 	// A/B: the preset as loaded, then the edits; the board plays each
-	let p = ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
-	ctl.on_edit(0, &p.name, p.min + (p.max - p.min) * 0.9, "begin", Some("x"), None);
-	let edited = ctl.find_param(0, &p.name).unwrap().value;
-	ctl.on_edit(0, &p.name, edited, "end", None, None);
+	let p = ctl.params(Target::Voice).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
+	ctl.on_edit(Target::Voice, &p.name, p.min + (p.max - p.min) * 0.9, "begin", Some("x"), None);
+	let edited = ctl.find_param(Target::Voice, &p.name).unwrap().value;
+	ctl.on_edit(Target::Voice, &p.name, edited, "end", None, None);
 	ctl.set_ab(true);
 	r.pass(100);
 	assert!(ctl.ab_on());
-	assert_eq!(ctl.find_param(0, &p.name).unwrap().value, p.load_value);
-	assert_eq!(board_params(&r, 0)[p.index as usize].value, p.load_value);
+	assert_eq!(ctl.find_param(Target::Voice, &p.name).unwrap().value, p.load_value);
+	assert_eq!(board_params(&r, Target::Voice)[p.index as usize].value, p.load_value);
 	ctl.set_ab(false);
 	r.pass(100);
 	assert!(!ctl.ab_on());
-	assert_eq!(ctl.find_param(0, &p.name).unwrap().value, edited);
-	assert_eq!(board_params(&r, 0)[p.index as usize].value, edited);
+	assert_eq!(ctl.find_param(Target::Voice, &p.name).unwrap().value, edited);
+	assert_eq!(board_params(&r, Target::Voice)[p.index as usize].value, edited);
 	assert!(!ctl.can_redo(), "A/B is not an edit");
 	r.finish();
 }
@@ -865,25 +869,25 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		c.connect().await.unwrap();
 		let mut m = ParamsModel::new(Random::new(1));
 		m.client = Some(c.clone());
-		let r = c.get_params(0).await.unwrap();
+		let r = c.get_params(Target::Voice).await.unwrap();
 		let params = r.params.iter().cloned().map(|mut p| {
 			p.load_value = p.value;
 			p
 		});
-		m.load(0, ParamSet::new(r.name.clone(), params.collect()));
-		let p = m.list(0).iter().find(|q| q.kind == Kind::Continuous).cloned().unwrap();
+		m.load(Target::Voice, ParamSet::new(r.name.clone(), params.collect()));
+		let p = m.list(Target::Voice).iter().find(|q| q.kind == Kind::Continuous).cloned().unwrap();
 		let (was, to) = (p.value, conform_value(&p, p.min + 0.7 * (p.max - p.min)));
-		assert!(!m.is_pending(0, &p.name));
-		m.on_edit(0, &p.name, to, "begin", Some("Edit"), None, 0.0);
-		m.on_edit(0, &p.name, to, "end", None, None, 0.0);
-		assert!(m.is_pending(0, &p.name), "sent, not confirmed by the board yet");
-		assert_eq!(m.pending_targets(), vec![0]);
+		assert!(!m.is_pending(Target::Voice, &p.name));
+		m.on_edit(Target::Voice, &p.name, to, "begin", Some("Edit"), None, 0.0);
+		m.on_edit(Target::Voice, &p.name, to, "end", None, None, 0.0);
+		assert!(m.is_pending(Target::Voice, &p.name), "sent, not confirmed by the board yet");
+		assert_eq!(m.pending_targets(), vec![Target::Voice]);
 		assert!(m.edited());
 		assert!(m.history.can_undo());
 		assert!(m.take_effects().edited);
 		rt.sleep(std::time::Duration::from_millis(60)).await; // the write goes out
-		assert_eq!(c.get_params(0).await.unwrap().params[p.index as usize].value, to, "the board has it");
-		let v = |m: &ParamsModel| m.find_param(0, &p.name).unwrap().value;
+		assert_eq!(c.get_params(Target::Voice).await.unwrap().params[p.index as usize].value, to, "the board has it");
+		let v = |m: &ParamsModel| m.find_param(Target::Voice, &p.name).unwrap().value;
 		m.set_ab(true, 0.0);
 		assert_eq!(v(&m), was, "A: the preset");
 		m.set_ab(false, 0.0);
@@ -894,45 +898,45 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		assert_eq!(v(&m), to);
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		// the board's word: a value changed on the board replaces the app's; the preset value stays
-		let back = c.get_params(0).await.unwrap();
-		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
-		assert!(!m.is_pending(0, &p.name), "the board read it back");
+		let back = c.get_params(Target::Voice).await.unwrap();
+		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
+		assert!(!m.is_pending(Target::Voice, &p.name), "the board read it back");
 		assert_eq!(v(&m), to);
-		c.set_param(0, p.index, p.min); // a console write the model did not make
+		c.set_param(Target::Voice, p.index, p.min); // a console write the model did not make
 		rt.sleep(std::time::Duration::from_millis(60)).await;
-		let back = c.get_params(0).await.unwrap();
-		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
+		let back = c.get_params(Target::Voice).await.unwrap();
+		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
 		assert_eq!(v(&m), conform_value(&p, p.min));
-		assert_eq!(m.find_param(0, &p.name).unwrap().load_value, was);
+		assert_eq!(m.find_param(Target::Voice, &p.name).unwrap().load_value, was);
 		// an edit the board gets after a read-back's request (its write waits for the next turn):
 		// the answer is older for it, so the app's value stays, pending, until the next read-back
-		m.on_edit(0, &p.name, to, "begin", Some("Edit"), None, 0.0);
-		m.on_edit(0, &p.name, to, "end", None, None, 0.0);
-		let back = c.get_params(0).await.unwrap();
+		m.on_edit(Target::Voice, &p.name, to, "begin", Some("Edit"), None, 0.0);
+		m.on_edit(Target::Voice, &p.name, to, "end", None, None, 0.0);
+		let back = c.get_params(Target::Voice).await.unwrap();
 		assert_eq!(back.stale, vec![p.index], "written after the request");
-		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
 		assert_eq!(v(&m), to, "not the older answer");
-		assert!(m.is_pending(0, &p.name));
+		assert!(m.is_pending(Target::Voice, &p.name));
 		rt.sleep(std::time::Duration::from_millis(60)).await;
-		let back = c.get_params(0).await.unwrap();
+		let back = c.get_params(Target::Voice).await.unwrap();
 		assert!(back.stale.is_empty());
-		m.read_back_one(0, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
 		assert_eq!(v(&m), to);
-		assert!(!m.is_pending(0, &p.name), "the next read-back confirms it");
+		assert!(!m.is_pending(Target::Voice, &p.name), "the next read-back confirms it");
 		// an answer older than a write made before its request (the board applies a write at its
 		// synth's next block): the app's value stays, pending, until an answer has it; the third
 		// that disagrees is the board's word
-		let old = c.get_params(0).await.unwrap();
-		m.on_edit(0, &p.name, was, "begin", Some("Edit"), None, 0.0);
-		m.on_edit(0, &p.name, was, "end", None, None, 0.0);
+		let old = c.get_params(Target::Voice).await.unwrap();
+		m.on_edit(Target::Voice, &p.name, was, "begin", Some("Edit"), None, 0.0);
+		m.on_edit(Target::Voice, &p.name, was, "end", None, None, 0.0);
 		for _ in 0..2 {
-			m.read_back_one(0, &old.name, old.params.clone(), true, &[]);
+			m.read_back_one(Target::Voice, &old.name, old.params.clone(), true, &[]);
 			assert_eq!(v(&m), was, "not the older answer");
-			assert!(m.is_pending(0, &p.name));
+			assert!(m.is_pending(Target::Voice, &p.name));
 		}
-		m.read_back_one(0, &old.name, old.params.clone(), true, &[]);
+		m.read_back_one(Target::Voice, &old.name, old.params.clone(), true, &[]);
 		assert_eq!(v(&m), to, "the board's word");
-		assert!(!m.is_pending(0, &p.name));
+		assert!(!m.is_pending(Target::Voice, &p.name));
 		c.disconnect().await;
 	});
 	board.dispose();

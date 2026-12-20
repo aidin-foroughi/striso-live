@@ -10,7 +10,7 @@ fn stcw_is_stcw() {
 fn the_header_and_a_line_index_icon_label_hover_dash_for_none() {
 	assert_eq!(
 		parse_words_header("words 0 modal:wine glass 21"),
-		Some(ParamsHeader { target: 0, name: "modal:wine glass".into(), count: 21 })
+		Some(ParamsHeader { target: Target::Voice, name: "modal:wine glass".into(), count: 21 })
 	);
 	let w = parse_words_line("3 release+pedal Release with the pedal|How long it rings: 0 off | 1 on. Range 0 to 3.\r").unwrap();
 	assert_eq!(

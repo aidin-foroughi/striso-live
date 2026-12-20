@@ -4,6 +4,7 @@
 mod support;
 
 use std::time::Duration;
+use striso_proto::protocol::Target;
 
 use striso_live::controller::Dot;
 use striso_live::session::session::UsbIntent;
@@ -29,8 +30,8 @@ fn strisy_alone(r: &Rig) {
 		assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 	}
 	drop(st);
-	for t in 1..4 {
-		assert!(!r.ctl.params(t).is_empty(), "target {t}'s parameters");
+	for t in [Target::Fx, Target::Touch, Target::Keys] {
+		assert!(!r.ctl.params(t).is_empty(), "target {t:?}'s parameters");
 	}
 	assert!(r.ctl.hero_missing().is_empty(), "{:?}", r.ctl.hero_missing());
 	assert!(r.ctl.problem().is_none(), "{:?}", r.ctl.problem().map(|p| p.title));

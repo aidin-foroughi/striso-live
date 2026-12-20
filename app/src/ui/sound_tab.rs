@@ -4,13 +4,14 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::params_model::MutateScope;
 use gpui::prelude::*;
 use gpui::{
 	AnyElement, ClipboardItem, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div,
 	point, px,
 };
 use striso_proto::params::{Preset, preset_to_c};
-use striso_proto::protocol::{Kind, Param};
+use striso_proto::protocol::{Kind, Param, Target};
 
 use super::chrome::Dialog;
 use super::controls::{BtnKind, MenuItem, empty_note, micro, shadow};
@@ -206,13 +207,13 @@ impl Screen {
 		if open {
 			let scope = self.ctl.mutate_scope();
 			let amount = self.ctl.mutate_amount();
-			let sel = ["0", "1", "both"].iter().position(|x| *x == scope);
+			let sel = MutateScope::ALL.iter().position(|x| *x == scope);
 			let seg = self.seg(
 				"mutate-scope",
 				&[("0", "Voice", ""), ("1", "Effects", ""), ("both", "Both", "")],
 				sel,
 				Rc::new(|s, i, _, cx| {
-					s.ctl.set_mutate_scope(["0", "1", "both"][i]);
+					s.ctl.set_mutate_scope(MutateScope::ALL[i]);
 					cx.notify();
 				}),
 				window,
@@ -371,7 +372,7 @@ impl Screen {
 	fn voice_rack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let (params, missing) = {
 			let s = self.ctl.sound();
-			let set = s.set(0);
+			let set = s.set(Target::Voice);
 			(set.params.clone(), set.missing)
 		};
 		if params.is_empty() {
@@ -392,9 +393,9 @@ impl Screen {
 			let mut knobs = div().flex().flex_wrap().items_center().gap(px(theme::S));
 			for p in &ps {
 				knobs = knobs.child(if p.kind == Kind::OnOff {
-					self.toggle_ctl(0, p, true, window, cx)
+					self.toggle_ctl(Target::Voice, p, true, window, cx)
 				} else {
-					self.knob(0, p, theme::KNOB, None, window, cx)
+					self.knob(Target::Voice, p, theme::KNOB, None, window, cx)
 				});
 			}
 			wrap = wrap
@@ -407,7 +408,7 @@ impl Screen {
 	fn fx_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let (params, missing) = {
 			let s = self.ctl.sound();
-			let set = s.set(1);
+			let set = s.set(Target::Fx);
 			(set.params.clone(), set.missing)
 		};
 		if params.is_empty() {
@@ -425,12 +426,12 @@ impl Screen {
 			let switches: Vec<Param> = ps.iter().filter(|p| p.kind == Kind::OnOff).cloned().collect();
 			let mut label = div().flex().flex_wrap().items_center().gap(px(theme::S)).child(micro(&pretty_name(&name), theme::TEXT3));
 			for sw in &switches {
-				label = label.child(self.toggle_ctl(1, sw, switches.len() > 1, window, cx));
+				label = label.child(self.toggle_ctl(Target::Fx, sw, switches.len() > 1, window, cx));
 			}
 			let enable = switches.first().cloned();
 			let mut knobs = div().flex().flex_wrap().gap(px(theme::S));
 			for p in ps.iter().filter(|p| p.kind != Kind::OnOff) {
-				knobs = knobs.child(self.knob(1, p, theme::KNOB, enable.as_ref(), window, cx));
+				knobs = knobs.child(self.knob(Target::Fx, p, theme::KNOB, enable.as_ref(), window, cx));
 			}
 			col = col.child(label).child(div().h(px(theme::S))).child(knobs).child(div().h(px(theme::L)));
 		}

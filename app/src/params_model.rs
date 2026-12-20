@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use striso_proto::client::StrisoClient;
 use striso_proto::params::{History, Random, SOUND_TARGETS, mutate_values};
-use striso_proto::protocol::{Param, conform_value};
+use striso_proto::protocol::{Param, Target, conform_value};
 
 /// A value sent to the board, not read back yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,8 +46,35 @@ impl ParamSet {
 	}
 }
 
-pub const ALL_TARGETS: [i32; 4] = [0, 1, 2, 3];
-pub const TARGET_NAMES: [&str; 4] = ["voice", "effect", "touch", "key"];
+/// A target's word in the app's messages ("Only 3 of 21 voice parameters arrived").
+pub fn target_noun(t: Target) -> &'static str {
+	match t {
+		Target::Voice => "voice",
+		Target::Fx => "effect",
+		Target::Touch => "touch",
+		Target::Keys => "key",
+	}
+}
+
+/// What Mutate moves: the voice's parameters, the effects', or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MutateScope {
+	Voice,
+	Fx,
+	Both,
+}
+
+impl MutateScope {
+	pub const ALL: [MutateScope; 3] = [MutateScope::Voice, MutateScope::Fx, MutateScope::Both];
+
+	pub fn targets(self) -> &'static [Target] {
+		match self {
+			MutateScope::Voice => &[Target::Voice],
+			MutateScope::Fx => &[Target::Fx],
+			MutateScope::Both => &[Target::Voice, Target::Fx],
+		}
+	}
+}
 
 /// What the host does after a change to the model: the knobs repaint (`values`), the toolbars show
 /// undo/redo and A/B again (`state`), the edits are kept on this computer soon (`edited`), toasts.
@@ -62,20 +89,20 @@ pub struct Effects {
 pub struct ParamsModel {
 	/// The active board's console (None without a session); the host keeps it current.
 	pub client: Option<Rc<StrisoClient>>,
-	pub params: BTreeMap<i32, ParamSet>,
-	pub locks: BTreeMap<i32, BTreeSet<String>>,
+	pub params: BTreeMap<Target, ParamSet>,
+	pub locks: BTreeMap<Target, BTreeSet<String>>,
 	pub history: History,
 	/// A/B: on while the preset's values (A) sound instead of the edits (B).
 	pub ab_on: bool,
-	ab_edits: Vec<(i32, String, f64)>,
+	ab_edits: Vec<(Target, String, f64)>,
 	dirty: bool,
 	undo_state: (bool, bool),
-	pub mutate_scope: String,
+	pub mutate_scope: MutateScope,
 	pub mutate_amount: f64,
 	random: Random,
 	/// Values the app sent that the board has not confirmed yet (target, name): shown as pending
 	/// until a read-back of their target has them ([`ParamsModel::read_back_one`]).
-	pending: BTreeMap<(i32, String), Pending>,
+	pending: BTreeMap<(Target, String), Pending>,
 	/// When the app last edited (ms on the host's clock): the board's read-back waits for the
 	/// gesture.
 	pub edit_t: f64,
@@ -87,14 +114,14 @@ impl ParamsModel {
 	pub fn new(random: Random) -> Self {
 		Self {
 			client: None,
-			params: ALL_TARGETS.iter().map(|&t| (t, ParamSet::empty())).collect(),
-			locks: [(0, BTreeSet::new()), (1, BTreeSet::new())].into_iter().collect(),
+			params: Target::ALL.iter().map(|&t| (t, ParamSet::empty())).collect(),
+			locks: SOUND_TARGETS.iter().map(|&t| (t, BTreeSet::new())).collect(),
 			history: History::default(),
 			ab_on: false,
 			ab_edits: Vec::new(),
 			dirty: false,
 			undo_state: (false, false),
-			mutate_scope: "0".into(),
+			mutate_scope: MutateScope::Voice,
 			mutate_amount: 0.12,
 			random,
 			pending: BTreeMap::new(),
@@ -111,15 +138,15 @@ impl ParamsModel {
 		self.fx.toasts.push((text.into(), kind.into()));
 	}
 
-	pub fn set(&self, t: i32) -> &ParamSet {
+	pub fn set(&self, t: Target) -> &ParamSet {
 		self.params.get(&t).expect("the four targets")
 	}
 
-	pub fn list(&self, t: i32) -> &[Param] {
+	pub fn list(&self, t: Target) -> &[Param] {
 		&self.set(t).params
 	}
 
-	pub fn is_pending(&self, t: i32, name: &str) -> bool {
+	pub fn is_pending(&self, t: Target, name: &str) -> bool {
 		self.pending.contains_key(&(t, name.to_string()))
 	}
 
@@ -127,21 +154,21 @@ impl ParamsModel {
 		!self.pending.is_empty()
 	}
 
-	pub fn pending_targets(&self) -> Vec<i32> {
-		let s: BTreeSet<i32> = self.pending.keys().map(|(t, _)| *t).collect();
+	pub fn pending_targets(&self) -> Vec<Target> {
+		let s: BTreeSet<Target> = self.pending.keys().map(|(t, _)| *t).collect();
 		s.into_iter().collect()
 	}
 
-	pub fn find_param(&self, t: i32, name: &str) -> Option<&Param> {
+	pub fn find_param(&self, t: Target, name: &str) -> Option<&Param> {
 		self.params.get(&t)?.find(name)
 	}
 
-	fn find_mut(&mut self, t: i32, name: &str) -> Option<&mut Param> {
+	fn find_mut(&mut self, t: Target, name: &str) -> Option<&mut Param> {
 		self.params.get_mut(&t)?.params.iter_mut().find(|p| p.name == name)
 	}
 
 	pub fn has_sound(&self) -> bool {
-		!self.list(0).is_empty() || !self.list(1).is_empty()
+		!self.list(Target::Voice).is_empty() || !self.list(Target::Fx).is_empty()
 	}
 
 	/// Any voice or effect value differs from the preset's.
@@ -150,14 +177,14 @@ impl ParamsModel {
 	}
 
 	/// A fresh list from the board: the preset's values are these (A/B ends).
-	pub fn load(&mut self, t: i32, set: ParamSet) {
+	pub fn load(&mut self, t: Target, set: ParamSet) {
 		self.params.insert(t, set);
 		self.pending.retain(|k, _| k.0 != t);
 		self.end_ab();
 	}
 
 	pub fn clear(&mut self) {
-		for t in ALL_TARGETS {
+		for t in Target::ALL {
 			self.params.insert(t, ParamSet::empty());
 		}
 		self.history.clear();
@@ -174,7 +201,7 @@ impl ParamsModel {
 	}
 
 	/// The one place values change: model, board (throttled by the client) and history.
-	pub fn set_value(&mut self, t: i32, name: &str, v: f64, record: bool, send: bool) -> bool {
+	pub fn set_value(&mut self, t: Target, name: &str, v: f64, record: bool, send: bool) -> bool {
 		let Some(p) = self.find_param(t, name) else { return false };
 		let v = conform_value(p, v);
 		if v == p.value {
@@ -196,7 +223,7 @@ impl ParamsModel {
 	}
 
 	/// phase: "begin" | "change" | "end"
-	pub fn on_edit(&mut self, t: i32, name: &str, v: f64, phase: &str, label: Option<&str>, key: Option<&str>, now: f64) {
+	pub fn on_edit(&mut self, t: Target, name: &str, v: f64, phase: &str, label: Option<&str>, key: Option<&str>, now: f64) {
 		if self.ab_on {
 			self.end_ab();
 			self.fx.state = true;
@@ -229,7 +256,7 @@ impl ParamsModel {
 		}
 	}
 
-	fn apply(&mut self, changes: &[(i32, String, f64)]) {
+	fn apply(&mut self, changes: &[(Target, String, f64)]) {
 		for (t, name, v) in changes {
 			self.set_value(*t, name, *v, false, true);
 		}
@@ -258,16 +285,15 @@ impl ParamsModel {
 		self.toast(format!("Redid {}", Self::lc(&e.label)), "");
 	}
 
-	pub fn set_mutate_scope(&mut self, s: &str) {
-		self.mutate_scope = s.to_string();
+	pub fn set_mutate_scope(&mut self, s: MutateScope) {
+		self.mutate_scope = s;
 		self.fx.state = true;
 	}
 
 	pub fn mutate(&mut self, now: f64) {
-		let targets: Vec<i32> = if self.mutate_scope == "both" { vec![0, 1] } else { vec![self.mutate_scope.parse().unwrap_or(0)] };
 		self.history.begin("Mutate", None);
 		let mut n = 0;
-		for t in targets {
+		for &t in self.mutate_scope.targets() {
 			let locked: HashSet<String> = self.locks.get(&t).map(|s| s.iter().cloned().collect()).unwrap_or_default();
 			let list = self.list(t).to_vec();
 			let moves = mutate_values(&list, self.mutate_amount, &mut self.random, &locked);
@@ -302,7 +328,7 @@ impl ParamsModel {
 		self.fx.state = true;
 	}
 
-	pub fn toggle_lock(&mut self, t: i32, name: &str) {
+	pub fn toggle_lock(&mut self, t: Target, name: &str) {
 		let set = self.locks.entry(t).or_default();
 		let locked = if set.remove(name) {
 			false
@@ -329,7 +355,7 @@ impl ParamsModel {
 				return;
 			}
 			self.ab_on = true;
-			let back: Vec<(i32, String, f64)> =
+			let back: Vec<(Target, String, f64)> =
 				self.ab_edits.iter().filter_map(|(t, n, _)| self.find_param(*t, n).map(|p| (*t, n.clone(), p.load_value))).collect();
 			for (t, n, v) in back {
 				self.set_value(t, &n, v, false, true);
@@ -355,10 +381,10 @@ impl ParamsModel {
 	/// [`ParamList::stale`](striso_proto::client::ParamList)) names the writes that went after it.
 	/// An answer that disagrees with a write made before its request is the board's word only the
 	/// [`Pending::MISSES`]th time (the board refused or changed the value).
-	pub fn read_back_one(&mut self, t: i32, name: &str, params: Vec<Param>, complete: bool, stale: &[i32]) -> bool {
+	pub fn read_back_one(&mut self, t: Target, name: &str, params: Vec<Param>, complete: bool, stale: &[i32]) -> bool {
 		let shape_changed = {
 			let have = self.set(t);
-			have.params.len() != params.len() || (t <= 1 && name != have.name)
+			have.params.len() != params.len() || (SOUND_TARGETS.contains(&t) && name != have.name)
 		};
 		if !shape_changed {
 			let set = self.params.get_mut(&t).expect("the four targets");

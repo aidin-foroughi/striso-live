@@ -164,8 +164,8 @@ async fn connect_like_the_app(rt: &Rt, board: Rc<dyn Transport>, layout: KeyLayo
 	c.connect().await.expect("connected");
 	c.get_version().await;
 	c.list_voices().await;
-	c.get_params(0).await;
-	c.get_params(1).await;
+	c.get_params(Target::Voice).await;
+	c.get_params(Target::Fx).await;
 	c.start_stream();
 	(c, live)
 }
@@ -252,7 +252,7 @@ fn without_a_board_unplug_is_reported_and_pending_commands_resolve() {
 		let r2 = reason.clone();
 		c.closed.listen(move |e| *r2.borrow_mut() = e.clone()).detach();
 		let c2 = c.clone();
-		let pending = rt.spawn(async move { c2.get_params(0).await });
+		let pending = rt.spawn(async move { c2.get_params(Target::Voice).await });
 		rt.sleep(Duration::from_millis(1)).await;
 		t.unplug();
 		let r = pending.await;
@@ -359,26 +359,26 @@ fn board_byte_pattern_a_param_list_names_the_values_written_after_its_request() 
 		let c = StrisoClient::new(board, rt.clone());
 		c.connect().await.expect("connected");
 		// written before the request: the list has it
-		c.set_param(0, 0, 1.0);
+		c.set_param(Target::Voice, 0, 1.0);
 		rt.sleep(Duration::from_millis(1)).await;
-		assert_eq!(c.get_params(0).await.expect("a list").stale, Vec::<i32>::new());
+		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<i32>::new());
 		// written while the request waits for its reply: the list is older for it
 		let c2 = c.clone();
-		let list = rt.spawn(async move { c2.get_params(0).await });
+		let list = rt.spawn(async move { c2.get_params(Target::Voice).await });
 		rt.sleep(Duration::from_millis(1)).await;
-		c.set_param(0, 0, 2.0);
+		c.set_param(Target::Voice, 0, 2.0);
 		rt.sleep(Duration::from_millis(17)).await;
 		assert_eq!(list.await.expect("a list").stale, vec![0]);
 		// a write the throttle holds back (twice within 16 ms) when the request goes
-		c.set_param(0, 0, 3.0);
-		c.set_param(0, 0, 4.0);
+		c.set_param(Target::Voice, 0, 3.0);
+		c.set_param(Target::Voice, 0, 4.0);
 		rt.sleep(Duration::from_millis(1)).await;
-		c.set_param(0, 0, 5.0);
-		let l = c.get_params(0).await.expect("a list");
+		c.set_param(Target::Voice, 0, 5.0);
+		let l = c.get_params(Target::Voice).await.expect("a list");
 		assert_eq!(l.stale, vec![0], "the throttled write went after the request");
 		rt.sleep(Duration::from_millis(20)).await;
-		assert_eq!(c.get_params(0).await.expect("a list").stale, Vec::<i32>::new(), "all written: none");
-		assert_eq!(c.get_params(1).await.expect("a list").stale, Vec::<i32>::new(), "another target's: none");
+		assert_eq!(c.get_params(Target::Voice).await.expect("a list").stale, Vec::<i32>::new(), "all written: none");
+		assert_eq!(c.get_params(Target::Fx).await.expect("a list").stale, Vec::<i32>::new(), "another target's: none");
 		c.disconnect().await;
 	});
 }

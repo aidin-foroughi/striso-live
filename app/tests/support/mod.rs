@@ -16,6 +16,7 @@ use striso_audio::{FakeAudioBackend, FakeMidiBackend};
 use striso_live::controller::{AppController, AppDeps, AppOptions};
 use striso_live::session::session::{Probe, UsbBackend, UsbIntent};
 use striso_live::store::Store;
+use striso_proto::protocol::Target;
 use striso_proto::rt::{ManualRuntime, Rt};
 use striso_proto::{Transport, UsbError};
 use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport};
@@ -320,7 +321,9 @@ impl Rig {
 			c.play_virtual().await;
 		});
 		self.until("Virtual plays", 15000, || {
-			self.ctl.dot() == striso_live::controller::Dot::Virtual && !self.ctl.st().lists_loading && !self.ctl.params(3).is_empty()
+			self.ctl.dot() == striso_live::controller::Dot::Virtual
+				&& !self.ctl.st().lists_loading
+				&& !self.ctl.params(Target::Keys).is_empty()
 		});
 	}
 

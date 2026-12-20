@@ -5,6 +5,7 @@
 mod support;
 
 use std::rc::Rc;
+use striso_proto::protocol::Target;
 
 use striso_live::controller::{Dot, Fix, MIN_FIRMWARE, commit_of};
 use striso_live::session::Mode;
@@ -279,7 +280,7 @@ fn connect_with_no_board_a_problem_with_its_fix_no_session() {
 }
 
 fn first_continuous(r: &Rig) -> striso_proto::protocol::Param {
-	r.ctl.params(0).into_iter().find(|q| q.kind == Kind::Continuous).expect("a continuous parameter")
+	r.ctl.params(Target::Voice).into_iter().find(|q| q.kind == Kind::Continuous).expect("a continuous parameter")
 }
 
 #[test]
@@ -287,12 +288,12 @@ fn presets_save_recall_onto_another_voice_export_and_import() {
 	let Some(lib) = need_virtual("presets") else { return };
 	let r = usb_rig(lib, Some(UsbIntent::Connected));
 	r.start();
-	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(0).is_empty());
+	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(Target::Voice).is_empty());
 	let p = first_continuous(&r);
-	r.ctl.on_edit(0, &p.name, (p.min + p.max) / 2.0, "begin", Some("x"), None);
-	let now = r.ctl.find_param(0, &p.name).unwrap().value;
-	r.ctl.on_edit(0, &p.name, now, "end", None, None);
-	let want = r.ctl.find_param(0, &p.name).unwrap().value;
+	r.ctl.on_edit(Target::Voice, &p.name, (p.min + p.max) / 2.0, "begin", Some("x"), None);
+	let now = r.ctl.find_param(Target::Voice, &p.name).unwrap().value;
+	r.ctl.on_edit(Target::Voice, &p.name, now, "end", None, None);
+	let want = r.ctl.find_param(Target::Voice, &p.name).unwrap().value;
 	r.ctl.save_current("Velvet");
 	assert_eq!(r.ctl.st().presets.len(), 1);
 	assert_eq!(r.ctl.st().presets[0].name, "Velvet");
@@ -311,10 +312,10 @@ fn presets_save_recall_onto_another_voice_export_and_import() {
 	let (c, pr) = (r.ctl.clone(), r.ctl.st().presets[0].clone());
 	r.run(10000, async move { c.recall_preset(&pr).await });
 	assert_eq!(r.ctl.st().voice_name.split(':').next(), Some("va"));
-	assert_eq!(r.ctl.find_param(0, &p.name).unwrap().value, want);
+	assert_eq!(r.ctl.find_param(Target::Voice, &p.name).unwrap().value, want);
 	r.pass(200);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(0).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
 	assert!((got.params[p.index as usize].value - want).abs() < 1e-6, "on the board");
 	r.finish();
 }
@@ -324,29 +325,29 @@ fn the_edited_sound_comes_back_after_a_reconnect_with_a_restore_action() {
 	let Some(lib) = need_virtual("restore") else { return };
 	let r = usb_rig(lib, Some(UsbIntent::Connected));
 	r.start();
-	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(0).is_empty());
+	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(Target::Voice).is_empty());
 	let p = first_continuous(&r);
 	let v = (p.min + p.max) / 2.0 + (p.max - p.min) * 0.1;
-	r.ctl.on_edit(0, &p.name, v, "begin", Some("x"), None);
-	let now = r.ctl.find_param(0, &p.name).unwrap().value;
-	r.ctl.on_edit(0, &p.name, now, "end", None, None);
+	r.ctl.on_edit(Target::Voice, &p.name, v, "begin", Some("x"), None);
+	let now = r.ctl.find_param(Target::Voice, &p.name).unwrap().value;
+	r.ctl.on_edit(Target::Voice, &p.name, now, "end", None, None);
 	r.ctl.frame(r.ctl.clock_ms(), 16.0);
-	let want = r.ctl.find_param(0, &p.name).unwrap().value;
+	let want = r.ctl.find_param(Target::Voice, &p.name).unwrap().value;
 	r.pass(1000); // the edits are kept after 0.8 s
 	// the board restarts: its preset's values again
 	unplug(&r);
 	r.until("gone", 5000, || !r.ctl.connected());
 	r.usb.as_ref().unwrap().present.set(true);
 	r.until("back", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading);
-	assert_ne!(r.ctl.find_param(0, &p.name).unwrap().value, want);
+	assert_ne!(r.ctl.find_param(Target::Voice, &p.name).unwrap().value, want);
 	let t = r.ctl.toasts().into_iter().find(|x| x.action.as_deref() == Some("Restore")).expect("a Restore toast");
 	assert!(t.text.contains("is back"));
 	(t.on_action.unwrap())();
-	assert_eq!(r.ctl.find_param(0, &p.name).unwrap().value, want);
+	assert_eq!(r.ctl.find_param(Target::Voice, &p.name).unwrap().value, want);
 	assert!(r.ctl.can_undo());
 	r.pass(200);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(0).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
 	assert!((got.params[p.index as usize].value - want).abs() < 1e-6, "restored on the board");
 	r.finish();
 }
@@ -356,16 +357,16 @@ fn an_edit_shows_pending_until_the_board_reads_it_back() {
 	let Some(lib) = need_virtual("pending") else { return };
 	let r = usb_rig(lib, Some(UsbIntent::Connected));
 	r.start();
-	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(0).is_empty());
+	r.until("lists", 15000, || r.ctl.dot() == Dot::On && !r.ctl.st().lists_loading && !r.ctl.params(Target::Voice).is_empty());
 	let p = first_continuous(&r);
 	let v = conform_value(&p, p.min + 0.8 * (p.max - p.min));
-	r.ctl.on_edit(0, &p.name, v, "begin", Some("x"), None);
-	r.ctl.on_edit(0, &p.name, v, "end", None, None);
-	assert!(r.ctl.sound().is_pending(0, &p.name));
-	r.until("confirmed by the board", 4000, || !r.ctl.sound().is_pending(0, &p.name));
-	assert!((r.ctl.find_param(0, &p.name).unwrap().value - v).abs() < 1e-6);
+	r.ctl.on_edit(Target::Voice, &p.name, v, "begin", Some("x"), None);
+	r.ctl.on_edit(Target::Voice, &p.name, v, "end", None, None);
+	assert!(r.ctl.sound().is_pending(Target::Voice, &p.name));
+	r.until("confirmed by the board", 4000, || !r.ctl.sound().is_pending(Target::Voice, &p.name));
+	assert!((r.ctl.find_param(Target::Voice, &p.name).unwrap().value - v).abs() < 1e-6);
 	let c = r.ctl.client().unwrap();
-	let got = r.run(5000, async move { c.get_params(0).await }).unwrap();
+	let got = r.run(5000, async move { c.get_params(Target::Voice).await }).unwrap();
 	assert!((got.params[p.index as usize].value - v).abs() < 1e-6);
 	r.finish();
 }

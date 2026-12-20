@@ -30,7 +30,7 @@ fn the_parameters_words_stcw_an_icon_a_label_and_a_hover_text_for_every_paramete
 		let voices = c.list_voices().await;
 		let va = voices.iter().find(|x| x.name.starts_with("va:")).expect("a va voice");
 		assert!(c.select_voice(va.index).await.expect("selected").ok);
-		let mut ps = c.get_params(Target::VOICE).await.expect("the voice's parameters");
+		let mut ps = c.get_params(Target::Voice).await.expect("the voice's parameters");
 		let Some(w) = c.get_words().await else {
 			eprintln!("skipped: this firmware has no Stcw");
 			return;
@@ -75,11 +75,11 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		let current: Vec<_> = voices.iter().filter(|x| x.current).collect();
 		assert_eq!(current.len(), 1);
 		assert_eq!(current[0].index, b.state().voice);
-		let p0 = c.get_params(Target::VOICE).await.expect("p");
+		let p0 = c.get_params(Target::Voice).await.expect("p");
 		assert_eq!(p0.name, voices[b.state().voice as usize].name);
 		assert!(p0.complete);
 		assert_eq!(p0.params.len() as i32, p0.count);
-		let f = c.get_params(Target::FX).await.expect("f");
+		let f = c.get_params(Target::Fx).await.expect("f");
 		assert_eq!(f.name, "fx");
 		assert!(f.complete);
 
@@ -88,23 +88,23 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		let sel = c.select_voice(spaced.index).await.expect("selected");
 		assert_eq!((sel.ok, sel.index, sel.name.as_deref()), (true, spaced.index, Some(spaced.name.as_str())));
 		assert_eq!(b.state().voice, spaced.index);
-		let ps = c.get_params(Target::VOICE).await.expect("p");
+		let ps = c.get_params(Target::Voice).await.expect("p");
 		assert_eq!(ps.name, spaced.name);
 
 		// a burst of writes to one parameter is coalesced; the last value wins
 		let p = ps.params.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous parameter").clone();
 		for k in 0..=100 {
-			c.set_param(Target::VOICE, p.index, p.min + (p.max - p.min) * k as f64 / 200.0);
+			c.set_param(Target::Voice, p.index, p.min + (p.max - p.min) * k as f64 / 200.0);
 		}
 		let fp = f.params.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous fx parameter").clone();
 		let f_target = conform_value(&fp, fp.min + 0.75 * (fp.max - fp.min));
-		c.set_param(Target::FX, fp.index, f_target);
+		c.set_param(Target::Fx, fp.index, f_target);
 		sleep(&rt, 80).await;
 		assert_eq!(
-			c.get_params(Target::VOICE).await.unwrap().params[p.index as usize].value,
+			c.get_params(Target::Voice).await.unwrap().params[p.index as usize].value,
 			conform_value(&p, p.min + (p.max - p.min) * 0.5)
 		);
-		assert_eq!(c.get_params(Target::FX).await.unwrap().params[fp.index as usize].value, f_target);
+		assert_eq!(c.get_params(Target::Fx).await.unwrap().params[fp.index as usize].value, f_target);
 		assert!(c.sent_params() < 10);
 
 		let l = c.get_load().await;
@@ -112,9 +112,9 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 
 		// a parameter past the voice's last: the board answers Q err
 		let (errs, sub) = collect(&c.q_errors);
-		c.set_param(Target::VOICE, ps.count, 1.0);
+		c.set_param(Target::Voice, ps.count, 1.0);
 		sleep(&rt, 80).await;
-		assert_eq!(*errs.borrow(), vec![QErr { target: Target::VOICE, index: ps.count }]);
+		assert_eq!(*errs.borrow(), vec![QErr { target: Target::Voice, index: ps.count }]);
 		drop(sub);
 
 		// keys played on the board arrive as stream messages, with the motion sensor's; every id the
@@ -148,22 +148,22 @@ fn touch_and_key_targets_list_write_clamp_and_errors() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let g = c.get_params(Target::TOUCH).await.expect("touch");
+		let g = c.get_params(Target::Touch).await.expect("touch");
 		assert!(g.complete);
-		let k = c.get_params(Target::KEYS).await.expect("keys");
+		let k = c.get_params(Target::Keys).await.expect("keys");
 		assert_eq!(k.params.len(), 61);
 		let layout = c.get_key_layout().await.expect("layout");
 		let names: Vec<_> = k.params.iter().map(|p| p.name.clone()).collect();
 		let want: Vec<_> = layout.keys.iter().map(|k| k.name.clone()).collect();
 		assert_eq!(names, want, "the key list in key-number order, named as the layout names the keys");
 		let (errs, sub) = collect(&c.q_errors);
-		c.set_param(Target::KEYS, 5, k.params[5].max * 2.0); // out of range: the board answers Q err
-		c.set_param(Target::TOUCH, 0, g.params[0].max * 2.0); // clamps to its max
-		c.set_param(Target::KEYS, 6, 1.25);
+		c.set_param(Target::Keys, 5, k.params[5].max * 2.0); // out of range: the board answers Q err
+		c.set_param(Target::Touch, 0, g.params[0].max * 2.0); // clamps to its max
+		c.set_param(Target::Keys, 6, 1.25);
 		sleep(&rt, 80).await;
-		assert_eq!(*errs.borrow(), vec![QErr { target: Target::KEYS, index: 5 }]);
-		assert_eq!(c.get_params(Target::TOUCH).await.unwrap().params[0].value, g.params[0].max);
-		let k2 = c.get_params(Target::KEYS).await.unwrap().params;
+		assert_eq!(*errs.borrow(), vec![QErr { target: Target::Keys, index: 5 }]);
+		assert_eq!(c.get_params(Target::Touch).await.unwrap().params[0].value, g.params[0].max);
+		let k2 = c.get_params(Target::Keys).await.unwrap().params;
 		assert_eq!(k2[6].value, to_float32(1.25));
 		assert_eq!(k2[5].value, k.params[5].value, "the refused write changed nothing");
 		drop(sub);
@@ -216,11 +216,11 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 		let (b, c) = (&s.b, &s.c);
 		c.start_stream(); // (the write goes out at once)
 		let (voices, voice, load, fx) =
-			futures::join!(c.list_voices(), c.get_params(Target::VOICE), c.get_load(), c.get_params(Target::FX));
+			futures::join!(c.list_voices(), c.get_params(Target::Voice), c.get_load(), c.get_params(Target::Fx));
 		assert_eq!(voices.len() as i32, b.state().voices);
-		assert_eq!(voice.map(|p: ParamList| p.target), Some(Target::VOICE));
+		assert_eq!(voice.map(|p: ParamList| p.target), Some(Target::Voice));
 		assert!(load.expect("the load").blocks >= 0);
-		assert_eq!(fx.map(|p| p.target), Some(Target::FX));
+		assert_eq!(fx.map(|p| p.target), Some(Target::Fx));
 	});
 }
 

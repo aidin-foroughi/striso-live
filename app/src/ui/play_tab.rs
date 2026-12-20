@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, div, px};
 use striso_proto::params::Preset;
-use striso_proto::protocol::{Kind, Param};
+use striso_proto::protocol::{Kind, Param, Target};
 
 use super::board_view::{BoardAnim, MotionAnim, chord_colour, function_colour};
 use super::controls::{BtnKind, MenuItem, empty_note, micro, pip, tip};
@@ -911,7 +911,7 @@ impl Screen {
 		let ctl = self.ctl.clone();
 		let knobs = ctl.main_knobs();
 		let fx = ctl.main_fx();
-		let all_fx = ctl.params(1);
+		let all_fx = ctl.params(Target::Fx);
 		let mut col = div()
 			.id("hero-panel")
 			.size_full()
@@ -946,13 +946,13 @@ impl Screen {
 					),
 			);
 		}
-		let grid = |s: &mut Screen, ps: &[Param], t: i32, window: &mut Window, cx: &mut Context<Screen>| -> Div {
+		let grid = |s: &mut Screen, ps: &[Param], t: Target, window: &mut Window, cx: &mut Context<Screen>| -> Div {
 			let mut g = div().flex().flex_wrap().gap_x(px(theme::S)).gap_y(px(theme::M));
 			for p in ps {
 				let el = if p.kind == Kind::OnOff {
 					s.toggle_ctl(t, p, true, window, cx)
 				} else {
-					let en = if t == 1 { fx_switch(&all_fx, p) } else { None };
+					let en = if t == Target::Fx { fx_switch(&all_fx, p) } else { None };
 					s.knob(t, p, knob_size, en.as_ref(), window, cx)
 				};
 				g = g.child(el);
@@ -960,10 +960,10 @@ impl Screen {
 			g
 		};
 		if !knobs.is_empty() {
-			col = col.child(grid(self, &knobs, 0, window, cx));
+			col = col.child(grid(self, &knobs, Target::Voice, window, cx));
 		}
 		if !fx.is_empty() {
-			col = col.child(div().h(px(theme::XL))).child(grid(self, &fx, 1, window, cx));
+			col = col.child(div().h(px(theme::XL))).child(grid(self, &fx, Target::Fx, window, cx));
 		}
 		if ctl.has_sound() {
 			let to = self.btn(
@@ -994,14 +994,14 @@ impl Screen {
 		if knobs.is_empty() {
 			return div().into_any_element();
 		}
-		let all_fx = ctl.params(1);
+		let all_fx = ctl.params(Target::Fx);
 		let mut row = div().id("knob-strip").h(px(theme::KNOB_STRIP + 34.0)).flex_none().flex().items_start().overflow_x_scroll();
 		for (i, p) in knobs.iter().enumerate() {
-			let t = if i >= nk { 1 } else { 0 };
+			let t = if i >= nk { Target::Fx } else { Target::Voice };
 			let el = if p.kind == Kind::OnOff {
 				self.toggle_ctl(t, p, true, window, cx)
 			} else {
-				let en = if t == 1 { fx_switch(&all_fx, p) } else { None };
+				let en = if t == Target::Fx { fx_switch(&all_fx, p) } else { None };
 				self.knob(t, p, theme::KNOB_STRIP, en.as_ref(), window, cx)
 			};
 			row = row.child(el);

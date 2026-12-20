@@ -11,7 +11,7 @@ use striso_proto::voice_keys::VoiceKeys;
 
 use super::*;
 use crate::morph_model::Corner;
-use crate::params_model::{ALL_TARGETS, ParamSet, TARGET_NAMES};
+use crate::params_model::{ParamSet, target_noun};
 use crate::session::board::Board;
 use crate::session::machine::FailEv;
 use crate::session::resources::Res;
@@ -86,10 +86,10 @@ impl AppController {
 		let w = self.me.clone();
 		subs.push(c.q_errors.listen(move |e| {
 			let Some(s) = w.upgrade() else { return };
-			let name = s.sound().list(e.target.clamp(0, 3)).iter().find(|q| q.index == e.index).map(|p| p.name.clone());
-			let what = TARGET_NAMES.get(e.target as usize).map(|t| t.to_string()).unwrap_or_else(|| e.target.to_string());
+			let name = s.sound().list(e.target).iter().find(|q| q.index == e.index).map(|p| p.name.clone());
+			let what = target_noun(e.target);
 			s.toast(&format!("The board refused {what} parameter {}", name.unwrap_or_else(|| e.index.to_string())), "warn");
-			s.log_kind(&format!("Q err {} {}", e.target, e.index), LogKind::Err);
+			s.log_kind(&format!("Q err {} {}", e.target.code(), e.index), LogKind::Err);
 		}));
 		subs.push(c.text.listen(|l: &String| app_log().add(l, LogKind::Out)));
 		subs.push(c.restreams.listen(|q: &i64| {
@@ -200,7 +200,7 @@ impl AppController {
 		self.rt
 			.spawn(async move {
 				let same = |m: &AppController| m.is_client(&c2);
-				me.refresh_params(&ALL_TARGETS, true).await;
+				me.refresh_params(&Target::ALL, true).await;
 				if usb_board && same(&me) {
 					me.trace("all lists", false);
 				}
@@ -373,10 +373,10 @@ impl AppController {
 		}
 		if self.st().current != before {
 			self.st_mut().last_sound = None;
-			self.refresh_params(&[0, 1], true).await;
-			self.read_back(&[2, 3]).await;
+			self.refresh_params(&[Target::Voice, Target::Fx], true).await;
+			self.read_back(&[Target::Touch, Target::Keys]).await;
 		} else {
-			self.read_back(&ALL_TARGETS).await;
+			self.read_back(&Target::ALL).await;
 		}
 		self.read_heroes(c).await;
 		self.refresh_tuning().await;
@@ -490,7 +490,7 @@ impl AppController {
 		self.notify();
 		// the synth thread switches at the next audio block and loads the preset's values
 		self.pause(60).await;
-		self.refresh_params(&[0, 1], true).await;
+		self.refresh_params(&[Target::Voice, Target::Fx], true).await;
 		if self.is_client(&c) {
 			self.read_heroes(&c).await;
 		}
@@ -540,7 +540,7 @@ impl AppController {
 
 	// -------------------------------------------------------------------------------- parameters
 
-	pub async fn refresh_params(&self, targets: &[i32], voice_changed: bool) {
+	pub async fn refresh_params(&self, targets: &[Target], voice_changed: bool) {
 		let Some(c) = self.client() else { return };
 		for &t in targets {
 			let mut r = c.get_params(t).await;
@@ -569,13 +569,10 @@ impl AppController {
 					let name = r.name.clone();
 					self.with_sound(|s| s.load(t, ParamSet { name, params, missing: false, complete: r.complete }));
 					if !r.complete {
-						self.toast(
-							&format!("Only {} of {} {} parameters arrived", r.params.len(), r.count, TARGET_NAMES[t as usize]),
-							"warn",
-						);
+						self.toast(&format!("Only {} of {} {} parameters arrived", r.params.len(), r.count, target_noun(t)), "warn");
 					}
 					// the voice's words (Stcw: icon, label, hover), by index
-					if t == 0 {
+					if t == Target::Voice {
 						let w = c.get_words().await;
 						if !self.is_client(&c) {
 							return;
@@ -584,7 +581,7 @@ impl AppController {
 							&& w.name == r.name
 						{
 							self.with_sound(|s| {
-								if let Some(set) = s.params.get_mut(&0) {
+								if let Some(set) = s.params.get_mut(&Target::Voice) {
 									apply_words(&mut set.params, &w.words);
 								}
 							});
@@ -593,12 +590,12 @@ impl AppController {
 				}
 			}
 		}
-		if targets.contains(&0) {
+		if targets.contains(&Target::Voice) {
 			let name = {
 				let s = self.sound();
 				let st = self.st();
-				if !s.set(0).name.is_empty() {
-					s.set(0).name.clone()
+				if !s.set(Target::Voice).name.is_empty() {
+					s.set(Target::Voice).name.clone()
 				} else {
 					st.voices.iter().find(|v| v.index == st.current).map(|v| v.name.clone()).unwrap_or_default()
 				}
@@ -631,7 +628,7 @@ impl AppController {
 
 	/// The values as the board reports them, into the parameters the UI holds (their preset values
 	/// stay); a list that changed shape is taken as new.
-	pub async fn read_back(&self, targets: &[i32]) {
+	pub async fn read_back(&self, targets: &[Target]) {
 		let Some(c) = self.client() else { return };
 		for &t in targets {
 			let r = c.get_params(t).await;
@@ -640,14 +637,14 @@ impl AppController {
 			}
 			let Some(r) = r else { continue };
 			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), r.complete, &r.stale));
-			if fresh && t == 0 {
+			if fresh && t == Target::Voice {
 				let w = c.get_words().await;
 				if self.is_client(&c)
 					&& let Some(w) = w
 					&& w.name == r.name
 				{
 					self.with_sound(|s| {
-						if let Some(set) = s.params.get_mut(&0) {
+						if let Some(set) = s.params.get_mut(&Target::Voice) {
 							apply_words(&mut set.params, &w.words);
 						}
 					});

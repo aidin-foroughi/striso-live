@@ -77,7 +77,7 @@ pub struct Reply {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamList {
-	pub target: i32,
+	pub target: Target,
 	pub name: String,
 	pub count: i32,
 	pub params: Vec<Param>,
@@ -730,12 +730,12 @@ impl StrisoClient {
 	/// Selects voice-list entry `n` (StcW); None without a reply (or for an `n` the command can't
 	/// carry).
 	pub async fn select_voice(&self, n: i32) -> Option<VoiceSelect> {
-		self.drop_pending(Target::VOICE); // queued writes would land on the new voice's parameters
+		self.drop_pending(Target::Voice); // queued writes would land on the new voice's parameters
 		let c = select_voice_command(n).ok()?;
 		self.request_one(c, DEFAULT_TIMEOUT, parse_voice_select).await
 	}
 
-	pub async fn get_params(&self, target: i32) -> Option<ParamList> {
+	pub async fn get_params(&self, target: Target) -> Option<ParamList> {
 		struct S {
 			header: Option<ParamsHeader>,
 			params: Vec<Param>,
@@ -1364,13 +1364,13 @@ impl StrisoClient {
 
 	// parameters: the latest value per parameter goes out at most every 16 ms ------------------------
 
-	pub fn set_param(&self, target: i32, index: i32, value: f64) {
+	pub fn set_param(&self, target: Target, index: i32, value: f64) {
 		{
 			let mut st = self.st.borrow_mut();
 			if !st.open {
 				return;
 			}
-			let k = target * 256 + index;
+			let k = target.code() * 256 + index;
 			let w = ParamWrite::new(target, index, value);
 			match st.dirty.iter_mut().find(|(key, _)| *key == k) {
 				Some(e) => e.1 = w,
@@ -1382,14 +1382,14 @@ impl StrisoClient {
 
 	/// The parameters of `target` (indices) whose latest value was not written before write number
 	/// `written`: still waiting to go (throttled), or written after it.
-	fn stale_params(&self, target: i32, written: u64) -> Vec<i32> {
+	fn stale_params(&self, target: Target, written: u64) -> Vec<i32> {
 		let st = self.st.borrow();
 		let mut v: Vec<i32> = st
 			.dirty
 			.iter()
 			.map(|(k, _)| *k)
 			.chain(st.param_written.iter().filter(|(_, n)| **n > written).map(|(k, _)| *k))
-			.filter(|k| k / 256 == target)
+			.filter(|k| k / 256 == target.code())
 			.map(|k| k % 256)
 			.collect();
 		v.sort_unstable();
@@ -1398,7 +1398,7 @@ impl StrisoClient {
 	}
 
 	/// Drops the parameter writes not sent yet for `target`.
-	pub fn drop_pending(&self, target: i32) {
+	pub fn drop_pending(&self, target: Target) {
 		self.st.borrow_mut().dirty.retain(|(_, p)| p.target != target);
 	}
 
@@ -1454,7 +1454,7 @@ impl StrisoClient {
 		let mut st = self.st.borrow_mut();
 		let n = st.writes;
 		for w in &batch {
-			st.param_written.insert(w.target * 256 + w.index, n);
+			st.param_written.insert(w.target.code() * 256 + w.index, n);
 		}
 		drop(st);
 		if let Some(w) = wait {

@@ -22,8 +22,8 @@ fn P() -> Vec<Param> {
 
 fn corner(v: &[(&str, f64)]) -> Snapshot {
 	let mut values = BTreeMap::new();
-	values.insert(0, v.iter().map(|(k, x)| (k.to_string(), *x)).collect());
-	values.insert(1, BTreeMap::new());
+	values.insert(Target::Voice, v.iter().map(|(k, x)| (k.to_string(), *x)).collect());
+	values.insert(Target::Fx, BTreeMap::new());
 	Snapshot::new("va:pad", values)
 }
 
@@ -66,13 +66,16 @@ fn params_morph_interpolates_continuous_values_and_snaps_integer_and_on_off_ones
 		None,
 		None,
 	];
-	let out = morph_values(&params, &corners, &[0.4, 0.6, 0.0, 0.0], 0);
+	let out = morph_values(&params, &corners, &[0.4, 0.6, 0.0, 0.0], Target::Voice);
 	let by: BTreeMap<String, f64> = out.into_iter().map(|(p, v)| (p.name, v)).collect();
 	assert_eq!(by["gain"], to_float32(2.4));
 	assert_eq!(by["steps"], 4.0);
 	assert_eq!(by["sync"], 1.0);
 	corners[1] = Some(corner(&[("gain", 4.0)]));
-	assert_eq!(morph_values(&params, &corners, &[0.4, 0.6, 0.0, 0.0], 0).into_iter().map(|o| o.0.name).collect::<Vec<_>>(), vec!["gain"]);
+	assert_eq!(
+		morph_values(&params, &corners, &[0.4, 0.6, 0.0, 0.0], Target::Voice).into_iter().map(|o| o.0.name).collect::<Vec<_>>(),
+		vec!["gain"]
+	);
 }
 
 #[test]
@@ -91,17 +94,17 @@ fn params_mutate_stays_in_range_and_skips_locked_parameters() {
 fn params_history_coalesces_a_gesture_and_undoes_redoes_it() {
 	let mut h = History::default();
 	h.begin("Change gain", Some("k"));
-	h.record(0, "gain", 1.0, 1.5);
-	h.record(0, "gain", 1.5, 2.0);
+	h.record(Target::Voice, "gain", 1.0, 1.5);
+	h.record(Target::Voice, "gain", 1.5, 2.0);
 	h.begin("Change gain", Some("k"));
-	h.record(0, "gain", 2.0, 2.5);
+	h.record(Target::Voice, "gain", 2.0, 2.5);
 	h.commit();
 	assert!(h.can_undo());
-	assert_eq!(h.undo().unwrap().changes, vec![(0, "gain".to_string(), 1.0)]);
+	assert_eq!(h.undo().unwrap().changes, vec![(Target::Voice, "gain".to_string(), 1.0)]);
 	assert!(h.undo().is_none(), "one entry");
-	assert_eq!(h.redo().unwrap().changes, vec![(0, "gain".to_string(), 2.5)]);
+	assert_eq!(h.redo().unwrap().changes, vec![(Target::Voice, "gain".to_string(), 2.5)]);
 	h.begin("noop", None);
-	h.record(0, "gain", 3.0, 3.0);
+	h.record(Target::Voice, "gain", 3.0, 3.0);
 	h.commit();
 	assert_eq!(h.undo().unwrap().label, "Change gain", "no entry for a change that changed nothing");
 }
@@ -109,8 +112,8 @@ fn params_history_coalesces_a_gesture_and_undoes_redoes_it() {
 #[test]
 fn params_presets_round_trip_through_json_and_export_to_c() {
 	let mut state = BTreeMap::new();
-	state.insert(0, P());
-	state.insert(1, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), Kind::Continuous)]);
+	state.insert(Target::Voice, P());
+	state.insert(Target::Fx, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), Kind::Continuous)]);
 	let pr = make_preset("Velvet pad #2", "va:pad", &state, None);
 	let back = parse_preset_file(&collection_json(std::slice::from_ref(&pr)));
 	assert!(back.errors.is_empty());
@@ -141,8 +144,8 @@ fn touch_key_numbers_the_per_key_list_is_in_the_key_layout_s_key_number_order_na
 	assert_eq!(kl.keys.iter().map(|k| k.id).collect::<BTreeSet<_>>(), kl.key_ids.iter().copied().collect::<BTreeSet<_>>());
 	assert_eq!(kl.key_number_of(kl.keys[27].id), Some(27));
 	assert_eq!(parse_param_line(&format!("27 {} keys 3dcccccd 41200000 3f800000 0", kl.keys[27].name)).unwrap().name, kl.keys[27].name);
-	assert_eq!(parse_params_header("params 3 keys 61"), Some(ParamsHeader { target: 3, name: "keys".into(), count: 61 }));
-	assert_eq!(parse_params_header("params 2 touch 5"), Some(ParamsHeader { target: 2, name: "touch".into(), count: 5 }));
+	assert_eq!(parse_params_header("params 3 keys 61"), Some(ParamsHeader { target: Target::Keys, name: "keys".into(), count: 61 }));
+	assert_eq!(parse_params_header("params 2 touch 5"), Some(ParamsHeader { target: Target::Touch, name: "touch".into(), count: 5 }));
 	assert_eq!(parse_param_line("27 F#2 keys 3dcccccd 41200000 3f800000 0").unwrap().name, "F#2");
 }
 

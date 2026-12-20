@@ -446,29 +446,29 @@ impl AppController {
 
 	/// The hero knobs, as the board names them for this voice (StcH): its parameters by those names.
 	pub fn main_knobs(&self) -> Vec<Param> {
-		self.hero_params(0, &self.heroes_now().map(|h| h.params).unwrap_or_default())
+		self.hero_params(Target::Voice, &self.heroes_now().map(|h| h.params).unwrap_or_default())
 	}
 
 	pub fn main_fx(&self) -> Vec<Param> {
-		self.hero_params(1, &self.heroes_now().map(|h| h.fx).unwrap_or_default())
+		self.hero_params(Target::Fx, &self.heroes_now().map(|h| h.fx).unwrap_or_default())
 	}
 
 	/// Hero names the board gave that its parameter lists do not have: shown as an error, never
 	/// replaced by a guess.
 	pub fn hero_missing(&self) -> Vec<String> {
 		let Some(h) = self.heroes_now() else { return Vec::new() };
-		if self.st().lists_loading || self.sound().list(0).is_empty() {
+		if self.st().lists_loading || self.sound().list(Target::Voice).is_empty() {
 			return Vec::new();
 		}
 		let s = self.sound();
-		let mut out: Vec<String> = h.params.iter().filter(|n| s.find_param(0, n).is_none()).cloned().collect();
-		if !s.list(1).is_empty() {
-			out.extend(h.fx.iter().filter(|n| s.find_param(1, n).is_none()).cloned());
+		let mut out: Vec<String> = h.params.iter().filter(|n| s.find_param(Target::Voice, n).is_none()).cloned().collect();
+		if !s.list(Target::Fx).is_empty() {
+			out.extend(h.fx.iter().filter(|n| s.find_param(Target::Fx, n).is_none()).cloned());
 		}
 		out
 	}
 
-	fn hero_params(&self, t: i32, names: &[String]) -> Vec<Param> {
+	fn hero_params(&self, t: Target, names: &[String]) -> Vec<Param> {
 		let s = self.sound();
 		names.iter().filter_map(|n| s.find_param(t, n).cloned()).collect()
 	}

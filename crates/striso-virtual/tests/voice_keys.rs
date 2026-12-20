@@ -5,6 +5,7 @@
 //! tests/voice_keys.rs.
 mod support;
 
+use striso_proto::protocol::Target;
 use striso_proto::voice_keys::{VOICE_KEY_CLEAR, VOICE_KEY_FACTORY};
 use support::{boot, boot_empty, run};
 
@@ -73,9 +74,9 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 			assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 		}
 		// strisy's voice has no parameters of its own (its sound is the effects'); the rest are there
-		assert_eq!(c.get_params(0).await.map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
-		for t in 1..4 {
-			assert!(c.get_params(t).await.is_some_and(|p| p.complete && !p.params.is_empty()), "target {t}'s parameters");
+		assert_eq!(c.get_params(Target::Voice).await.map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
+		for t in [Target::Fx, Target::Touch, Target::Keys] {
+			assert!(c.get_params(t).await.is_some_and(|p| p.complete && !p.params.is_empty()), "target {t:?}'s parameters");
 		}
 		support::shut_down(s).await;
 	});

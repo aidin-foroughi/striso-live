@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use striso_proto::client::StrisoClient;
-use striso_proto::protocol::Src;
+use striso_proto::protocol::{Src, Target};
 use striso_proto::rt::RealRuntime;
 use striso_usb::UsbService;
 
@@ -64,8 +64,8 @@ fn main() {
 		println!("{}  {} voices, current {}, +{} ms", ms(), voices.len(), current.join(""), since());
 		c.start_stream(); // (the write goes out at once)
 		println!("{}  LIVE (stream on) at +{} ms after connect", ms(), since());
-		let p0 = c.get_params(0).await;
-		let p1 = c.get_params(1).await;
+		let p0 = c.get_params(Target::Voice).await;
+		let p1 = c.get_params(Target::Fx).await;
 		println!("{}  params: {} voice, {} fx, +{} ms", ms(), p0.map_or(0, |p| p.params.len()), p1.map_or(0, |p| p.params.len()), since());
 		rt.sleep(Duration::from_secs_f64(seconds)).await;
 		let d = c.diagnostics();

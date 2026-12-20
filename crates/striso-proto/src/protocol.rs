@@ -108,13 +108,27 @@ impl Kind {
 	}
 }
 
-/// Parameter targets: 0 voice, 1 effects, 2 touch, 3 keys.
-pub struct Target;
+/// What a parameter belongs to: the voice, the effects, the touch, the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(i32)]
+pub enum Target {
+	Voice = 0,
+	Fx = 1,
+	Touch = 2,
+	Keys = 3,
+}
+
 impl Target {
-	pub const VOICE: i32 = 0;
-	pub const FX: i32 = 1;
-	pub const TOUCH: i32 = 2;
-	pub const KEYS: i32 = 3;
+	pub const ALL: [Target; 4] = [Target::Voice, Target::Fx, Target::Touch, Target::Keys];
+
+	/// Its number on the wire (StcQ, the lists' headers, Q err) and in preset files.
+	pub fn code(self) -> i32 {
+		self as i32
+	}
+
+	pub fn from_code(code: i32) -> Option<Target> {
+		Target::ALL.into_iter().find(|t| t.code() == code)
+	}
 }
 
 /// Key values are 14 bit signed, full scale 8191.
@@ -159,9 +173,9 @@ impl Cmd {
 	pub fn voices() -> Vec<u8> {
 		command_char('v')
 	}
-	/// p, f, g, k for targets 0..3 (another target: p).
-	pub fn params(target: i32) -> Vec<u8> {
-		command(b"pfgk"[target.clamp(0, 3) as usize])
+	/// p, f, g, k for the voice, the effects, the touch, the keys.
+	pub fn params(target: Target) -> Vec<u8> {
+		command(b"pfgk"[target.code() as usize])
 	}
 
 	/// The current voice's parameters' words: icon, label, hover (firmware with Stcw; older boards
@@ -251,14 +265,14 @@ pub fn parse_settings_key_reply(line: &str) -> Option<SettingsKeyReply> {
 /// "StcQ" + target + index + float32 little endian: 10 bytes, always in one transfer.
 pub const SET_PARAM_LENGTH: usize = 10;
 
-pub fn write_set_param(out: &mut [u8], at: usize, target: i32, index: i32, value: f64) {
+pub fn write_set_param(out: &mut [u8], at: usize, target: Target, index: i32, value: f64) {
 	out[at..at + 4].copy_from_slice(&[0x53, 0x74, 0x63, 0x51]);
-	out[at + 4] = (target & 0xff) as u8;
+	out[at + 4] = target.code() as u8;
 	out[at + 5] = (index & 0xff) as u8;
 	out[at + 6..at + 10].copy_from_slice(&(value as f32).to_le_bytes());
 }
 
-pub fn set_param_command(target: i32, index: i32, value: f64) -> Vec<u8> {
+pub fn set_param_command(target: Target, index: i32, value: f64) -> Vec<u8> {
 	let mut b = vec![0u8; SET_PARAM_LENGTH];
 	write_set_param(&mut b, 0, target, index, value);
 	b
@@ -266,13 +280,13 @@ pub fn set_param_command(target: i32, index: i32, value: f64) -> Vec<u8> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamWrite {
-	pub target: i32,
+	pub target: Target,
 	pub index: i32,
 	pub value: f64,
 }
 
 impl ParamWrite {
-	pub fn new(target: i32, index: i32, value: f64) -> Self {
+	pub fn new(target: Target, index: i32, value: f64) -> Self {
 		Self { target, index, value }
 	}
 }
@@ -552,7 +566,7 @@ pub fn parse_load(line: &str) -> Option<LoadReading> {
 /// (Stcw).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParamsHeader {
-	pub target: i32,
+	pub target: Target,
 	pub name: String,
 	pub count: i32,
 }
@@ -562,7 +576,7 @@ re!(PARAMS_HEADER, r"^params ([0-3]) (.+) (\d+)\s*$");
 /// `"params <target> <name> <count>"  (name may contain spaces, e.g. "modal:wine glass")`
 pub fn parse_params_header(line: &str) -> Option<ParamsHeader> {
 	let m = PARAMS_HEADER.captures(line)?;
-	Some(ParamsHeader { target: num(&m[1])?, name: m[2].to_string(), count: num(&m[3])? })
+	Some(ParamsHeader { target: Target::from_code(num(&m[1])?)?, name: m[2].to_string(), count: num(&m[3])? })
 }
 
 /// One live parameter as the board lists it.
@@ -642,7 +656,7 @@ re!(WORDS_HEADER, r"^words ([0-3]) (.+) (\d+)\s*$");
 /// `"words <target> <name> <count>"` (name may contain spaces)
 pub fn parse_words_header(line: &str) -> Option<ParamsHeader> {
 	let m = WORDS_HEADER.captures(line)?;
-	Some(ParamsHeader { target: num(&m[1])?, name: m[2].to_string(), count: num(&m[3])? })
+	Some(ParamsHeader { target: Target::from_code(num(&m[1])?)?, name: m[2].to_string(), count: num(&m[3])? })
 }
 
 re!(WORDS_LINE, r"^(\d+) (\S+) ([^|\r\n]*)\|(.*?)\s*$");
@@ -673,7 +687,7 @@ pub fn parse_param_line(line: &str) -> Option<Param> {
 /// A refused parameter write: `Q err <target> <index>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QErr {
-	pub target: i32,
+	pub target: Target,
 	pub index: i32,
 }
 
@@ -681,7 +695,7 @@ re!(Q_ERR, r"^Q err (\d+) (\d+)");
 
 pub fn parse_q_err(line: &str) -> Option<QErr> {
 	let m = Q_ERR.captures(line)?;
-	Some(QErr { target: num(&m[1])?, index: num(&m[2])? })
+	Some(QErr { target: Target::from_code(num(&m[1])?)?, index: num(&m[2])? })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

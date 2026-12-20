@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Pixels, Task, Window, canvas, div, px};
 use striso_proto::dials::DialInfo;
-use striso_proto::protocol::{Param, conform_value};
+use striso_proto::protocol::{Param, Target, conform_value};
 use striso_proto::settings_map::SettingsGroup;
 use striso_proto::touch::{PressureTrace, Suggestion};
 
@@ -253,7 +253,7 @@ impl Screen {
 	// sensitivity ---------------------------------------------------------------------------------
 
 	fn sensitivity(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-		let list = self.ctl.params(2);
+		let list = self.ctl.params(Target::Touch);
 		let mut col = div().flex().flex_col().child(micro("Sensitivity", theme::TEXT3)).child(div().h(px(theme::S)));
 		for p in &list {
 			col = col.child(self.touch_row(p, window, cx));
@@ -285,7 +285,7 @@ impl Screen {
 		let pos = if hi > lo { (to(p.value).clamp(lo, hi) - lo) / (hi - lo) } else { 0.0 };
 		let decimals = if p.max - p.min <= 1.0 { 3 } else { 2 };
 		let changed = (p.value - def).abs() > 1e-6;
-		let pending = self.ctl.sound().is_pending(2, &p.name);
+		let pending = self.ctl.sound().is_pending(Target::Touch, &p.name);
 		let (name, index) = (p.name.clone(), p.index);
 		let lab = label.clone();
 		let slider = self.slider(
@@ -293,24 +293,24 @@ impl Screen {
 			pos,
 			&label,
 			Some(Rc::new(move |s, x, phase, _, cx| {
-				let Some(p) = s.ctl.find_param(2, &name) else { return };
+				let Some(p) = s.ctl.find_param(Target::Touch, &name) else { return };
 				let v = conform_value(&p, from(lo + x * (hi - lo)));
 				let key = format!("touch:{index}");
 				let begin = format!("Touch {}", lab.to_lowercase());
 				match phase {
 					"end" => {
 						if !s.setup.touch_active {
-							s.ctl.on_edit(2, &name, v, "begin", Some(&begin), Some(&key));
+							s.ctl.on_edit(Target::Touch, &name, v, "begin", Some(&begin), Some(&key));
 						}
 						s.setup.touch_active = false;
-						let now = s.ctl.find_param(2, &name).map_or(v, |p| p.value);
-						s.ctl.on_edit(2, &name, now, "end", None, Some(&key));
+						let now = s.ctl.find_param(Target::Touch, &name).map_or(v, |p| p.value);
+						s.ctl.on_edit(Target::Touch, &name, now, "end", None, Some(&key));
 					}
 					_ if !s.setup.touch_active => {
 						s.setup.touch_active = true;
-						s.ctl.on_edit(2, &name, v, "begin", Some(&begin), Some(&key));
+						s.ctl.on_edit(Target::Touch, &name, v, "begin", Some(&begin), Some(&key));
 					}
-					_ => s.ctl.on_edit(2, &name, v, "change", None, Some(&key)),
+					_ => s.ctl.on_edit(Target::Touch, &name, v, "change", None, Some(&key)),
 				}
 				cx.notify();
 			})),
@@ -331,8 +331,8 @@ impl Screen {
 				&format!("Back to {}", fmt_fixed(def, decimals)),
 				false,
 				act(move |s, _, _| {
-					s.ctl.on_edit(2, &name, def, "begin", Some(&format!("Reset {lab}")), None);
-					s.ctl.on_edit(2, &name, def, "end", None, None);
+					s.ctl.on_edit(Target::Touch, &name, def, "begin", Some(&format!("Reset {lab}")), None);
+					s.ctl.on_edit(Target::Touch, &name, def, "end", None, None);
 				}),
 				window,
 				cx,
@@ -348,7 +348,7 @@ impl Screen {
 
 	fn key_equalizer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let ctl = self.ctl.clone();
-		let has = !ctl.params(3).is_empty();
+		let has = !ctl.params(Target::Keys).is_empty();
 		let (sel, follow, med) = {
 			let st = ctl.st();
 			(st.eq_selected, st.eq_follow, st.eq_median)
@@ -438,7 +438,7 @@ impl Screen {
 						s.setup.factor_active = false;
 						let sel = s.ctl.st().eq_selected;
 						if let Some(p) = s.ctl.key_param(sel) {
-							s.ctl.on_edit(3, &p.name, p.value, "end", None, None);
+							s.ctl.on_edit(Target::Keys, &p.name, p.value, "end", None, None);
 						}
 					} else {
 						s.ctl.eq_set_factor(f, if s.setup.factor_active { "change" } else { "begin" });
@@ -714,7 +714,7 @@ impl Screen {
 		let Some(p) = (if id >= 0 { ctl.key_param(id) } else { None }) else { return div().h(px(16.0)).into_any_element() };
 		let m = &self.setup.meter;
 		let f = |v: f64| if v >= 1.7 { "max".to_string() } else { fmt_fixed(v, 2) };
-		let sens = ctl.find_param(2, "pressure").map_or(1.0, |p| p.value);
+		let sens = ctl.find_param(Target::Touch, "pressure").map_or(1.0, |p| p.value);
 		let s = format!(
 			"{} now{}{}",
 			f(m.value),
@@ -743,7 +743,7 @@ impl Screen {
 		let caps = ctl.caps();
 		let reason = if !ctl.connected() {
 			Some("Nothing plays: connect the Striso or play Virtual first")
-		} else if ctl.params(2).is_empty() && ctl.params(3).is_empty() {
+		} else if ctl.params(Target::Touch).is_empty() && ctl.params(Target::Keys).is_empty() {
 			Some("This firmware has no touch settings to save")
 		} else {
 			None

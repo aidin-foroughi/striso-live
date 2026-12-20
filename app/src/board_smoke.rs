@@ -5,6 +5,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use striso_proto::protocol::Target;
+
 use crate::controller::{AppController, Dot};
 /// The board's check: connected, read and let go of (true: it answered throughout). `limit`: the
 /// seconds it may take to connect; `since_start`: how long the app had run when this began (the
@@ -45,7 +47,7 @@ pub async fn check(c: &Rc<AppController>, limit: f64, since_start: Duration, say
 		Some(l) => (l.presets.iter().filter(|p| p.factory()).count(), l.user().count(), l.store_on),
 		None => (0, 0, false),
 	};
-	let params: Vec<String> = (0..4).map(|t| format!("{}", c.params(t).len())).collect();
+	let params: Vec<String> = Target::ALL.iter().map(|&t| format!("{}", c.params(t).len())).collect();
 	let slots = c
 		.st()
 		.module_slots

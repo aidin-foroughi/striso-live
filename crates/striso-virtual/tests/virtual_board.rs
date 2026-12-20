@@ -81,14 +81,14 @@ fn connect_the_version_the_voice_list_every_parameter_list() {
 		assert_eq!(voices[0].name, "strisy");
 		let current: Vec<_> = voices.iter().filter(|x| x.current).map(|x| x.name.as_str()).collect();
 		assert_eq!(current, vec!["va:classic"]);
-		for t in [Target::VOICE, Target::FX, Target::TOUCH, Target::KEYS] {
+		for t in [Target::Voice, Target::Fx, Target::Touch, Target::Keys] {
 			let p = c.get_params(t).await.expect("a list");
 			assert!(p.complete);
 			assert_eq!(p.params.len() as i32, p.count);
 		}
-		let touch: Vec<String> = c.get_params(Target::TOUCH).await.unwrap().params.into_iter().map(|p| p.name).collect();
+		let touch: Vec<String> = c.get_params(Target::Touch).await.unwrap().params.into_iter().map(|p| p.name).collect();
 		assert_eq!(touch, ["pressure", "velocity", "tilt", "bend", "threshold"]);
-		assert_eq!(c.get_params(Target::KEYS).await.unwrap().params.len(), 61);
+		assert_eq!(c.get_params(Target::Keys).await.unwrap().params.len(), 61);
 		assert!(c.get_load().await.is_some());
 	});
 }
@@ -107,7 +107,7 @@ fn voice_switch_the_board_says_so_lists_it_as_current_its_parameters_follow() {
 		assert_eq!(sel.name.as_deref(), Some("bowed:violin"));
 		let current: Vec<_> = c.list_voices().await.into_iter().filter(|x| x.current).map(|x| x.name).collect();
 		assert_eq!(current, ["bowed:violin"]);
-		assert_eq!(c.get_params(Target::VOICE).await.unwrap().name, "bowed:violin");
+		assert_eq!(c.get_params(Target::Voice).await.unwrap().name, "bowed:violin");
 		assert!(!c.select_voice(120).await.expect("a reply").ok);
 	});
 }
@@ -119,19 +119,19 @@ fn live_parameters_a_write_lands_an_undo_restores_it_exactly() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let before = c.get_params(Target::VOICE).await.unwrap().params;
+		let before = c.get_params(Target::Voice).await.unwrap().params;
 		let p = before.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous parameter").clone();
 		let target = conform_value(&p, p.min + 0.25 * (p.max - p.min));
-		c.set_param(Target::VOICE, p.index, target);
+		c.set_param(Target::Voice, p.index, target);
 		sleep(&rt, 80).await;
-		assert_eq!(c.get_params(Target::VOICE).await.unwrap().params[p.index as usize].value, target);
-		c.set_param(Target::VOICE, p.index, p.value); // undo
+		assert_eq!(c.get_params(Target::Voice).await.unwrap().params[p.index as usize].value, target);
+		c.set_param(Target::Voice, p.index, p.value); // undo
 		sleep(&rt, 80).await;
-		let after = c.get_params(Target::VOICE).await.unwrap().params;
+		let after = c.get_params(Target::Voice).await.unwrap().params;
 		assert_eq!(after.iter().map(|x| x.value).collect::<Vec<_>>(), before.iter().map(|x| x.value).collect::<Vec<_>>());
 		// a write the board refuses comes back as Q err
 		let err = c.q_errors.next();
-		c.set_param(Target::VOICE, 250, 1.0);
+		c.set_param(Target::Voice, 250, 1.0);
 		let e = rt.timeout(Duration::from_secs(2), err).await.expect("a Q err in time");
 		assert_eq!(e.index, 250);
 	});
@@ -144,14 +144,14 @@ fn touch_and_key_parameters_clamped_as_the_firmware_does() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		c.set_param(Target::TOUCH, 0, 2.5);
-		c.set_param(Target::TOUCH, 1, 99.0); // clamped to 4
-		c.set_param(Target::KEYS, 30, 1.25);
+		c.set_param(Target::Touch, 0, 2.5);
+		c.set_param(Target::Touch, 1, 99.0); // clamped to 4
+		c.set_param(Target::Keys, 30, 1.25);
 		sleep(&rt, 80).await;
-		let t = c.get_params(Target::TOUCH).await.unwrap().params;
+		let t = c.get_params(Target::Touch).await.unwrap().params;
 		assert_eq!(t[0].value, 2.5);
 		assert_eq!(t[1].value, 4.0);
-		assert_eq!(c.get_params(Target::KEYS).await.unwrap().params[30].value, 1.25);
+		assert_eq!(c.get_params(Target::Keys).await.unwrap().params[30].value, 1.25);
 	});
 }
 
@@ -215,17 +215,17 @@ fn a_b_two_parameter_sets_swapped_over_the_console_come_back_exactly() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
-		let ps = c.get_params(Target::VOICE).await.unwrap().params;
+		let ps = c.get_params(Target::Voice).await.unwrap().params;
 		let a: Vec<f64> = ps.iter().map(|p| p.value).collect();
 		let b2: Vec<f64> =
 			ps.iter().map(|p| if p.kind == Kind::Continuous { conform_value(p, p.min + 0.7 * (p.max - p.min)) } else { p.value }).collect();
 		for _ in 0..2 {
 			for set in [&b2, &a] {
 				for (i, v) in set.iter().enumerate() {
-					c.set_param(Target::VOICE, i as i32, *v);
+					c.set_param(Target::Voice, i as i32, *v);
 				}
 				sleep(&rt, 150).await;
-				assert_eq!(c.get_params(Target::VOICE).await.unwrap().params.iter().map(|p| p.value).collect::<Vec<_>>(), *set);
+				assert_eq!(c.get_params(Target::Voice).await.unwrap().params.iter().map(|p| p.value).collect::<Vec<_>>(), *set);
 			}
 		}
 	});
@@ -279,24 +279,24 @@ fn save_to_striso_stcc_stcb_the_update_drive_save_touch_the_restart_the_values_r
 	run(|rt| async move {
 		let b = realtime(BoardOptions::default());
 		let c = connect(&rt, &b).await;
-		let touch = c.get_params(Target::TOUCH).await.unwrap().params;
-		let keys = c.get_params(Target::KEYS).await.unwrap().params;
-		c.set_param(Target::TOUCH, touch.iter().position(|p| p.name == "pressure").expect("pressure") as i32, 1.75);
-		c.set_param(Target::KEYS, keys.iter().position(|p| p.name == "D_3").expect("D_3") as i32, 1.4);
-		c.get_params(Target::KEYS).await; // the writes landed
+		let touch = c.get_params(Target::Touch).await.unwrap().params;
+		let keys = c.get_params(Target::Keys).await.unwrap().params;
+		c.set_param(Target::Touch, touch.iter().position(|p| p.name == "pressure").expect("pressure") as i32, 1.75);
+		c.set_param(Target::Keys, keys.iter().position(|p| p.name == "D_3").expect("D_3") as i32, 1.4);
+		c.get_params(Target::Keys).await; // the writes landed
 		// the firmware builds the config from what it plays now
 		assert_eq!(c.get_config_uf2().await.expect("the config").len() % 512, 0);
 		let backups = TempDir::new("sv_backup");
 		save_through_the_drive(&rt, &b, &c, &backups).await;
 		let c = connect(&rt, &b).await;
-		assert!((c.get_params(Target::TOUCH).await.unwrap().params[0].value - 1.75).abs() < 1e-6);
-		let d3 = c.get_params(Target::KEYS).await.unwrap().params.into_iter().find(|p| p.name == "D_3").expect("D_3");
+		assert!((c.get_params(Target::Touch).await.unwrap().params[0].value - 1.75).abs() < 1e-6);
+		let d3 = c.get_params(Target::Keys).await.unwrap().params.into_iter().find(|p| p.name == "D_3").expect("D_3");
 		assert!((d3.value - 1.4).abs() < 1e-6);
 		c.disconnect().await;
 		// kept in the board's flash: a new board from it has them too
 		let b2 = realtime(BoardOptions { flash: Some(b.flash()), ..Default::default() });
 		let c2 = connect(&rt, &b2).await;
-		assert!((c2.get_params(Target::TOUCH).await.unwrap().params[0].value - 1.75).abs() < 1e-6);
+		assert!((c2.get_params(Target::Touch).await.unwrap().params[0].value - 1.75).abs() < 1e-6);
 		c2.disconnect().await;
 		b2.dispose();
 		b.dispose();
@@ -478,8 +478,8 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		let b2 = b.clone();
 		until10(&rt, move || b2.state().voice == entry).await;
 		// Save to Striso: the board's edits, through the drive; the restart; the key holds the engine
-		assert!(!c.get_params(Target::TOUCH).await.unwrap().params.is_empty());
-		assert!(!c.get_params(Target::KEYS).await.unwrap().params.is_empty());
+		assert!(!c.get_params(Target::Touch).await.unwrap().params.is_empty());
+		assert!(!c.get_params(Target::Keys).await.unwrap().params.is_empty());
 		let backups = TempDir::new("sv_backup");
 		save_through_the_drive(&rt, &b, &c, &backups).await;
 		let c = connect(&rt, &b).await;

@@ -23,6 +23,7 @@ use striso_live::controller::{AppController, AppDeps, AppOptions};
 use striso_live::store::Store;
 use striso_live::theme;
 use striso_live::ui::{Chrome, Screen};
+use striso_proto::protocol::Target;
 use striso_proto::rt::RealRuntime;
 
 /// the chrome of the screenshots: the window's own buttons drawn (as on Windows and Linux)
@@ -343,7 +344,7 @@ impl Shot {
 			})
 			.detach();
 		self.until("Virtual plays with its lists read", 20.0, |c| {
-			c.dot() == striso_live::controller::Dot::Virtual && !c.st().lists_loading && !c.params(3).is_empty()
+			c.dot() == striso_live::controller::Dot::Virtual && !c.st().lists_loading && !c.params(Target::Keys).is_empty()
 		});
 	}
 }
