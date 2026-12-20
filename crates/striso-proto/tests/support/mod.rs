@@ -1,11 +1,10 @@
-//! The tests' helpers: where the firmware source is (its cross-checks), the firmware's console
-//! replies recorded from the virtual board (tests/fixtures/*.txt), and a transport that answers
-//! nothing.
+//! The tests' helpers: the firmware's console replies recorded from the virtual board
+//! (tests/fixtures/*.txt), and a transport that answers nothing.
 #![allow(dead_code)]
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -13,60 +12,6 @@ use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use striso_proto::rt::Completer;
 use striso_proto::{KeyLayout, Transport, UsbError, parse_key_layout};
-
-// ---------------------------------------------------------------------------------------------
-// the firmware source
-//
-// The firmware is its own repository. The tests that compare against it look for it in
-// $STRISO_FW_DIR, else in ../striso-control-firmware next to this repository, else in the
-// project's checkout, and skip with a message saying so when it is not there.
-//
-// Two layouts are understood: the flat one (voice_*.h, fx.h, synth_control.cpp at the root) and
-// the split one (dsp/include/striso_dsp/ for the DSP headers, src/synth/ for synth_control.cpp);
-// tools/ is at the root in both.
-
-/// The striso-live repository root (crates/striso-proto/../..).
-pub fn repo_root() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The firmware checkout that was asked for (it may not exist).
-pub fn firmware_path() -> PathBuf {
-	if let Ok(env) = std::env::var("STRISO_FW_DIR")
-		&& !env.is_empty()
-	{
-		return PathBuf::from(env);
-	}
-	let next = repo_root().join("../striso-control-firmware");
-	if next.exists() {
-		return next;
-	}
-	PathBuf::from(r"D:\clients\sorbet\projects\striso\striso-control-firmware")
-}
-
-/// Where a source file may live, relative to the checkout: flat, then the split layout.
-pub const FIRMWARE_SOURCE_DIRS: [&str; 5] = ["", "dsp/include/striso_dsp", "src/synth", "src", "dsp/include"];
-
-/// A firmware source file by its name (voice_brass.h, fx.h, synth_control.cpp) in either
-/// layout, or None when this checkout has none.
-pub fn firmware_file(name: &str, dir: Option<&Path>) -> Option<PathBuf> {
-	let d = dir.map_or_else(firmware_path, Path::to_path_buf);
-	FIRMWARE_SOURCE_DIRS.iter().map(|sub| if sub.is_empty() { d.join(name) } else { d.join(sub).join(name) }).find(|f| f.exists())
-}
-
-/// The firmware checkout, when it holds the firmware source (synth_control.cpp, in either layout).
-pub fn firmware_dir() -> Option<PathBuf> {
-	let d = firmware_path();
-	firmware_file("synth_control.cpp", Some(&d)).map(|_| d)
-}
-
-/// The skip reason for tests that need the firmware source.
-pub fn firmware_missing() -> String {
-	format!(
-		"firmware source not found at {}: set STRISO_FW_DIR to a striso-control-firmware checkout, or check it out next to striso-live",
-		firmware_path().display()
-	)
-}
 
 // ---------------------------------------------------------------------------------------------
 // the recorded replies: `#` header lines (the firmware they came from), then sections

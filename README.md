@@ -312,14 +312,11 @@ cargo test -p striso-audio                                               # the s
 Run it from the build: `build\app\Striso Live\StrisoLive.exe` (Windows) or
 `open "build/app/Striso Live.app"`; `--virtual --no-usb` without a board.
 
-**Firmware cross-checks.** Some `striso_core` tests compare with the firmware source (the hero
-knob names, the settings map). They look for a
+**Firmware cross-checks.** striso-bench's marker test compares its latency marker with the
+firmware's table (`src/usb/usb_audio_core.h`). It looks for a
 [striso-control-firmware](https://github.com/aidin-foroughi/striso-control-firmware) checkout in
-`$STRISO_FW_DIR`, else in `../striso-control-firmware` next to this repository, and skip with a
-message when there is none. Both firmware layouts work: the flat one (`voice_*.h`, `fx.h`,
-`synth_control.cpp` at the root) and the split one (`dsp/include/striso_dsp/`, `src/synth/`).
-An engine newer than the checkout is skipped with a message; its voice key may be missing from
-the checkout's `synth_control.cpp`.
+`$STRISO_FW_DIR`, else in `../striso-control-firmware` next to this repository, and skips with a
+message when there is none.
 
 **CI.** `.github/workflows/striso-live.yml` (`ci/app.sh`) runs on Windows, macOS and Linux for every
 push to main and every pull request, and uploads the archives and the screenshots as workflow

@@ -33,7 +33,6 @@ fn firmware_pn() -> Option<Vec<i32>> {
 		c.push(Path::new(&e).to_path_buf());
 	}
 	c.push(root.join("../striso-control-firmware"));
-	c.push(root.join("../../../projects/striso/striso-control-firmware"));
 	let re = Regex::new(r"ua_mark_pn\[UA_MARK_FRAMES\]\s*=\s*\{([^}]*)\}").expect("regex");
 	for d in c {
 		let Ok(t) = std::fs::read_to_string(d.join("src/usb/usb_audio_core.h")) else { continue };
