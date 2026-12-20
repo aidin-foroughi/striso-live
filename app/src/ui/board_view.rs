@@ -22,7 +22,6 @@ use striso_proto::harmony::{
 };
 use striso_proto::layout::{ControlButton, ControlFunction, ControlShape, KeyInfo, KeyLayout, Plate};
 use striso_proto::protocol::Target;
-use striso_proto::settings_map::group_color;
 use striso_proto::tuning::cents_text;
 
 use super::accidentals::draw_qt_label;
@@ -766,7 +765,7 @@ fn draw_settings(p: &mut Painter, ctl: &AppController, layout: &KeyLayout, g: &G
 		let col = match (&f.engine, f.danger) {
 			(Some(e), _) => theme::engine_color(e, None),
 			(None, true) => theme::ERROR,
-			(None, false) => theme::opaque(group_color(&f.group).unwrap_or(0xFFFFFF) as u32),
+			(None, false) => theme::opaque(f.group.colour() as u32),
 		};
 		// the tuning the board plays now, named from its values when it reports them
 		let current_tuning = f.tuning().is_some() && board_tuning == f.tuning();

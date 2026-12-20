@@ -271,7 +271,7 @@ impl Screen {
 					parts.push(format!("click to select{}", on.map_or(String::new(), |n| format!(" (on {n})"))));
 				} else if f.switchable {
 					parts.push(format!("click to switch{}", on.map_or(String::new(), |n| format!(" (on {n})"))));
-				} else if f.group == SettingsGroup::SENS {
+				} else if f.group == SettingsGroup::Sensitivity {
 					parts.push("set it under Sensitivity".into());
 				} else if !f.danger && f.knob.is_some() {
 					parts.push("a dial: set on the instrument".into());

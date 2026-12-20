@@ -9,39 +9,77 @@ pub const HOW_TO_SETTINGS: [&str; 3] = [
 	"Release the key, then the Settings button. Changes last until the Striso is switched off; settings presets 1 to 8 load stored settings.",
 ];
 
-pub struct SettingsGroup;
-impl SettingsGroup {
-	pub const MIDI: &str = "MIDI mode";
-	pub const LAYOUT: &str = "Layout";
-	pub const SENS: &str = "Sensitivity";
-	pub const VOICE: &str = "Voice";
-	pub const TUNING: &str = "Tuning";
-	pub const PRESET: &str = "Settings preset";
-	pub const MIDI2: &str = "MIDI";
-	pub const SYSTEM: &str = "System";
-	pub const ORDER: [&str; 8] = [Self::MIDI, Self::LAYOUT, Self::SENS, Self::VOICE, Self::TUNING, Self::PRESET, Self::MIDI2, Self::SYSTEM];
+/// A settings key's group (StcX's group word).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SettingsGroup {
+	/// "midi": the MIDI modes
+	MidiMode,
+	Layout,
+	/// "sens": the sensitivities
+	Sensitivity,
+	Voice,
+	Tuning,
+	/// "preset": the settings presets
+	Preset,
+	/// "midi2": MIDI's other settings
+	Midi,
+	System,
 }
 
-/// Rim colours of the groups (0xRRGGBB).
-pub const GROUP_COLORS: [(&str, i32); 8] = [
-	(SettingsGroup::MIDI, 0x8fdcec),
-	(SettingsGroup::LAYOUT, 0x8fdcec),
-	(SettingsGroup::SENS, 0xf4d27a),
-	(SettingsGroup::VOICE, 0xffffff),
-	(SettingsGroup::TUNING, 0xb9a3ff),
-	(SettingsGroup::PRESET, 0x8fe3a4),
-	(SettingsGroup::MIDI2, 0x8fdcec),
-	(SettingsGroup::SYSTEM, 0xff8a65),
-];
+impl SettingsGroup {
+	/// The firmware's word for it (synth_settings_keys_print).
+	pub fn from_word(word: &str) -> Option<SettingsGroup> {
+		Some(match word {
+			"midi" => SettingsGroup::MidiMode,
+			"layout" => SettingsGroup::Layout,
+			"sens" => SettingsGroup::Sensitivity,
+			"voice" => SettingsGroup::Voice,
+			"tuning" => SettingsGroup::Tuning,
+			"preset" => SettingsGroup::Preset,
+			"midi2" => SettingsGroup::Midi,
+			"system" => SettingsGroup::System,
+			_ => return None,
+		})
+	}
 
-/// A group's rim colour (0xRRGGBB), or None for a group the overlay does not know.
-pub fn group_color(group: &str) -> Option<i32> {
-	GROUP_COLORS.iter().find(|(g, _)| *g == group).map(|(_, c)| *c)
+	/// The overlay's rim colour for its keys (0xRRGGBB).
+	pub fn colour(self) -> i32 {
+		match self {
+			SettingsGroup::MidiMode | SettingsGroup::Layout | SettingsGroup::Midi => 0x8fdcec,
+			SettingsGroup::Sensitivity => 0xf4d27a,
+			SettingsGroup::Voice => 0xffffff,
+			SettingsGroup::Tuning => 0xb9a3ff,
+			SettingsGroup::Preset => 0x8fe3a4,
+			SettingsGroup::System => 0xff8a65,
+		}
+	}
+}
+
+/// What a settings key does with Settings held (StcX).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+	/// A press switches to it (a MIDI mode, a tuning, a voice...).
+	Switch,
+	/// Tilting it steps a value (a sensitivity, the volume...).
+	Dial,
+	/// A press does something once (Reset, Send cfg, Panic).
+	Action,
+}
+
+impl KeyKind {
+	pub fn from_word(word: &str) -> Option<KeyKind> {
+		match word {
+			"switch" => Some(KeyKind::Switch),
+			"dial" => Some(KeyKind::Dial),
+			"action" => Some(KeyKind::Action),
+			_ => None,
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsKey {
-	pub group: String,
+	pub group: SettingsGroup,
 	pub short: String,
 	pub title: String,
 	pub knob: Option<String>,
@@ -51,8 +89,7 @@ pub struct SettingsKey {
 	pub led: Option<[i32; 3]>,
 	pub uncertain: bool,
 	pub danger: bool,
-	/// 'switch', 'dial' or 'action' (StcX).
-	pub kind: String,
+	pub kind: KeyKind,
 	/// A switch the app may press over USB (StcK): MIDI modes, tunings, settings presets, voices,
 	/// Panic. Dial keys (sensitivities, volume...) are set from the app's own controls instead, and
 	/// the firmware refuses Reset and Send cfg.
@@ -64,9 +101,9 @@ pub struct SettingsKey {
 
 impl SettingsKey {
 	/// A switch key with these words and nothing else (the other fields are set as needed).
-	pub fn new(group: &str, short: &str, title: &str) -> Self {
+	pub fn new(group: SettingsGroup, short: &str, title: &str) -> Self {
 		Self {
-			group: group.into(),
+			group,
 			short: short.into(),
 			title: title.into(),
 			knob: None,
@@ -75,7 +112,7 @@ impl SettingsKey {
 			led: None,
 			uncertain: false,
 			danger: false,
-			kind: "switch".into(),
+			kind: KeyKind::Switch,
 			switchable: false,
 			number: None,
 		}
@@ -83,7 +120,7 @@ impl SettingsKey {
 
 	/// The settings card's tuning this key loads (0..8), as the board says (StcX), or None.
 	pub fn tuning(&self) -> Option<i32> {
-		if self.group == SettingsGroup::TUNING { self.number } else { None }
+		if self.group == SettingsGroup::Tuning { self.number } else { None }
 	}
 
 	/// The full description: title (and '?'), the knob, the detail, the key.

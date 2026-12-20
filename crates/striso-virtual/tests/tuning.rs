@@ -46,11 +46,11 @@ fn the_keys_switch_tuning_midi_mode_preset_and_voice_dials_actions_and_keys_with
 		assert_eq!(c.press_settings_key(tuning_key(0)).await, ok(tuning_key(0)));
 		assert_eq!(c.get_state().await.expect("the state").tuning(), Some(0));
 		// MIDI mono (key 4 on the settings card)
-		assert_eq!(layout.get(4).expect("key 4").group, SettingsGroup::MIDI);
+		assert_eq!(layout.get(4).expect("key 4").group, SettingsGroup::MidiMode);
 		assert_eq!(c.press_settings_key(4).await, ok(4));
 		assert_eq!(c.get_state().await.expect("the state").midi(), Some("midimono"));
 		// a settings preset
-		let preset = *layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::PRESET).expect("a preset key").0;
+		let preset = *layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::Preset).expect("a preset key").0;
 		assert_eq!(c.press_settings_key(preset).await, ok(preset));
 		// a voice key: its engine plays
 		let (vk, engine, _) = layout.voice_keys().into_iter().find(|v| v.1 != "va").expect("a voice key");

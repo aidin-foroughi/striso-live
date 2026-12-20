@@ -235,9 +235,9 @@ fn settings_layout_and_state_the_stcx_reply_parses_kinds_groups_engines_led_colo
 	for id in l.keys.keys() {
 		assert!(kl.key_ids.contains(id), "key {id} is a key on the board");
 	}
-	assert_eq!(l.get(0).unwrap().group, SettingsGroup::MIDI);
+	assert_eq!(l.get(0).unwrap().group, SettingsGroup::MidiMode);
 	assert!(l.get(0).unwrap().switchable);
-	assert_eq!(l.get(6).unwrap().kind, "dial");
+	assert_eq!(l.get(6).unwrap().kind, KeyKind::Dial);
 	assert!(!l.get(6).unwrap().switchable);
 	assert_eq!(l.get(24).unwrap().engine.as_deref(), Some("bowed"));
 	assert_eq!(l.get(24).unwrap().led, Some([0x40, 0, 0]));

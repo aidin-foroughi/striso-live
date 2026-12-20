@@ -838,7 +838,7 @@ impl Screen {
 				.settings_layout
 				.keys
 				.iter()
-				.filter(|(_, k)| k.group == SettingsGroup::MIDI && k.switchable)
+				.filter(|(_, k)| k.group == SettingsGroup::MidiMode && k.switchable)
 				.map(|(id, k)| (*id, k.short.clone(), k.title.clone()))
 				.collect();
 			(st.board_state.clone(), modes, st.dials.clone())

@@ -231,10 +231,10 @@ impl AppController {
 			self.st_mut().state_count = n;
 		}
 		self.read_board(&c).await;
-		if f.group == SettingsGroup::PRESET {
+		if f.group == SettingsGroup::Preset {
 			self.toast(&format!("Loaded {}", f.title.replacen("Load ", "", 1)), "");
 		}
-		if f.group == SettingsGroup::MIDI {
+		if f.group == SettingsGroup::MidiMode {
 			self.toast(&f.title, "");
 		}
 		if id == 63 {

@@ -25,7 +25,7 @@ use striso_proto::harmony::{ChordRole, chord_role};
 use striso_proto::params::Random;
 use striso_proto::protocol::{Idc, Kind, conform_value};
 use striso_proto::rt::RealRuntime;
-use striso_proto::settings_map::SettingsGroup;
+use striso_proto::settings_map::{KeyKind, SettingsGroup};
 use striso_virtual::{StrisoVirtualLib, VirtualBoardTransport};
 use support::*;
 
@@ -306,7 +306,7 @@ fn midi_out_the_boards_mode_switched_with_its_keys_and_read_back() {
 	r.play_virtual();
 	assert_eq!(ctl.st().board_state.as_ref().unwrap().midi(), Some("mpe"));
 	// the MIDI switches are the board's settings keys (StcX); Poly is key 2, pressed over USB
-	assert_eq!(ctl.st().settings_layout.get(2).map(|k| k.group.clone()).as_deref(), Some(SettingsGroup::MIDI));
+	assert_eq!(ctl.st().settings_layout.get(2).map(|k| k.group), Some(SettingsGroup::MidiMode));
 	let c = ctl.clone();
 	assert!(r.run(5000, async move { c.press_settings_key(2).await }));
 	r.until("poly", 2000, || ctl.st().board_state.as_ref().and_then(|s| s.midi().map(str::to_string)).as_deref() == Some("poly"));
@@ -509,7 +509,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	assert_eq!(ctl.st().settings_selected, k1);
 	assert!(ctl.clock_ms() - ctl.st().led_pulse_t < 60000.0, "the led pulse was asked for");
 	// a dial key only selects
-	let dial_key = *ctl.st().settings_layout.keys.iter().find(|(_, k)| k.kind == "dial").unwrap().0;
+	let dial_key = *ctl.st().settings_layout.keys.iter().find(|(_, k)| k.kind == KeyKind::Dial).unwrap().0;
 	let pressure = touch("pressure");
 	assert!(ctl.settings_click(dial_key));
 	r.pass(500);
@@ -523,7 +523,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	let (pk, ptitle) = {
 		let st = ctl.st();
 		let (k, v) =
-			st.settings_layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::PRESET && k.title == "Load settings preset 1").unwrap();
+			st.settings_layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::Preset && k.title == "Load settings preset 1").unwrap();
 		(*k, v.title.clone())
 	};
 	assert!(ctl.settings_click(pk));
@@ -535,7 +535,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	);
 	assert!(ctl.toasts().iter().any(|t| t.text.contains(&ptitle.replacen("Load ", "Loaded ", 1))));
 	// MIDI mode and panic answer ok; the refused keys are not switchable at all
-	let mono = *ctl.st().settings_layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::MIDI && k.short == "Mono").unwrap().0;
+	let mono = *ctl.st().settings_layout.keys.iter().find(|(_, k)| k.group == SettingsGroup::MidiMode && k.short == "Mono").unwrap().0;
 	let c = ctl.clone();
 	assert!(r.run(5000, async move { c.press_settings_key(mono).await }));
 	let c = ctl.client().unwrap();

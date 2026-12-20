@@ -6,25 +6,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::protocol::{num, re};
-use crate::settings_map::{SettingsGroup, SettingsKey};
+use crate::settings_map::{KeyKind, SettingsGroup, SettingsKey};
 
-re!(X_LINE, r"^X (\d+) (switch|dial|action) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
+re!(X_LINE, r"^X (\d+) (\w+) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
 re!(X_HEAD, r"^X keys (\d+)$");
-
-/// The firmware's group words, as the overlay names them.
-pub fn settings_group_of(word: &str) -> Option<&'static str> {
-	Some(match word {
-		"midi" => SettingsGroup::MIDI,
-		"layout" => SettingsGroup::LAYOUT,
-		"sens" => SettingsGroup::SENS,
-		"voice" => SettingsGroup::VOICE,
-		"tuning" => SettingsGroup::TUNING,
-		"preset" => SettingsGroup::PRESET,
-		"midi2" => SettingsGroup::MIDI2,
-		"system" => SettingsGroup::SYSTEM,
-		_ => return None,
-	})
-}
 
 /// The settings-key layout as the board lists it: key id -> what it does with Settings held.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,7 +63,9 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 		}
 		let Some(m) = X_LINE.captures(l) else { continue };
 		let Some(id) = num::<i32>(&m[1]) else { continue };
-		let group = settings_group_of(&m[3]).map_or_else(|| m[3].to_string(), str::to_string);
+		// a kind or a group this app does not know: not a whole reply
+		let kind = KeyKind::from_word(&m[2])?;
+		let group = SettingsGroup::from_word(&m[3])?;
 		let number = num::<i32>(&m[4]);
 		let engine = if &m[5] == "-" { None } else { Some(m[5].to_string()) };
 		let led_hex = &m[6];
@@ -91,14 +78,14 @@ pub fn parse_settings_layout<S: AsRef<str>>(lines: &[S]) -> Option<SettingsLayou
 			led = Some([(v >> 16) & 255, (v >> 8) & 255, v & 255]);
 		}
 		let knob = m[10].trim();
-		let mut k = SettingsKey::new(&group, m[8].trim(), m[9].trim());
+		let mut k = SettingsKey::new(group, m[8].trim(), m[9].trim());
 		k.number = number;
 		k.knob = if knob.is_empty() { None } else { Some(knob.to_string()) };
 		k.engine = engine;
 		k.led = led;
 		k.danger = flags.contains('d');
 		k.switchable = flags.contains('k');
-		k.kind = m[2].to_string();
+		k.kind = kind;
 		keys.insert(id, k);
 	}
 	if n.is_none() || !ended {
