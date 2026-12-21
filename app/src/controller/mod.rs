@@ -150,6 +150,10 @@ pub struct St {
 	builds: Vec<FirmwareBuild>,
 	engines: Vec<EnginePackage>,
 	probes: BTreeMap<PathBuf, BuildProbe>,
+	/// The last library scan started (refresh_library): only its result is kept.
+	library_scan: u64,
+	/// A build's install under way (install_and_use_firmware): one at a time.
+	installing_build: bool,
 
 	// engine slots
 	/// The slots of the board that plays, as its firmware listed them (Stco); None: nothing plays,
@@ -256,6 +260,8 @@ impl St {
 			builds: Vec::new(),
 			engines: Vec::new(),
 			probes: BTreeMap::new(),
+			library_scan: 0,
+			installing_build: false,
 			module_slots: None,
 			module_upload: None,
 			module_note: None,
@@ -646,7 +652,8 @@ impl AppController {
 			self.toast(p, "err");
 		}
 		self.audio.start();
-		self.refresh_library().await;
+		// (the builds probed meanwhile: the board's connect doesn't wait for them)
+		self.refresh_library_soon();
 		self.session.start(self.options.virtual_first).await;
 	}
 
