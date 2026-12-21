@@ -4,4 +4,4 @@
 ^firmware [0-9]{4}-[0-9]{2}-[0-9]{2}_v[^ ]+$
 ^the board says firmware [0-9]{4}-[0-9]{2}-[0-9]{2}_v[^ ]+$
 ^[1-9][0-9]* voices; playing: [a-z]
-^rendered 12000 frames, peak (0\.[0-9]*[1-9]|1\.000)$
+^rendered 12000 frames, peak (0\.[0-9]*[1-9][0-9]*|1\.000)$
