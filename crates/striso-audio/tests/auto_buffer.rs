@@ -136,6 +136,17 @@ fn policy_a_failed_size_is_tried_again_after_a_week() {
 	assert_eq!(p.a.current, 64);
 }
 
+/// A failure dated in the future (the wall clock set back since, or a settings file from another
+/// computer) can't be aged: it counts as old, never a ban with no end.
+#[test]
+fn policy_a_failure_dated_in_the_future_is_not_a_ban_without_end() {
+	let mut p = Policy::new();
+	p.mem = AutoMemory { stable: Some(128), failed: Some(64), failed_at: Some(at(2030, 1, 1, 0, 0, 0).wall()), floor: None };
+	p.go(0.05);
+	p.go(23.0);
+	assert_eq!(p.a.current, 64);
+}
+
 #[test]
 fn policy_the_device_minimum_a_smaller_request_with_the_same_device_buffer_goes_back_and_is_remembered() {
 	let mut p = Policy::new();

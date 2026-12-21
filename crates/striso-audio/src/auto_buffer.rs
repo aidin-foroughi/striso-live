@@ -17,8 +17,9 @@ pub type Wall = chrono::DateTime<Local>;
 
 /// A point in time: on the monotonic clock, which every interval is measured on (a step of the
 /// wall clock, e.g. NTP, never makes one negative or long), with the wall clock's reading at the
-/// same moment, for what is shown or kept across runs. A clock advances both together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// same moment, for what is shown or kept across runs. A clock advances both together. Equal and
+/// ordered by the monotonic clock alone.
+#[derive(Clone, Copy, Debug)]
 pub struct Time {
 	mono: Instant,
 	wall: Wall,
@@ -46,6 +47,14 @@ impl Time {
 		Some(Self { mono: self.mono.checked_sub(d)?, wall })
 	}
 }
+
+impl PartialEq for Time {
+	fn eq(&self, other: &Self) -> bool {
+		self.mono == other.mono
+	}
+}
+
+impl Eq for Time {}
 
 impl PartialOrd for Time {
 	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
@@ -91,10 +100,11 @@ fn days(d: u64) -> Duration {
 	Duration::from_secs(86_400 * d)
 }
 
-/// How long ago `at` was on the wall clock (a failure kept across runs), at `now`; None when the
-/// wall clock says it is still to come (it was set back): not yet old.
-fn wall_age(now: Time, at: Wall) -> Option<Duration> {
-	(now.wall - at).to_std().ok()
+/// How long ago `at` was on the wall clock (a failure kept across runs), at `now`. One the wall
+/// clock says is still to come (the clock was set back, or the file came from another computer)
+/// can't be aged: it counts as old, so a ban never outlasts its time however far ahead it is dated.
+fn wall_age(now: Time, at: Wall) -> Duration {
+	(now.wall - at).to_std().unwrap_or(Duration::MAX)
 }
 
 /// What Auto learned about one output (in one share mode).
@@ -228,7 +238,7 @@ impl BoardBuffer {
 		match m.failed {
 			None => true,
 			Some(f) if size > f => true,
-			Some(_) => m.failed_at.and_then(|at| wall_age(now, at)).is_some_and(|age| age >= self.retry_failed),
+			Some(_) => m.failed_at.is_some_and(|at| wall_age(now, at) >= self.retry_failed),
 		}
 	}
 
@@ -388,7 +398,7 @@ impl AutoBuffer {
 		match m.failed {
 			None => true,
 			Some(f) if size > f => true,
-			Some(_) => m.failed_at.and_then(|at| wall_age(now, at)).is_some_and(|age| age >= self.timing.retry_failed),
+			Some(_) => m.failed_at.is_some_and(|at| wall_age(now, at) >= self.timing.retry_failed),
 		}
 	}
 

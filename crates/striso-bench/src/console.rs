@@ -254,12 +254,8 @@ impl BoardConsole for UsbConsole {
 
 	fn version(&self) -> LocalBoxFuture<'_, Option<String>> {
 		// V turns the stream off and flushes the queue: fine here
-		async move {
-			self.ask::<String>(Cmd::version(), |l| parse_version(l).map(|v| v.fw), Duration::from_millis(600))
-				.await
-				.reply
-		}
-		.boxed_local()
+		async move { self.ask::<String>(Cmd::version(), |l| parse_version(l).map(|v| v.fw), Duration::from_millis(600)).await.reply }
+			.boxed_local()
 	}
 
 	fn echo(&self) -> LocalBoxFuture<'_, Exchange<i64>> {
