@@ -995,6 +995,23 @@ static void test_stall(void) {
     check(r.streaming == 1, what);
 }
 
+/* The same input stall, then (within the half minute its wait is remembered) a 0.1 s output stall
+ * that leaves the ring too full: the cut-back keeps what the output needs and plays on. (It cut to
+ * the target less the stall's whole 0.4 s wait, not the lateness the target plans for: the ring
+ * emptied, and the next block ran dry and primed again.) */
+static void test_stall_then_cut(void) {
+    const sim_cfg c = {"input stall, then an output stall", 0, 128, 128, 48000, 0, 0, 8, 0.1, 5, 0.4, 12, 440, 0};
+    sim_res r;
+    memset(&r, 0, sizeof r);
+    simulate(&c, &r);
+    int after = 0;
+    for (uint32_t k = 0; k < r.underruns && k < 4; k++) after += r.under_t[k] >= c.stall_at;
+    char what[240];
+    snprintf(what, sizeof(what), "an input stall at 5 s, an output stall at 8 s: cut back (%u resyncs), no underrun after it (%d; %u in all)",
+             r.resyncs, after, r.underruns);
+    check(r.resyncs >= 1 && after == 0 && r.streaming == 1, what);
+}
+
 /* More input frames per output frame than the resampler holds: refused, never played at the wrong
  * pitch. 192 kHz to 48 kHz plays. */
 static void test_ratio(void) {
@@ -1045,6 +1062,7 @@ SA_API int32_t sa_selftest(const char* dir, char* report, int32_t report_size) {
     test_device_min();
     say("passthrough digest %016llx (the simulated runs above, bit for bit)\n", (unsigned long long)g_digest);
     test_stall();
+    test_stall_then_cut();
     test_ratio();
     test_out_stage();
     test_session(d);

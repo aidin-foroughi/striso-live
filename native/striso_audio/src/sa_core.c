@@ -209,6 +209,18 @@ static input_view look_at_input(sa_pass* p, uint32_t now_us) {
 /* the input the resampler holds beyond its read point */
 static double backlog(const sa_pass* p) { return (double)p->have - p->pos; }
 
+/* The input's wait the target plans for: its typical wait + its worst lateness of the last half
+   minute, at most SA_LATE_CAP_S (a longer stall primes again). */
+static double planned_wait(const sa_pass* p, const input_view* in) {
+    const double fs_in = p->fs_in;
+    double in_typ = in->nominal_us > 0 ? in->nominal_us * 1e-6 * fs_in : p->in_hint;
+    if (in_typ < p->in_hint) in_typ = p->in_hint;
+    double in_late = in->wait - in_typ;
+    if (in_late < 0) in_late = 0;
+    if (in_late > SA_LATE_CAP_S * fs_in) in_late = SA_LATE_CAP_S * fs_in;
+    return in_typ + in_late;
+}
+
 /* The target: what the ring must hold so the output never finds it empty. The input's typical wait
    + its worst lateness of the last half minute + the output's typical take + the resampler's
    look-ahead + the margin, with hysteresis (up at once, down only by more than SA_HYST_S). The
@@ -217,12 +229,7 @@ static double backlog(const sa_pass* p) { return (double)p->have - p->pos; }
    a late output wake-up (which leaves the ring fuller, not emptier) does not count at all. */
 static double target_of(sa_pass* p, const input_view* in, double out_burst, uint32_t now_us) {
     const double fs_in = p->fs_in;
-    double in_typ = in->nominal_us > 0 ? in->nominal_us * 1e-6 * fs_in : p->in_hint;
-    if (in_typ < p->in_hint) in_typ = p->in_hint;
-    double in_late = in->wait - in_typ;
-    if (in_late < 0) in_late = 0;
-    if (in_late > SA_LATE_CAP_S * fs_in) in_late = SA_LATE_CAP_S * fs_in;
-    double computed = in_typ + in_late + out_burst * p->ratio_nom + SA_HALF + 2 + p->margin;
+    double computed = planned_wait(p, in) + out_burst * p->ratio_nom + SA_HALF + 2 + p->margin;
     const double hyst = SA_HYST_S * fs_in;
     if (computed > p->target_used || computed < p->target_used - hyst) p->target_used = computed;
     double target = p->target_used;
@@ -477,7 +484,8 @@ static void ran_dry(sa_pass* p, uint32_t deficit, const input_view* in, uint32_t
     p->calm_t0 = now_us;
 }
 
-/* Too full after a stall: the ring is cut back to the target less the input's longest wait. */
+/* Too full after a stall: the ring is cut back to the target less the input's wait it plans for
+   (what the output needs until the input's next block). */
 static void cut_back(sa_pass* p, double target, double wait, uint32_t now_us) {
     uint32_t f = ioq_ring_fill(&p->ring);
     double keep = target - wait;
@@ -554,7 +562,7 @@ static void pull_block(sa_pass* p, float* out, uint32_t n, uint32_t now_us, floa
     float peak = render(p, out, n, &take, end, gain);
     switch (end) {
     case BLOCK_RUNS_DRY: ran_dry(p, take.deficit, &in, now_us); break;
-    case BLOCK_CUT: cut_back(p, target, in.wait, now_us); break;
+    case BLOCK_CUT: cut_back(p, target, planned_wait(p, &in), now_us); break;
     case BLOCK_PLAYS: follow_slack(p, slack, now_us); break;
     }
     publish(p, peak, dt, target, corr);
