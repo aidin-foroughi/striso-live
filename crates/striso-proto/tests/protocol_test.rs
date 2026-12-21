@@ -255,7 +255,11 @@ fn reply_parsers() {
 	);
 	assert!(parse_param_line("17 cut_env filter 00000000 42a00000 4238000 0").is_none());
 	assert_eq!(parse_q_err("Q err 0 99"), Some(QErr { target: Target::Voice, index: 99 }));
-	assert_eq!(parse_version("striso_control_strisoboard_v2.2.4 0043002B STRISO").fw, "strisoboard_v2.2.4");
+	assert_eq!(parse_version("striso_control_strisoboard_v2.2.4 0043002B STRISO").unwrap().fw, "strisoboard_v2.2.4");
+	// another command's late reply is not a version
+	for l in ["l0 123", "voice 3 bowed", "m ok 1 va 1.0 1", "", "Stcs"] {
+		assert_eq!(parse_version(l), None, "{l}");
+	}
 }
 
 #[test]

@@ -46,7 +46,7 @@ fn at_start_connects_right_away_when_the_user_left_the_board_connected() {
 #[test]
 fn a_tagged_firmware_releases_version_string_parsed_its_commit_read() {
 	let tagged = "2026-10-25_v2.2.4-335-0-g1a2b3c4_all";
-	let v = parse_version(&format!("striso_control_strisoboard_{tagged} 0043002B3132510A33383339 STRISO"));
+	let v = parse_version(&format!("striso_control_strisoboard_{tagged} 0043002B3132510A33383339 STRISO")).unwrap();
 	assert_eq!(v.fw, format!("strisoboard_{tagged}"));
 	assert_eq!(commit_of(Some(&v.fw)).as_deref(), Some("1a2b3c4"));
 	assert_eq!(commit_of(Some(tagged)).as_deref(), Some("1a2b3c4"));

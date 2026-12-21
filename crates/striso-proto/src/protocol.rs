@@ -731,14 +731,13 @@ pub struct VersionInfo {
 
 static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*_v[\w.\-]+)").expect("a valid regex"));
 
-/// The first line of the V reply: `striso_control_<board>_v2.2.4 <uid> <id>`.
-pub fn parse_version(line: &str) -> VersionInfo {
+/// The first line of the V reply: `striso_control_<board>_v2.2.4 <uid> <id>`; None for a line
+/// with no `_v<version>` (another command's late reply is never taken for the version).
+pub fn parse_version(line: &str) -> Option<VersionInfo> {
 	let t = line.trim();
-	let fw = match VERSION.captures(line) {
-		Some(m) => m[1].strip_prefix("striso_control_").unwrap_or(&m[1]).to_string(),
-		None => t.split_whitespace().next().unwrap_or("").to_string(),
-	};
-	VersionInfo { line: t.to_string(), fw, extra: Vec::new() }
+	let m = VERSION.captures(t)?;
+	let fw = m[1].strip_prefix("striso_control_").unwrap_or(&m[1]).to_string();
+	Some(VersionInfo { line: t.to_string(), fw, extra: Vec::new() })
 }
 
 /// Clamp and round a value the way the firmware does before writing it (apply_params).

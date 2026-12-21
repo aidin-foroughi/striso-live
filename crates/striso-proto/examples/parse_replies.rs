@@ -22,7 +22,7 @@ const SLOTS: &str = "slot limits hot 24576 stream 102400 bulk 163840 stack 3072 
                      slot end\n";
 
 fn main() {
-	let v = parse_version(VERSION);
+	let v = parse_version(VERSION).expect("a version line");
 	println!("firmware {}", v.fw);
 
 	for line in VOICES.lines() {

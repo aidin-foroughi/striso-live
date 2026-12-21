@@ -863,10 +863,11 @@ impl StrisoClient {
 		let r = self
 			.request(Cmd::version(), Box::new(|l| if parse_q_err(l).is_none() && l != "Stcs" { Take::More } else { Take::No }), t, ms(120))
 			.await;
-		let v = r.lines.first().map(|first| {
-			let mut v = parse_version(first);
-			v.extra = r.lines[1..].to_vec();
-			v
+		// (a line before the version's is a late reply to an earlier ask: skipped)
+		let v = r.lines.iter().position(|l| parse_version(l).is_some()).and_then(|i| {
+			let mut v = parse_version(&r.lines[i])?;
+			v.extra = r.lines[i + 1..].to_vec();
+			Some(v)
 		});
 		r.read(v, "no version line")
 	}
