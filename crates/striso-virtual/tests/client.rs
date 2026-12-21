@@ -10,11 +10,10 @@ mod support;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::IntoFuture;
 use std::rc::Rc;
 use std::time::Duration;
 
-use striso_proto::client::{ClientError, ParamList, Take};
+use striso_proto::client::{ClientError, INSTALL_STALL, ParamList, Take};
 use striso_proto::modules::{InstallStep, SlotState, module_install_head};
 use striso_proto::protocol::{Cmd, Kind, QErr, Src, Target, apply_words, conform_value, to_float32};
 use striso_proto::transport::WRITE_TIMEOUT;
@@ -78,11 +77,9 @@ fn version_voices_params_voice_switch_and_parameter_writes_while_streaming() {
 		assert_eq!(current[0].index, b.state().voice);
 		let p0 = c.get_params(Target::Voice).await.expect("p");
 		assert_eq!(p0.name, voices[b.state().voice as usize].name);
-		assert!(p0.complete);
 		assert_eq!(p0.params.len() as i32, p0.count);
 		let f = c.get_params(Target::Fx).await.expect("f");
 		assert_eq!(f.name, "fx");
-		assert!(f.complete);
 
 		// a voice whose name has a space: the reply keeps it whole
 		let spaced = voices.iter().find(|x| x.name.contains(' ')).expect("a voice with a space");
@@ -150,7 +147,6 @@ fn touch_and_key_targets_list_write_clamp_and_errors() {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
 		let g = c.get_params(Target::Touch).await.expect("touch");
-		assert!(g.complete);
 		let k = c.get_params(Target::Keys).await.expect("keys");
 		assert_eq!(k.params.len(), 61);
 		let layout = c.get_key_layout().await.expect("layout");
@@ -216,12 +212,8 @@ fn replies_to_back_to_back_commands_are_not_mixed_up() {
 		let s = boot(&rt, None).await;
 		let (b, c) = (&s.b, &s.c);
 		c.start_stream(); // (the write goes out at once)
-		let (voices, voice, load, fx) = futures::join!(
-			c.list_voices().into_future(),
-			c.get_params(Target::Voice).into_future(),
-			c.get_load().into_future(),
-			c.get_params(Target::Fx).into_future()
-		);
+		let (voices, voice, load, fx) =
+			futures::join!(c.list_voices(), c.get_params(Target::Voice), c.get_load(), c.get_params(Target::Fx));
 		assert_eq!(voices.expect("the voices").len() as i32, b.state().voices);
 		assert_eq!(voice.map(|p: ParamList| p.target), Ok(Target::Voice));
 		assert!(load.expect("the load").blocks >= 0);
@@ -266,7 +258,7 @@ fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_inst
 		sleep(&rt, 3000).await;
 		let slots = c.list_module_slots().await.expect("the console answers again").slots;
 		assert!(slots.iter().any(|s| s.holds_engine()), "installed");
-		c.install_module(&pkg, None).await.expect("installed");
+		c.install_module(&pkg, INSTALL_STALL, None).await.expect("installed");
 		drop(s);
 	});
 }
@@ -294,7 +286,7 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let pkg = std::fs::read(&accordion).expect("the package");
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
-		let r = c.install_module(&pkg, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
+		let r = c.install_module(&pkg, INSTALL_STALL, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
 		let r = r.expect("installed");
 		assert!(r.tag.as_deref().is_some_and(|t| !t.is_empty()), "the board's image tag");
 		// the bytes it had, growing, every 4 KB before the last; then the slot it writes, once
@@ -320,7 +312,7 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		assert!(listed.bytes.unwrap_or(0) > 0);
 		assert_eq!(c.list_voices().await.expect("the voices").len(), own, "a new module loads at the next start");
 		// refused: bytes that are no package; a slot past the last
-		let junk = c.install_module(&[1, 2, 3], None).await;
+		let junk = c.install_module(&[1, 2, 3], INSTALL_STALL, None).await;
 		assert!(matches!(&junk, Err(ClientError::Refused(why)) if !why.is_empty()), "{junk:?}");
 		let past = slots.last().unwrap().slot + 1;
 		assert!(matches!(c.erase_module_slot(past).await, Err(ClientError::Refused(why)) if why.contains(&past.to_string())));

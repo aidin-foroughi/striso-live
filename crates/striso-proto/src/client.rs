@@ -8,13 +8,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::future::{Future, IntoFuture};
+use std::future::Future;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use futures::future::LocalBoxFuture;
-use futures::{FutureExt, StreamExt};
 
 use crate::board_state::{
 	BoardState, HeroKnobs, SettingsLayout, parse_board_state, parse_change_count, parse_heroes, parse_settings_layout,
@@ -50,13 +49,17 @@ const STREAM_SILENCE_MS: i64 = 3000;
 /// A request's timeout when it names none.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(600);
 
+/// An engine install's longest wait for the board's next progress line
+/// ([`StrisoClient::install_module`]): the slot's sector erase holds the console for up to 2.2 s.
+pub const INSTALL_STALL: Duration = Duration::from_secs(20);
+
 fn ms(n: u64) -> Duration {
 	Duration::from_millis(n)
 }
 
 /// A write on a client that is not connected (before connect, after an unplug or a disconnect).
 fn not_connected() -> UsbError {
-	UsbError::new(UsbErrorCode::Other, "not connected")
+	UsbError::closed()
 }
 
 /// What a collector says about a line: not mine, mine and more to come, or mine and done.
@@ -97,13 +100,14 @@ impl Reply {
 		Self { lines, end, written }
 	}
 
-	/// What it read (`got`), else why there is nothing: its end, or a reply that did not read.
+	/// What it read (`got`), else why there is nothing. One rule for every reply: only one that
+	/// ended as its collector says (its end line, its count, or its quiet after its lines) is read; a
+	/// reply cut short by the timeout or the connection's end is an error, whatever part of it came.
 	fn read<T>(&self, got: Option<T>, what: &str) -> Result<T, ClientError> {
-		match (got, self.end) {
-			(Some(v), _) => Ok(v),
-			(None, End::Closed) => Err(ClientError::Closed),
-			(None, End::TimedOut) => Err(ClientError::TimedOut),
-			(None, End::Done) => Err(ClientError::Malformed(what.to_string())),
+		match self.end {
+			End::Closed => Err(ClientError::Closed),
+			End::TimedOut => Err(ClientError::TimedOut),
+			End::Done => got.ok_or_else(|| ClientError::Malformed(what.to_string())),
 		}
 	}
 }
@@ -145,42 +149,12 @@ impl From<RangeError> for ClientError {
 	}
 }
 
-/// A request of the client, sent when awaited, with its own timeout; `.within(d)` gives it another
-/// (an install: the longest wait for the board's next progress line).
-#[must_use = "a request is sent when it is awaited"]
-pub struct Ask<'a, T> {
-	timeout: Duration,
-	run: Box<dyn FnOnce(Duration) -> LocalBoxFuture<'a, Result<T, ClientError>> + 'a>,
-}
-
-impl<'a, T: 'a> Ask<'a, T> {
-	fn new<F: Future<Output = Result<T, ClientError>> + 'a>(timeout: Duration, run: impl FnOnce(Duration) -> F + 'a) -> Self {
-		Self { timeout, run: Box::new(move |t| run(t).boxed_local()) }
-	}
-
-	/// The request with this timeout instead of its own.
-	pub fn within(mut self, timeout: Duration) -> Self {
-		self.timeout = timeout;
-		self
-	}
-}
-
-impl<'a, T: 'a> IntoFuture for Ask<'a, T> {
-	type Output = Result<T, ClientError>;
-	type IntoFuture = LocalBoxFuture<'a, Result<T, ClientError>>;
-
-	fn into_future(self) -> Self::IntoFuture {
-		(self.run)(self.timeout)
-	}
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamList {
 	pub target: Target,
 	pub name: String,
 	pub count: i32,
 	pub params: Vec<Param>,
-	pub complete: bool,
 	/// The parameters (indices) whose latest value the app asked for had not been written to the
 	/// board before this request: their values here are older than the app's.
 	pub stale: Vec<u8>,
@@ -270,6 +244,10 @@ enum ParserEvent {
 #[derive(Default)]
 struct State {
 	open: bool,
+	/// [`StrisoClient::connect`] ran: a client connects once (its transport's data is taken once)
+	connected: bool,
+	/// a disconnect sends what was asked for before it: the writer still writes
+	draining: bool,
 	streaming: bool,
 	ignore_text: bool,
 	queue: VecDeque<Request>,
@@ -397,7 +375,12 @@ impl StrisoClient {
 		self.rt.now_ms()
 	}
 
+	/// Opens the transport and starts reading it. A client connects once: the next connection is a
+	/// new client (a second call is an error).
 	pub async fn connect(&self) -> Result<(), UsbError> {
+		if std::mem::replace(&mut self.st.borrow_mut().connected, true) {
+			return Err(UsbError::new(UsbErrorCode::Other, "this client has connected once: a new connection is a new client"));
+		}
 		self.transport.open().await?;
 		self.st.borrow_mut().open = true;
 		let mut rx = self.transport.take_data();
@@ -421,7 +404,10 @@ impl StrisoClient {
 		let transport = self.transport.clone();
 		let writer = self.rt.spawn(async move {
 			while let Some(job) = jobs.next().await {
-				let open = me.upgrade().is_some_and(|c| c.st.borrow().open);
+				let open = me.upgrade().is_some_and(|c| {
+					let st = c.st.borrow();
+					st.open || st.draining
+				});
 				let r = match job.write {
 					Some((b, timeout)) if open => transport.write(b, timeout).await,
 					Some(_) => Err(not_connected()),
@@ -451,15 +437,30 @@ impl StrisoClient {
 
 	/// Lets go of the transport: also after the connection was lost ([`Self::closed`] with a
 	/// reason), when the transport still holds what it opened (a USB interface and its service's
-	/// claim on the board) until it is closed. The writes asked for before go out first, then the
-	/// transport is closed: that part runs to its end on the runtime even when the caller stops
-	/// waiting (a timeout), so the transport is always closed.
+	/// claim on the board) until it is closed. On an open connection the writes asked for before go
+	/// out first (the parameter values the throttle still holds among them), then the stream off
+	/// (the board keeps streaming into its queue otherwise), then the transport is closed: that part
+	/// runs to its end on the runtime even when the caller stops waiting (a timeout), so the
+	/// transport is always closed. The commands not sent yet end Closed.
 	pub async fn disconnect(&self) {
+		if self.st.borrow().write_tx.is_none() {
+			return;
+		}
+		if self.st.borrow().open {
+			let held: Vec<ParamWrite> = std::mem::take(&mut self.st.borrow_mut().dirty).into_iter().map(|(_, w)| w).collect();
+			for bytes in pack_set_params(&held) {
+				self.write_detached(bytes);
+			}
+			self.st.borrow_mut().streaming = false;
+			self.write_detached(Cmd::stream_off());
+		}
 		// the writer's queue, taken: a second call finds nothing to let go of
 		let (tx, was_open) = {
 			let mut st = self.st.borrow_mut();
 			let Some(tx) = st.write_tx.take() else { return };
-			(tx, std::mem::replace(&mut st.open, false))
+			let was_open = std::mem::replace(&mut st.open, false);
+			st.draining = was_open;
+			(tx, was_open)
 		};
 		self.fail_pending();
 		let mark = {
@@ -478,9 +479,12 @@ impl StrisoClient {
 		let (closed_tx, closed_rx) = oneshot::channel::<()>();
 		self.rt
 			.spawn(async move {
-				// every write asked for before is done (none goes out now: the client is not open)
+				// every write asked for before is done
 				if let Some(m) = mark {
 					let _ = m.await;
+				}
+				if let Some(c) = me.upgrade() {
+					c.st.borrow_mut().draining = false;
 				}
 				transport.close().await;
 				if let Some(c) = me.upgrade() {
@@ -850,280 +854,268 @@ impl StrisoClient {
 		})
 	}
 
-	// commands: each an [`Ask`] with its own timeout ------------------------------------------------
+	// commands: each with its own timeout ----------------------------------------------------------
 
 	/// The firmware's version (StcV; it also stops the stream and empties the board's output queue).
-	pub fn get_version(&self) -> Ask<'_, VersionInfo> {
-		Ask::new(ms(800), move |t| async move {
-			self.st.borrow_mut().streaming = false;
-			let r = self
-				.request(
-					Cmd::version(),
-					Box::new(|l| if parse_q_err(l).is_none() && l != "Stcs" { Take::More } else { Take::No }),
-					t,
-					ms(120),
-				)
-				.await;
-			let v = r.lines.first().map(|first| {
-				let mut v = parse_version(first);
-				v.extra = r.lines[1..].to_vec();
-				v
-			});
-			r.read(v, "no version line")
-		})
+	pub async fn get_version(&self) -> Result<VersionInfo, ClientError> {
+		let t = ms(800);
+		self.st.borrow_mut().streaming = false;
+		let r = self
+			.request(Cmd::version(), Box::new(|l| if parse_q_err(l).is_none() && l != "Stcs" { Take::More } else { Take::No }), t, ms(120))
+			.await;
+		let v = r.lines.first().map(|first| {
+			let mut v = parse_version(first);
+			v.extra = r.lines[1..].to_vec();
+			v
+		});
+		r.read(v, "no version line")
 	}
 
 	/// The synth's load (StcL).
-	pub fn get_load(&self) -> Ask<'_, LoadReading> {
-		Ask::new(ms(500), move |t| self.request_one(Cmd::load(), t, "a load line", parse_load))
+	pub async fn get_load(&self) -> Result<LoadReading, ClientError> {
+		let t = ms(500);
+		self.request_one(Cmd::load(), t, "a load line", parse_load).await
 	}
 
-	/// The voice list (StcV's voices: Stcv), collected until quiet.
-	pub fn list_voices(&self) -> Ask<'_, Vec<VoiceEntry>> {
-		Ask::new(ms(700), move |t| async move {
-			let voices: Rc<RefCell<Vec<VoiceEntry>>> = Rc::default();
-			let v = voices.clone();
-			let r = self
-				.request(
-					Cmd::voices(),
-					Box::new(move |l| match parse_voice_line(l) {
-						Some(e) => {
-							v.borrow_mut().push(e);
-							Take::More
-						}
-						None => Take::No,
-					}),
-					t,
-					ms(90),
-				)
-				.await;
-			let list = voices.take();
-			r.read((!list.is_empty() || r.end == End::Done).then_some(list), "the voice list")
-		})
-	}
-
-	/// Selects voice-list entry `n` (StcW).
-	pub fn select_voice(&self, n: i32) -> Ask<'_, VoiceSelect> {
-		Ask::new(DEFAULT_TIMEOUT, move |t| async move {
-			self.drop_pending(Target::Voice); // queued writes would land on the new voice's parameters
-			let c = select_voice_command(n)?;
-			self.request_one(c, t, "a voice line", parse_voice_select).await
-		})
-	}
-
-	/// A target's parameters (Stcp). A list cut short by the timeout comes with `complete` false.
-	pub fn get_params(&self, target: Target) -> Ask<'_, ParamList> {
-		Ask::new(ms(1500), move |t| async move {
-			struct S {
-				header: Option<ParamsHeader>,
-				params: Vec<Param>,
-			}
-			let s = Rc::new(RefCell::new(S { header: None, params: Vec::new() }));
-			let s2 = s.clone();
-			let r = self
-				.request(
-					Cmd::params(target),
-					Box::new(move |l| {
-						let mut s = s2.borrow_mut();
-						let Some(h) = &s.header else {
-							let Some(h) = parse_params_header(l).filter(|h| h.target == target) else { return Take::No };
-							let done = h.count == 0;
-							s.header = Some(h);
-							return if done { Take::Done } else { Take::More };
-						};
-						let count = h.count;
-						let Some(p) = parse_param_line(l) else { return Take::No };
-						s.params.push(p);
-						if s.params.len() as i32 >= count { Take::Done } else { Take::More }
-					}),
-					t,
-					Duration::ZERO,
-				)
-				.await;
-			let s = s.replace(S { header: None, params: Vec::new() });
-			let stale = self.stale_params(target, r.written);
-			let complete = r.end == End::Done;
-			let list = s.header.map(|h| ParamList { target, name: h.name, count: h.count, params: s.params, complete, stale });
-			r.read(list, "no parameter list header")
-		})
-	}
-
-	/// The current voice's parameters' words (Stcw): its name as in Stcp and a list in Stcp's order.
-	pub fn get_words(&self) -> Ask<'_, Words> {
-		Ask::new(ms(1500), move |t| async move {
-			struct S {
-				header: Option<ParamsHeader>,
-				words: Vec<ParamWords>,
-			}
-			let s = Rc::new(RefCell::new(S { header: None, words: Vec::new() }));
-			let s2 = s.clone();
-			let r = self
-				.request(
-					Cmd::words(),
-					Box::new(move |l| {
-						let mut s = s2.borrow_mut();
-						if s.header.is_none() {
-							let Some(h) = parse_words_header(l) else { return Take::No };
-							s.header = Some(h);
-							return Take::More;
-						}
-						if l.trim() == "words end" {
-							return Take::Done;
-						}
-						let Some(w) = parse_words_line(l) else { return Take::No };
-						s.words.push(w);
+	/// The voice list (StcV's voices: Stcv), collected until quiet: the firmware ends it with no line
+	/// of its own (no count, no end line), so a list is whole only when the board went quiet after
+	/// it; one cut short by the connection's end or the timeout is an error.
+	pub async fn list_voices(&self) -> Result<Vec<VoiceEntry>, ClientError> {
+		let t = ms(700);
+		let voices: Rc<RefCell<Vec<VoiceEntry>>> = Rc::default();
+		let v = voices.clone();
+		let r = self
+			.request(
+				Cmd::voices(),
+				Box::new(move |l| match parse_voice_line(l) {
+					Some(e) => {
+						v.borrow_mut().push(e);
 						Take::More
-					}),
-					t,
-					Duration::ZERO,
-				)
-				.await;
-			let s = s.replace(S { header: None, words: Vec::new() });
-			let words =
-				s.header.filter(|h| r.end == End::Done && s.words.len() as i32 == h.count).map(|h| Words { name: h.name, words: s.words });
-			r.read(words, "the words' count")
-		})
-	}
-
-	/// The tuning and the pitch of every key (StcN).
-	pub fn get_tuning(&self) -> Ask<'_, TuningInfo> {
-		Ask::new(ms(700), move |t| {
-			// the header, then the key lines it announces
-			let mut want: Option<usize> = None;
-			let mut keys = 0;
-			self.request_lines(
-				Cmd::tuning(),
-				Box::new(move |l| {
-					let l = l.trim();
-					let Some(n) = want else {
-						let Some(n) = tuning_key_count(l) else { return Take::No };
-						want = Some(n);
-						return if n == 0 { Take::Done } else { Take::More };
-					};
-					if !TUNING_KEY_LINE.is_match(l) {
-						return Take::No;
 					}
-					keys += 1;
-					if keys >= n { Take::Done } else { Take::More }
+					None => Take::No,
 				}),
 				t,
 				ms(90),
-				"the tuning",
-				parse_tuning_reply,
 			)
-		})
+			.await;
+		let list = voices.take();
+		r.read(Some(list), "the voice list")
+	}
+
+	/// Selects voice-list entry `n` (StcW).
+	pub async fn select_voice(&self, n: i32) -> Result<VoiceSelect, ClientError> {
+		let t = DEFAULT_TIMEOUT;
+		self.drop_pending(Target::Voice); // queued writes would land on the new voice's parameters
+		let c = select_voice_command(n)?;
+		self.request_one(c, t, "a voice line", parse_voice_select).await
+	}
+
+	/// A target's parameters (Stcp): the header's count of them.
+	pub async fn get_params(&self, target: Target) -> Result<ParamList, ClientError> {
+		let t = ms(1500);
+		struct S {
+			header: Option<ParamsHeader>,
+			params: Vec<Param>,
+		}
+		let s = Rc::new(RefCell::new(S { header: None, params: Vec::new() }));
+		let s2 = s.clone();
+		let r = self
+			.request(
+				Cmd::params(target),
+				Box::new(move |l| {
+					let mut s = s2.borrow_mut();
+					let Some(h) = &s.header else {
+						let Some(h) = parse_params_header(l).filter(|h| h.target == target) else { return Take::No };
+						let done = h.count == 0;
+						s.header = Some(h);
+						return if done { Take::Done } else { Take::More };
+					};
+					let count = h.count;
+					let Some(p) = parse_param_line(l) else { return Take::No };
+					s.params.push(p);
+					if s.params.len() as i32 >= count { Take::Done } else { Take::More }
+				}),
+				t,
+				Duration::ZERO,
+			)
+			.await;
+		let s = s.replace(S { header: None, params: Vec::new() });
+		let stale = self.stale_params(target, r.written);
+		let list = s.header.map(|h| ParamList { target, name: h.name, count: h.count, params: s.params, stale });
+		r.read(list, "no parameter list header")
+	}
+
+	/// The current voice's parameters' words (Stcw): its name as in Stcp and a list in Stcp's order.
+	pub async fn get_words(&self) -> Result<Words, ClientError> {
+		let t = ms(1500);
+		struct S {
+			header: Option<ParamsHeader>,
+			words: Vec<ParamWords>,
+		}
+		let s = Rc::new(RefCell::new(S { header: None, words: Vec::new() }));
+		let s2 = s.clone();
+		let r = self
+			.request(
+				Cmd::words(),
+				Box::new(move |l| {
+					let mut s = s2.borrow_mut();
+					if s.header.is_none() {
+						let Some(h) = parse_words_header(l) else { return Take::No };
+						s.header = Some(h);
+						return Take::More;
+					}
+					if l.trim() == "words end" {
+						return Take::Done;
+					}
+					let Some(w) = parse_words_line(l) else { return Take::No };
+					s.words.push(w);
+					Take::More
+				}),
+				t,
+				Duration::ZERO,
+			)
+			.await;
+		let s = s.replace(S { header: None, words: Vec::new() });
+		let words = s.header.filter(|h| s.words.len() as i32 == h.count).map(|h| Words { name: h.name, words: s.words });
+		r.read(words, "the words' count")
+	}
+
+	/// The tuning and the pitch of every key (StcN).
+	pub async fn get_tuning(&self) -> Result<TuningInfo, ClientError> {
+		let t = ms(700);
+		// the header, then the key lines it announces
+		let mut want: Option<usize> = None;
+		let mut keys = 0;
+		self.request_lines(
+			Cmd::tuning(),
+			Box::new(move |l| {
+				let l = l.trim();
+				let Some(n) = want else {
+					let Some(n) = tuning_key_count(l) else { return Take::No };
+					want = Some(n);
+					return if n == 0 { Take::Done } else { Take::More };
+				};
+				if !TUNING_KEY_LINE.is_match(l) {
+					return Take::No;
+				}
+				keys += 1;
+				if keys >= n { Take::Done } else { Take::More }
+			}),
+			t,
+			ms(90),
+			"the tuning",
+			parse_tuning_reply,
+		)
+		.await
 	}
 
 	/// Presses a settings key on the board (StcK).
-	pub fn press_settings_key(&self, id: i32) -> Ask<'_, SettingsKeyReply> {
-		Ask::new(ms(300), move |t| async move {
-			let c = settings_key_command(id)?;
-			self.request_one(c, t, "a K line", parse_settings_key_reply).await
-		})
+	pub async fn press_settings_key(&self, id: i32) -> Result<SettingsKeyReply, ClientError> {
+		let t = ms(300);
+		let c = settings_key_command(id)?;
+		self.request_one(c, t, "a K line", parse_settings_key_reply).await
 	}
 
 	/// The settings-key layout (StcX): what every key does with Settings held.
-	pub fn get_settings_layout(&self) -> Ask<'_, SettingsLayout> {
-		Ask::new(ms(1200), move |t| {
-			let c = Self::lines_until(|l| l.trim().starts_with("X "), |l| l.trim() == "X end");
-			self.request_lines(command_char('X'), c, t, Duration::ZERO, "the settings layout", parse_settings_layout)
-		})
+	pub async fn get_settings_layout(&self) -> Result<SettingsLayout, ClientError> {
+		let t = ms(1200);
+		let c = Self::lines_until(|l| l.trim().starts_with("X "), |l| l.trim() == "X end");
+		self.request_lines(command_char('X'), c, t, Duration::ZERO, "the settings layout", parse_settings_layout).await
 	}
 
 	/// The key layout (StcG): every key's number, button, coordinates and name, and the board's face.
-	pub fn get_key_layout(&self) -> Ask<'_, KeyLayout> {
-		Ask::new(ms(1200), move |t| {
-			let mut header = false;
-			let c: Collector = Box::new(move |l| {
-				if !header {
-					if !is_key_layout_header(l) {
-						return Take::No;
-					}
-					header = true;
-					return Take::More;
+	pub async fn get_key_layout(&self) -> Result<KeyLayout, ClientError> {
+		let t = ms(1200);
+		let mut header = false;
+		let c: Collector = Box::new(move |l| {
+			if !header {
+				if !is_key_layout_header(l) {
+					return Take::No;
 				}
-				if is_key_layout_end(l) {
-					return Take::Done;
-				}
-				if is_key_layout_line(l) { Take::More } else { Take::No }
-			});
-			self.request_lines(command_char('G'), c, t, Duration::ZERO, "the key layout", parse_key_layout)
-		})
+				header = true;
+				return Take::More;
+			}
+			if is_key_layout_end(l) {
+				return Take::Done;
+			}
+			if is_key_layout_line(l) { Take::More } else { Take::No }
+		});
+		self.request_lines(command_char('G'), c, t, Duration::ZERO, "the key layout", parse_key_layout).await
 	}
 
 	/// The config Save to Striso writes, as the firmware builds it (Stcc): its user page with the
 	/// live touch settings, key factors and voice keys. The board's refusal is Refused with its
 	/// reason; a config that is not whole, or not one the guard lets through, is Malformed.
-	pub fn get_config_uf2(&self) -> Ask<'_, Vec<u8>> {
-		Ask::new(ms(5000), move |t| async move {
-			let mut head = false;
-			let r = self
-				.request(
-					command_char('c'),
-					Box::new(move |l| {
-						if !head {
-							if l.starts_with("c err") {
-								return Take::Done;
-							}
-							if !l.starts_with("c uf2 ") {
-								return Take::No;
-							}
-							head = true;
-							return Take::More;
+	pub async fn get_config_uf2(&self) -> Result<Vec<u8>, ClientError> {
+		let t = ms(5000);
+		let mut head = false;
+		let r = self
+			.request(
+				command_char('c'),
+				Box::new(move |l| {
+					if !head {
+						if l.starts_with("c err") {
+							return Take::Done;
 						}
-						if l == "c end" { Take::Done } else { Take::More }
-					}),
-					t,
-					Duration::ZERO,
-				)
-				.await;
-			if let Some(why) = r.lines.iter().find_map(|l| l.strip_prefix("c err")) {
-				return Err(ClientError::Refused(why.trim().to_string()));
-			}
-			match parse_config_reply(&r.lines) {
-				Ok(c) => Ok(c),
-				Err(e) => Err(r.read(None::<()>, &e.message).expect_err("no config")),
-			}
-		})
+						if !l.starts_with("c uf2 ") {
+							return Take::No;
+						}
+						head = true;
+						return Take::More;
+					}
+					if l == "c end" { Take::Done } else { Take::More }
+				}),
+				t,
+				Duration::ZERO,
+			)
+			.await;
+		if let Some(why) = r.lines.iter().find_map(|l| l.strip_prefix("c err")) {
+			return Err(ClientError::Refused(why.trim().to_string()));
+		}
+		match parse_config_reply(&r.lines) {
+			Ok(c) => Ok(c),
+			Err(e) => Err(r.read(None::<()>, &e.message).expect_err("no config")),
+		}
 	}
 
 	/// The board's state in one line (StcY).
-	pub fn get_state(&self) -> Ask<'_, BoardState> {
-		Ask::new(ms(500), move |t| self.request_one(command_char('Y'), t, "a Y line", parse_board_state))
+	pub async fn get_state(&self) -> Result<BoardState, ClientError> {
+		let t = ms(500);
+		self.request_one(command_char('Y'), t, "a Y line", parse_board_state).await
 	}
 
 	/// The current voice's hero knobs (StcH).
-	pub fn get_heroes(&self) -> Ask<'_, HeroKnobs> {
-		Ask::new(ms(500), move |t| self.request_one(command_char('H'), t, "an H line", parse_heroes))
+	pub async fn get_heroes(&self) -> Result<HeroKnobs, ClientError> {
+		let t = ms(500);
+		self.request_one(command_char('H'), t, "an H line", parse_heroes).await
 	}
 
 	// the engine-module slots (modules.rs) ---------------------------------------------------------
 
 	/// The slot limits and the slots (Stco).
-	pub fn list_module_slots(&self) -> Ask<'_, ModuleSlots> {
-		Ask::new(ms(600), move |t| {
-			let c = Self::lines_until(is_module_slot_line, |l| l.trim() == "slot end");
-			self.request_lines(module_slots_command(), c, t, Duration::ZERO, "the slot list", parse_module_slots)
-		})
+	pub async fn list_module_slots(&self) -> Result<ModuleSlots, ClientError> {
+		let t = ms(600);
+		let c = Self::lines_until(is_module_slot_line, |l| l.trim() == "slot end");
+		self.request_lines(module_slots_command(), c, t, Duration::ZERO, "the slot list", parse_module_slots).await
 	}
 
 	/// Puts an engine package into a slot (Stci): its bytes as they are, the firmware's progress
 	/// (`on_progress`: bytes it has, of the package's; then the slot it writes), then its slot, or the
 	/// board's reason (Refused). The firmware checks what it received (the package's section and
 	/// payload crcs) before it writes: its answer decides. It waits as long as the progress lines
-	/// keep coming: its timeout (`within`, default 20 s) is the longest wait between two (the board
-	/// takes about 64 KB/s, then erases the slot's sector, up to 2.2 s, and writes it).
-	pub fn install_module(&self, package: &[u8], on_progress: Option<ProgressHandler>) -> Ask<'_, ModuleInstalled> {
-		let pkg: Rc<Vec<u8>> = Rc::new(package.to_vec());
-		Ask::new(Duration::from_secs(20), move |stall| self.install(pkg, on_progress, stall))
-	}
-
-	async fn install(
+	/// keep coming: `stall` is the longest wait between two ([`INSTALL_STALL`]: the board takes
+	/// about 64 KB/s, then erases the slot's sector, up to 2.2 s, and writes it); the whole install
+	/// has 30 s and 4 ms a byte.
+	///
+	/// What it risks is [`INSTALL_RISK`](crate::modules::INSTALL_RISK); a stopped install's
+	/// recovery is [`install_recovery`](crate::modules::install_recovery).
+	pub async fn install_module(
 		&self,
-		pkg: Rc<Vec<u8>>,
-		on_progress: Option<ProgressHandler>,
+		package: &[u8],
 		stall: Duration,
+		on_progress: Option<ProgressHandler>,
 	) -> Result<ModuleInstalled, ClientError> {
+		let pkg: Rc<Vec<u8>> = Rc::new(package.to_vec());
 		#[derive(Default)]
 		struct S {
 			begin: Option<crate::modules::ModuleBegin>,
@@ -1189,166 +1181,155 @@ impl StrisoClient {
 	}
 
 	/// Erases a slot (Stcz): the board's reason when it refused. A sector erase: 1 to 4 s.
-	pub fn erase_module_slot(&self, slot: i32) -> Ask<'_, ()> {
-		Ask::new(ms(6000), move |t| async move {
-			let c = module_erase_command(slot)?;
-			let m = self
-				.request_one(c, t, "an erase line", |l| {
-					parse_module_line(l).filter(|m| matches!(m, ModuleLine::Erased(_) | ModuleLine::Error(_)))
-				})
-				.await?;
-			match m {
-				ModuleLine::Error(e) => Err(ClientError::Refused(if e.reason.is_empty() { "refused".into() } else { e.reason })),
-				_ => Ok(()),
-			}
-		})
+	pub async fn erase_module_slot(&self, slot: i32) -> Result<(), ClientError> {
+		let t = ms(6000);
+		let c = module_erase_command(slot)?;
+		let m = self
+			.request_one(c, t, "an erase line", |l| {
+				parse_module_line(l).filter(|m| matches!(m, ModuleLine::Erased(_) | ModuleLine::Error(_)))
+			})
+			.await?;
+		match m {
+			ModuleLine::Error(e) => Err(ClientError::Refused(if e.reason.is_empty() { "refused".into() } else { e.reason })),
+			_ => Ok(()),
+		}
 	}
 
 	// the voice keys (voice_keys.rs, src/synth/voice_keys.hpp) ------------------------------------
 
 	/// The voice keys and the config edits that would keep them (Stca).
-	pub fn get_voice_keys(&self) -> Ask<'_, VoiceKeys> {
-		Ask::new(ms(600), move |t| {
-			let c = Self::lines_until(|l| l.trim().starts_with("a "), |l| l.trim() == "a end");
-			self.request_lines(command_char('a'), c, t, Duration::ZERO, "the voice keys", parse_voice_keys)
-		})
+	pub async fn get_voice_keys(&self) -> Result<VoiceKeys, ClientError> {
+		let t = ms(600);
+		let c = Self::lines_until(|l| l.trim().starts_with("a "), |l| l.trim() == "a end");
+		self.request_lines(command_char('a'), c, t, Duration::ZERO, "the voice keys", parse_voice_keys).await
 	}
 
 	/// Puts voice entry `entry`'s engine and preset on voice key `key` (StcA;
 	/// [`VOICE_KEY_CLEAR`](crate::voice_keys::VOICE_KEY_CLEAR),
 	/// [`VOICE_KEY_FACTORY`](crate::voice_keys::VOICE_KEY_FACTORY)).
-	pub fn assign_voice_key(&self, key: i32, entry: i32) -> Ask<'_, VoiceKeyReply> {
-		Ask::new(ms(400), move |t| async move {
-			let c = crate::protocol::voice_key_command(key, entry)?;
-			self.request_one(c, t, "an A line", parse_voice_key_reply).await
-		})
+	pub async fn assign_voice_key(&self, key: i32, entry: i32) -> Result<VoiceKeyReply, ClientError> {
+		let t = ms(400);
+		let c = crate::protocol::voice_key_command(key, entry)?;
+		self.request_one(c, t, "an A line", parse_voice_key_reply).await
 	}
 
 	// the sound presets (presets.rs, doc/presets_console.md) ---------------------------------------
 
 	/// The presets (StcJ): factory then the user's (~200 lines arrive well within its timeout).
-	pub fn list_presets(&self) -> Ask<'_, PresetList> {
-		Ask::new(ms(600), move |t| {
-			let c = Self::lines_until(is_preset_list_line, |l| l.trim().starts_with("J end"));
-			self.request_lines(preset_list_command(), c, t, Duration::ZERO, "the preset list", parse_preset_list)
-		})
+	pub async fn list_presets(&self) -> Result<PresetList, ClientError> {
+		let t = ms(600);
+		let c = Self::lines_until(is_preset_list_line, |l| l.trim().starts_with("J end"));
+		self.request_lines(preset_list_command(), c, t, Duration::ZERO, "the preset list", parse_preset_list).await
 	}
 
 	/// One user preset's text as stored (Stcj), or the board's reason.
-	pub fn preset_text(&self, id: i32) -> Ask<'_, PresetText> {
-		Ask::new(ms(2000), move |t| async move {
-			let c = preset_text_command(id)?;
-			let mut inside = false;
-			let collect: Collector = Box::new(move |l| {
-				let t = l.trim();
-				if !inside {
-					if t.starts_with("j err ") {
-						return Take::Done;
-					}
-					let mut w = t.split(' ');
-					let head = w.next() == Some("j")
-						&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
-						&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
-						&& w.next().is_none();
-					if head {
-						inside = true;
-						return Take::More;
-					}
-					return Take::No;
+	pub async fn preset_text(&self, id: i32) -> Result<PresetText, ClientError> {
+		let t = ms(2000);
+		let c = preset_text_command(id)?;
+		let mut inside = false;
+		let collect: Collector = Box::new(move |l| {
+			let t = l.trim();
+			if !inside {
+				if t.starts_with("j err ") {
+					return Take::Done;
 				}
-				if t == "j end" || t.starts_with("j err ") { Take::Done } else { Take::More }
-			});
-			self.request_lines(c, collect, t, Duration::ZERO, "the preset's text", parse_preset_text).await
-		})
+				let mut w = t.split(' ');
+				let head = w.next() == Some("j")
+					&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+					&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+					&& w.next().is_none();
+				if head {
+					inside = true;
+					return Take::More;
+				}
+				return Take::No;
+			}
+			if t == "j end" || t.starts_with("j err ") { Take::Done } else { Take::More }
+		});
+		self.request_lines(c, collect, t, Duration::ZERO, "the preset's text", parse_preset_text).await
 	}
 
 	/// An upload (StcF): a write that compacts first erases a sector, 1 to 4 s.
-	fn upload(&self, kind: u8, bytes: Vec<u8>) -> Ask<'_, PresetReply> {
-		Ask::new(ms(6000), move |t| {
-			self.request_one(preset_upload_command(kind, &bytes), t, "an F line", |l| parse_preset_reply(PresetCodes::UPLOAD, l))
-		})
+	async fn upload(&self, kind: u8, bytes: Vec<u8>) -> Result<PresetReply, ClientError> {
+		let t = ms(6000);
+		self.request_one(preset_upload_command(kind, &bytes), t, "an F line", |l| parse_preset_reply(PresetCodes::UPLOAD, l)).await
 	}
 
 	/// Installs a preset file (StcF kind 1): stored as sent, or refused with the board's reason.
-	pub fn install_preset(&self, text: &[u8]) -> Ask<'_, PresetReply> {
-		self.upload(1, text.to_vec())
+	pub async fn install_preset(&self, text: &[u8]) -> Result<PresetReply, ClientError> {
+		self.upload(1, text.to_vec()).await
 	}
 
 	/// Saves the current voice as a preset (StcF kind 2): the board writes its text.
-	pub fn save_preset_as(&self, title: &str, description: &str) -> Ask<'_, PresetReply> {
-		self.upload(2, save_as_bytes(title, description))
+	pub async fn save_preset_as(&self, title: &str, description: &str) -> Result<PresetReply, ClientError> {
+		self.upload(2, save_as_bytes(title, description)).await
 	}
 
 	/// Deletes a user preset.
-	pub fn delete_preset(&self, id: i32) -> Ask<'_, PresetReply> {
-		Ask::new(ms(6000), move |t| async move {
-			let c = preset_delete_command(id)?;
-			self.request_one(c, t, "a D line", |l| parse_preset_reply(PresetCodes::DELETE, l)).await
-		})
+	pub async fn delete_preset(&self, id: i32) -> Result<PresetReply, ClientError> {
+		let t = ms(6000);
+		let c = preset_delete_command(id)?;
+		self.request_one(c, t, "a D line", |l| parse_preset_reply(PresetCodes::DELETE, l)).await
 	}
 
 	/// Opens a preset as the sound (StcO): the voice it plays and what it clamped and skipped. "busy"
 	/// (the last open not taken by the synth yet) is asked again after a few blocks.
-	pub fn open_preset(&self, id: i32) -> Ask<'_, OpenReport> {
-		Ask::new(ms(1500), move |t| async move {
-			let c = preset_open_command(id)?;
-			let mut tries = 0;
-			loop {
-				let mut got: Vec<String> = Vec::new();
-				let collect: Collector = Box::new(move |l| {
-					if !is_open_line(l) {
-						return Take::No;
-					}
-					got.push(l.to_string());
-					if open_done(&got) { Take::Done } else { Take::More }
-				});
-				let o = self.request_lines(c.clone(), collect, t, Duration::ZERO, "the open report", parse_open_report).await?;
-				if o.ok || o.why.as_deref() != Some("busy") || tries >= 5 {
-					return Ok(o);
+	pub async fn open_preset(&self, id: i32) -> Result<OpenReport, ClientError> {
+		let t = ms(1500);
+		let c = preset_open_command(id)?;
+		let mut tries = 0;
+		loop {
+			let mut got: Vec<String> = Vec::new();
+			let collect: Collector = Box::new(move |l| {
+				if !is_open_line(l) {
+					return Take::No;
 				}
-				tries += 1;
-				self.rt.sleep(ms(5)).await;
+				got.push(l.to_string());
+				if open_done(&got) { Take::Done } else { Take::More }
+			});
+			let o = self.request_lines(c.clone(), collect, t, Duration::ZERO, "the open report", parse_open_report).await?;
+			if o.ok || o.why.as_deref() != Some("busy") || tries >= 5 {
+				return Ok(o);
 			}
-		})
+			tries += 1;
+			self.rt.sleep(ms(5)).await;
+		}
 	}
 
 	/// The settings dials the board lets the console set, with their ranges (StcT 255).
-	pub fn list_dials(&self) -> Ask<'_, Vec<DialInfo>> {
-		Ask::new(ms(600), move |t| {
-			let c = Self::lines_until(is_dial_line, |l| l.trim() == "T end");
-			self.request_lines(dial_list_command(), c, t, Duration::ZERO, "the dial list", parse_dial_list)
-		})
+	pub async fn list_dials(&self) -> Result<Vec<DialInfo>, ClientError> {
+		let t = ms(600);
+		let c = Self::lines_until(is_dial_line, |l| l.trim() == "T end");
+		self.request_lines(dial_list_command(), c, t, Duration::ZERO, "the dial list", parse_dial_list).await
 	}
 
 	/// Sets a dial (StcT): the value the board took, or its refusal.
-	pub fn set_dial(&self, dial: i32, value: f64) -> Ask<'_, f64> {
-		Ask::new(ms(600), move |t| async move {
-			let c = dial_set_command(dial, value)?;
-			let r = self.request_one(c, t, "a T line", parse_dial_reply).await?;
-			r.value.ok_or_else(|| ClientError::Refused(format!("dial {dial}")))
-		})
+	pub async fn set_dial(&self, dial: i32, value: f64) -> Result<f64, ClientError> {
+		let t = ms(600);
+		let c = dial_set_command(dial, value)?;
+		let r = self.request_one(c, t, "a T line", parse_dial_reply).await?;
+		r.value.ok_or_else(|| ClientError::Refused(format!("dial {dial}")))
 	}
 
 	/// The state's change counter (Stcy): it goes up whenever anything the board reports changed.
-	pub fn get_change_count(&self) -> Ask<'_, i64> {
-		Ask::new(ms(400), move |t| self.request_one(command_char('y'), t, "a y line", parse_change_count))
+	pub async fn get_change_count(&self) -> Result<i64, ClientError> {
+		let t = ms(400);
+		self.request_one(command_char('y'), t, "a y line", parse_change_count).await
 	}
 
 	/// The board's USB audio counters since the last call (StcU); they reset on every call.
-	pub fn get_usb_audio_stats(&self) -> Ask<'_, UsbAudioStats> {
-		Ask::new(ms(500), move |t| {
-			let c = Self::lines_until(|l| is_usb_audio_line(l.trim()), is_last_usb_audio_line);
-			self.request_lines(Cmd::usb_audio(), c, t, ms(120), "the USB audio counters", parse_usb_audio_stats)
-		})
+	pub async fn get_usb_audio_stats(&self) -> Result<UsbAudioStats, ClientError> {
+		let t = ms(500);
+		let c = Self::lines_until(|l| is_usb_audio_line(l.trim()), is_last_usb_audio_line);
+		self.request_lines(Cmd::usb_audio(), c, t, ms(120), "the USB audio counters", parse_usb_audio_stats).await
 	}
 
 	/// Sets the board's USB audio ring target (frames, 49..256; 0 only asks): the target the board
 	/// reports.
-	pub fn set_usb_audio_target(&self, frames: i32) -> Ask<'_, i32> {
-		Ask::new(ms(400), move |t| async move {
-			let c = Cmd::usb_audio_target(frames)?;
-			self.request_one(c, t, "a t line", parse_usb_audio_target).await
-		})
+	pub async fn set_usb_audio_target(&self, frames: i32) -> Result<i32, ClientError> {
+		let t = ms(400);
+		let c = Cmd::usb_audio_target(frames)?;
+		self.request_one(c, t, "a t line", parse_usb_audio_target).await
 	}
 
 	/// A console command for the console drawer; replies are collected until quiet.

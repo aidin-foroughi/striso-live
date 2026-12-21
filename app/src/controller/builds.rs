@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use striso_proto::client::ProgressHandler;
-use striso_proto::modules::InstallStep;
+use striso_proto::client::{INSTALL_STALL, ProgressHandler};
+use striso_proto::modules::{INSTALL_RISK, InstallStep, install_recovery};
 use striso_virtual::{LoadFailure, LoadFailureKind, SV_API_VERSION, StrisoVirtualLib};
 
 use super::*;
@@ -266,9 +266,12 @@ impl AppController {
 				return false;
 			}
 		};
+		// the install policy (striso-proto's modules): a real board's flash is written, so what it
+		// can lose is said before; Virtual's slots are a file
+		let flash = self.caps().is_some_and(|c| c.usb);
 		{
 			let mut st = self.st_mut();
-			st.module_note = None;
+			st.module_note = flash.then(|| ModuleNote { text: INSTALL_RISK.to_string(), error: false });
 			st.module_upload = Some(ModuleUpload { name: name.clone(), step: InstallStep::Received { bytes: 0, total: bytes.len() } });
 		}
 		self.notify();
@@ -281,7 +284,7 @@ impl AppController {
 				c.notify();
 			}
 		});
-		let r = c.install_module(&bytes, Some(progress)).await;
+		let r = c.install_module(&bytes, INSTALL_STALL, Some(progress)).await;
 		self.st_mut().module_upload = None;
 		if self.is_client(&c) {
 			self.read_slots(&c).await;
@@ -289,7 +292,8 @@ impl AppController {
 		let d = match r {
 			Ok(r) => r.done,
 			Err(e) => {
-				self.module_say(&format!("{name} is not on {target}: {e}"), true);
+				let recovery = if flash { format!(" {}", install_recovery(&e.to_string(), None, None)) } else { String::new() };
+				self.module_say(&format!("{name} is not on {target}: {e}.{recovery}"), true);
 				self.notify();
 				return false;
 			}

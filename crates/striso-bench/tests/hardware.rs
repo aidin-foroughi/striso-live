@@ -10,7 +10,7 @@ use serde_json::Value;
 use striso_bench::*;
 
 fn present() -> bool {
-	striso_usb::probe_blocking().present
+	striso_usb::probe_blocking().is_ok_and(|p| p.present)
 }
 
 fn bench(command: &str, extra: &[&str]) -> Value {

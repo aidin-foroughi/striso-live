@@ -16,7 +16,6 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
-use striso_proto::protocol::Cmd;
 use striso_proto::rt::Rt;
 use striso_proto::transport::{Lost, LostWait};
 use striso_proto::{Transport, UsbError, UsbErrorCode};
@@ -246,7 +245,7 @@ impl Transport for VirtualBoardTransport {
 		let (board, shared, rt) = (self.board.clone(), self.shared.clone(), self.rt.clone());
 		async move {
 			if !shared.open.load(Ordering::SeqCst) {
-				return Err(UsbError::new(UsbErrorCode::Other, "not connected"));
+				return Err(UsbError::closed());
 			}
 			match transfer(&rt, &board, &bytes, timeout).await {
 				Ok(true) => Ok(()),
@@ -261,9 +260,6 @@ impl Transport for VirtualBoardTransport {
 	}
 
 	fn close(&self) -> LocalBoxFuture<'static, ()> {
-		if self.is_open() && !self.board.disposed() && self.board.attached() {
-			self.board.console_write(&Cmd::stream_off(), 0);
-		}
 		// the reader stops at its next look; the lost future never completes now
 		self.shared.open.store(false, Ordering::SeqCst);
 		self.shared.lost.disarm();

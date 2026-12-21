@@ -29,12 +29,11 @@ pub struct ParamSet {
 	pub name: String,
 	pub params: Vec<Param>,
 	pub missing: bool,
-	pub complete: bool,
 }
 
 impl ParamSet {
 	pub fn new(name: impl Into<String>, params: Vec<Param>) -> Self {
-		Self { name: name.into(), params, missing: false, complete: true }
+		Self { name: name.into(), params, missing: false }
 	}
 
 	pub fn empty() -> Self {
@@ -46,7 +45,7 @@ impl ParamSet {
 	}
 }
 
-/// A target's word in the app's messages ("Only 3 of 21 voice parameters arrived").
+/// A target's word in the app's messages ("a voice parameter").
 pub fn target_noun(t: Target) -> &'static str {
 	match t {
 		Target::Voice => "voice",
@@ -381,7 +380,7 @@ impl ParamsModel {
 	/// [`ParamList::stale`](striso_proto::client::ParamList)) names the writes that went after it.
 	/// An answer that disagrees with a write made before its request is the board's word only the
 	/// [`Pending::MISSES`]th time (the board refused or changed the value).
-	pub fn read_back_one(&mut self, t: Target, name: &str, params: Vec<Param>, complete: bool, stale: &[u8]) -> bool {
+	pub fn read_back_one(&mut self, t: Target, name: &str, params: Vec<Param>, stale: &[u8]) -> bool {
 		let shape_changed = {
 			let have = self.set(t);
 			have.params.len() != params.len() || (SOUND_TARGETS.contains(&t) && name != have.name)
@@ -413,7 +412,7 @@ impl ParamsModel {
 				p
 			})
 			.collect();
-		self.params.insert(t, ParamSet { name: name.to_string(), params: ps, missing: false, complete });
+		self.params.insert(t, ParamSet { name: name.to_string(), params: ps, missing: false });
 		true
 	}
 }

@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use striso_proto::client::{ClientError, StrisoClient};
+use striso_proto::client::{ClientError, INSTALL_STALL, StrisoClient};
 use striso_proto::modules::{InstallStep, ModuleDone, SlotState};
 use striso_proto::playable::PlayableBoard;
 use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
@@ -85,7 +85,6 @@ fn connect_the_version_the_voice_list_every_parameter_list() {
 		assert_eq!(current, vec!["va:classic"]);
 		for t in [Target::Voice, Target::Fx, Target::Touch, Target::Keys] {
 			let p = c.get_params(t).await.expect("a list");
-			assert!(p.complete);
 			assert_eq!(p.params.len() as i32, p.count);
 		}
 		let touch: Vec<String> = c.get_params(Target::Touch).await.unwrap().params.into_iter().map(|p| p.name).collect();
@@ -362,7 +361,7 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		let seen = Rc::new(RefCell::new(Vec::new()));
 		let sn = seen.clone();
 		let bytes = std::fs::read(&pc).expect("the package");
-		let r = c.install_module(&bytes, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
+		let r = c.install_module(&bytes, INSTALL_STALL, Some(Rc::new(move |step| sn.borrow_mut().push(step)))).await;
 		let done = r.expect("installed").done;
 		// the slot is written once every byte came (and was checked)
 		assert_eq!(seen.borrow().last().copied(), Some(InstallStep::Writing { slot: done.slot }));
@@ -371,7 +370,7 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		assert_eq!((listed[0].slot, listed[0].id.clone(), listed[0].state), (done.slot, Some(done.id.clone()), SlotState::Ok));
 		assert_eq!(c.list_voices().await.expect("the voices").len(), own.len(), "loaded at the next start");
 		if let Some(arm) = &arm_only {
-			let a = c.install_module(&std::fs::read(arm).expect("the package"), None).await;
+			let a = c.install_module(&std::fs::read(arm).expect("the package"), INSTALL_STALL, None).await;
 			assert!(matches!(a, Err(ClientError::Refused(why)) if !why.is_empty()), "a board-only package has no image for this PC");
 		}
 		c.disconnect().await;
@@ -429,7 +428,7 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		let mut put: Option<ModuleDone> = None;
 		let mut refused = Vec::new();
 		for p in &candidates {
-			let r = c.install_module(&std::fs::read(p).expect("the package"), None).await;
+			let r = c.install_module(&std::fs::read(p).expect("the package"), INSTALL_STALL, None).await;
 			if let Some(d) = r.as_ref().ok().map(|r| r.done.clone()).filter(|d| !built_in.contains(&d.id)) {
 				put = Some(d);
 				break;

@@ -23,11 +23,7 @@ impl NativeUsbBackend {
 impl UsbBackend for NativeUsbBackend {
 	fn probe(&self) -> LocalBoxFuture<'static, Result<Probe, String>> {
 		let p = self.svc.probe();
-		async move {
-			let r = p.await;
-			Ok(Probe { present: r.present, at: r.where_ })
-		}
-		.boxed_local()
+		async move { p.await.map(|r| Probe { present: r.present, at: r.where_ }) }.boxed_local()
 	}
 
 	fn transport(&self) -> Rc<dyn Transport> {

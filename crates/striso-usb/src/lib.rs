@@ -20,17 +20,17 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
 use nusb::{ErrorKind, MaybeFuture};
-use striso_proto::protocol::{Cmd, Usb};
-use striso_proto::transport::{Lost, LostWait, WRITE_TIMEOUT};
+use striso_proto::protocol::Usb;
+use striso_proto::transport::{Lost, LostWait};
 use striso_proto::{Transport, UsbError, UsbErrorCode};
 
 /// Bulk IN transfers kept in flight while connected.
 const READS_IN_FLIGHT: usize = 16;
 
-/// Halts of the IN endpoint in a row (each cleared, the reads started again) before the
-/// connection counts as lost. (On Windows WinUSB reports a transaction error, a marginal cable or a
+/// Halts of the IN endpoint in a row that are cleared (the reads started again): the next one in a
+/// row ends the connection. (On Windows WinUSB reports a transaction error, a marginal cable or a
 /// hub reset, as a halt too.)
-const STALLS_IN_A_ROW: u32 = 3;
+const HALTS_CLEARED: u32 = 3;
 
 /// The process's monotonic clock in microseconds (from its first use), for latency measurements:
 /// when bytes arrived ([`UsbTransport::take_timed_data`]), when a write was submitted and when it
@@ -134,12 +134,14 @@ fn where_of(d: &nusb::DeviceInfo) -> String {
 }
 
 /// Is a Striso on USB? Enumeration only: nothing is opened. Blocking (milliseconds): see
-/// [`UsbService::probe`] for the app's thread.
-pub fn probe_blocking() -> ProbeResult {
+/// [`UsbService::probe`] for the app's thread. An error when the system's device list could not
+/// be read (that is not "no Striso").
+pub fn probe_blocking() -> Result<ProbeResult, String> {
 	let t0 = Instant::now();
 	match find() {
-		Ok(Some(d)) => ProbeResult { present: true, where_: where_of(&d), took: t0.elapsed() },
-		_ => ProbeResult { took: t0.elapsed(), ..ProbeResult::none() },
+		Ok(Some(d)) => Ok(ProbeResult { present: true, where_: where_of(&d), took: t0.elapsed() }),
+		Ok(None) => Ok(ProbeResult { took: t0.elapsed(), ..ProbeResult::none() }),
+		Err(e) => Err(format!("the USB devices could not be listed: {e}")),
 	}
 }
 
@@ -156,20 +158,22 @@ impl UsbService {
 		Self::default()
 	}
 
-	/// Is a Striso on USB? (Enumeration only, on a thread of its own: nothing is opened.)
-	pub fn probe(&self) -> LocalBoxFuture<'static, ProbeResult> {
+	/// Is a Striso on USB? (Enumeration only, on a thread of its own: nothing is opened.) None
+	/// once the service is disposed; an error when the probe itself failed ([`probe_blocking`], or
+	/// its thread).
+	pub fn probe(&self) -> LocalBoxFuture<'static, Result<ProbeResult, String>> {
 		if self.disposed.load(Ordering::SeqCst) {
-			return futures::future::ready(ProbeResult::none()).boxed_local();
+			return futures::future::ready(Ok(ProbeResult::none())).boxed_local();
 		}
 		let (tx, rx) = oneshot::channel();
 		let spawned = std::thread::Builder::new().name("striso-usb-probe".into()).spawn(move || {
 			let _ = tx.send(probe_blocking());
 		});
 		async move {
-			if spawned.is_err() {
-				return ProbeResult::none();
+			if let Err(e) = spawned {
+				return Err(format!("the USB probe did not start: {e}"));
 			}
-			rx.await.unwrap_or_else(|_| ProbeResult::none())
+			rx.await.unwrap_or_else(|_| Err("the USB probe stopped".into()))
 		}
 		.boxed_local()
 	}
@@ -209,16 +213,6 @@ impl Conn {
 		self.closing.store(true, Ordering::SeqCst);
 		self.open.store(false, Ordering::SeqCst);
 		self.lost.disarm();
-	}
-}
-
-/// Ends a connection when dropped: a close whose future is dropped part way (a caller's timeout)
-/// still ends it.
-struct EndOnDrop(Arc<Conn>);
-
-impl Drop for EndOnDrop {
-	fn drop(&mut self) {
-		self.0.end();
 	}
 }
 
@@ -286,16 +280,16 @@ impl UsbTransport {
 	/// [`Transport::write`], returning when the writer submitted the transfer and when it completed
 	/// ([`now_micros`]; the OUT packets were on the bus in between).
 	pub fn write_timed(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(u64, u64), UsbError>> {
-		let not = || futures::future::ready(Err(UsbError::new(UsbErrorCode::Other, "not connected"))).boxed_local();
+		let not = || futures::future::ready(Err(UsbError::closed())).boxed_local();
 		if !self.is_open() {
 			return not();
 		}
 		let Some(w) = self.writer.borrow().clone() else { return not() };
 		let (tx, rx) = oneshot::channel();
 		if w.send((bytes, timeout, tx)).is_err() {
-			return futures::future::ready(Err(usb_error(WireError::Unplugged, "not connected"))).boxed_local();
+			return not();
 		}
-		async move { rx.await.unwrap_or_else(|_| Err(usb_error(WireError::Unplugged, "not connected"))) }.boxed_local()
+		async move { rx.await.unwrap_or_else(|_| Err(UsbError::closed())) }.boxed_local()
 	}
 }
 
@@ -352,7 +346,7 @@ fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::Unbo
 				}
 				Err(TransferError::Stall) => {
 					stalls += 1;
-					if stalls > STALLS_IN_A_ROW {
+					if stalls > HALTS_CLEARED {
 						lost = Some((WireError::Io, "read ended: the endpoint stays halted".into()));
 						break;
 					}
@@ -409,7 +403,7 @@ fn read_loop(mut ep: nusb::Endpoint<Bulk, In>, conn: Arc<Conn>, data: mpsc::Unbo
 fn write_loop(mut ep: nusb::Endpoint<Bulk, Out>, conn: Arc<Conn>, jobs: std_mpsc::Receiver<WriteJob>) {
 	while let Ok((bytes, timeout, reply)) = jobs.recv() {
 		if !conn.open.load(Ordering::SeqCst) && !conn.closing.load(Ordering::SeqCst) {
-			let _ = reply.send(Err(usb_error(WireError::Unplugged, "not connected")));
+			let _ = reply.send(Err(UsbError::closed()));
 			continue;
 		}
 		let at = now_micros();
@@ -541,19 +535,11 @@ impl Transport for UsbTransport {
 			return futures::future::ready(()).boxed_local();
 		}
 		self.owns.set(false);
-		// the board keeps streaming into its queue otherwise
-		let off = if self.is_open() { Some(self.write_timed(Cmd::stream_off(), WRITE_TIMEOUT)) } else { None };
-		// the lost future never completes now
-		self.conn.lost.disarm();
-		// ended after the stream-off went out, or when this future is dropped before
-		let end = EndOnDrop(self.conn.clone());
+		// the reader stops; the lost future never completes now
+		self.conn.end();
 		let writer = self.writer.borrow_mut().take();
 		let done = self.done.borrow_mut().take();
 		async move {
-			if let Some(off) = off {
-				let _ = off.await;
-			}
-			drop(end);
 			drop(writer);
 			if let Some(d) = done {
 				let _ = d.await;
@@ -576,6 +562,7 @@ impl Drop for UsbTransport {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use striso_proto::transport::WRITE_TIMEOUT;
 
 	#[test]
 	fn open_errors_mean_what_the_user_can_do() {
@@ -631,7 +618,7 @@ mod tests {
 		let t = s.transport();
 		assert_eq!(t.label(), "Striso (USB)");
 		let w = futures::executor::block_on(t.write(vec![1], WRITE_TIMEOUT));
-		assert_eq!(w.unwrap_err().message, "not connected");
+		assert_eq!(w.unwrap_err(), UsbError::closed(), "one \"not connected\": Closed");
 		futures::executor::block_on(t.close());
 		s.dispose();
 		let o = futures::executor::block_on(t.open());

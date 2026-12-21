@@ -73,12 +73,20 @@ pub struct SilentTransport {
 	lost: Completer<UsbError>,
 	/// how often it was closed
 	pub closes: std::cell::Cell<u32>,
+	/// what was written to it, and whether it had been closed then
+	pub writes: RefCell<Vec<(Vec<u8>, bool)>>,
 }
 
 impl Default for SilentTransport {
 	fn default() -> Self {
 		let (tx, rx) = mpsc::unbounded();
-		Self { tx: RefCell::new(Some(tx)), rx: RefCell::new(Some(rx)), lost: Completer::new(), closes: Default::default() }
+		Self {
+			tx: RefCell::new(Some(tx)),
+			rx: RefCell::new(Some(rx)),
+			lost: Completer::new(),
+			closes: Default::default(),
+			writes: Default::default(),
+		}
 	}
 }
 
@@ -101,7 +109,8 @@ impl Transport for SilentTransport {
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		async { Ok(()) }.boxed_local()
 	}
-	fn write(&self, _bytes: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+	fn write(&self, bytes: Vec<u8>, _timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
+		self.writes.borrow_mut().push((bytes, self.closes.get() > 0));
 		async { Ok(()) }.boxed_local()
 	}
 	fn close(&self) -> LocalBoxFuture<'static, ()> {

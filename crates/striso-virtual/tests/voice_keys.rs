@@ -76,7 +76,7 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 		// strisy's voice has no parameters of its own (its sound is the effects'); the rest are there
 		assert_eq!(c.get_params(Target::Voice).await.ok().map(|p| (p.name, p.params.len())), Some(("strisy".to_string(), 0)));
 		for t in [Target::Fx, Target::Touch, Target::Keys] {
-			assert!(c.get_params(t).await.is_ok_and(|p| p.complete && !p.params.is_empty()), "target {t:?}'s parameters");
+			assert!(c.get_params(t).await.is_ok_and(|p| !p.params.is_empty()), "target {t:?}'s parameters");
 		}
 		support::shut_down(s).await;
 	});

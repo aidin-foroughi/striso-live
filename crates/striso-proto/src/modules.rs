@@ -1,8 +1,13 @@
-//! The board's engine-module slots (the firmware's doc/engines.md, "Engine modules"; research/
-//! board_engine_modules.md): an awva engine package (.awvapkg, research/package_format.md) is put
-//! into a slot over the console, the firmware checks it, keeps it in flash (Virtual: its module
-//! store file) and lists its voices after the built-in engines from the next start. The app sends
-//! the package's bytes and shows what the firmware says; it reads nothing of a package itself.
+//! The board's engine-module slots (the firmware's doc/engines.md, "Engine modules"): an awva
+//! engine package (.awvapkg, awva's docs/packages.md) is put into a slot over the console, the
+//! firmware checks it, keeps it in flash (Virtual: its module store file) and lists its voices
+//! after the built-in engines from the next start. The app sends the package's bytes and shows what
+//! the firmware says; it reads nothing of a package itself.
+//!
+//! The install policy, one for every program that installs (Striso Live, the firmware's board
+//! tool): what an install can lose is [`INSTALL_RISK`], said before it writes to a real board;
+//! what to do after a stopped one is [`install_recovery`]. No firmware backup is asked for: an
+//! install never writes the preset store or the devspec.
 //!
 //!   Stci 's' <length u32 LE> <bytes>   m begin ok <tag> <free> (or m err <reason>), then
 //!                                      m <bytes> <crc32> every 4 KB; at its end, every check
@@ -18,9 +23,39 @@
 //!                                      slot <k> <id> <version> <abi> <bytes> ok | disabled: <reason>
 //!                                      slot end
 //!   Stcz <digit>                       m erased <k>, or m err <reason>
+use regex::Regex;
 use std::fmt;
+use std::sync::LazyLock;
 
-use crate::protocol::{RangeError, num, re};
+use crate::protocol::{RangeError, num};
+
+/// What an install can lose, the same for every program that installs. The firmware writes only
+/// the module slots' sectors of bank 2 (sectors 2-6), with its own flash driver; the preset store
+/// (sectors 0-1) and the devspec (sector 7: serial, calibration) are never written. A slot's sector
+/// holds three slots: its two neighbours are staged in RAM and written back after the erase, so a
+/// power loss or an unplug during the erase can lose them. They are reinstalled from their packages.
+pub const INSTALL_RISK: &str = "An install erases the slot's flash sector, which holds two other slots: they are written back from RAM, but if the board loses power or is unplugged meanwhile they may be lost (install them again from their packages). Presets, settings and calibration are never written.";
+
+/// What happens after a stopped install (`why`: the board's reason; `slot`: the one it went to, and
+/// `was`: what that held before), for the person who installs.
+pub fn install_recovery(why: &str, slot: Option<i32>, was: Option<&ModuleSlot>) -> String {
+	let lost = match (slot, was) {
+		(Some(k), Some(w)) if matches!(w.state, SlotState::Ok | SlotState::Disabled) => format!(
+			" Slot {k} held {} {}: if the stop came after its erase (program failed, read-back crc, erase failed), that module is gone and the slot lists as 'partial'.",
+			w.id.as_deref().unwrap_or("-"),
+			w.version.as_deref().unwrap_or("-")
+		),
+		_ => String::new(),
+	};
+	let sector = if why.contains("erase failed") {
+		" Its sector's other two slots are programmed back from RAM after an erase; one that couldn't be is retired and lists as 'partial'."
+	} else {
+		""
+	};
+	format!(
+		"Nothing else was written.{lost}{sector} A slot whose install stopped lists as 'partial' (or 'disabled: ...') and is never run; the other slots keep their modules. Fix the cause and install again: it replaces a slot that holds the same engine and fills partial ones first."
+	)
+}
 
 pub struct ModuleCodes;
 impl ModuleCodes {
@@ -165,7 +200,9 @@ pub struct ModuleSlots {
 	pub slots: Vec<ModuleSlot>,
 }
 
-re!(LIMITS_RE, r"^slot limits hot (\d+) stream (\d+) bulk (\d+) stack (\d+) voices (\d+) abi (\d+) image (\d+)$");
+static LIMITS_RE: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"^slot limits hot (\d+) stream (\d+) bulk (\d+) stack (\d+) voices (\d+) abi (\d+) image (\d+)$").expect("a valid regex")
+});
 
 /// Stco's first line; None when it is not one.
 pub fn parse_slot_limits(line: &str) -> Option<SlotLimits> {
@@ -174,8 +211,9 @@ pub fn parse_slot_limits(line: &str) -> Option<SlotLimits> {
 	Some(SlotLimits { hot: n(1)?, stream: n(2)?, bulk: n(3)?, stack: n(4)?, voices: n(5)?, abi: n(6)?, image: n(7)? })
 }
 
-re!(SLOT_RE, r"^slot (\d+) (\S+) (\S+) (\S+) (\S+) (ok|disabled: (.*))$");
-re!(SLOT_SHORT, r"^slot (\d+) (empty|partial)$");
+static SLOT_RE: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"^slot (\d+) (\S+) (\S+) (\S+) (\S+) (ok|disabled: (.*))$").expect("a valid regex"));
+static SLOT_SHORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^slot (\d+) (empty|partial)$").expect("a valid regex"));
 
 /// One Stco line; None when it is not one (or is `slot end`).
 pub fn parse_module_slot(line: &str) -> Option<ModuleSlot> {
@@ -266,11 +304,11 @@ pub struct ModuleError {
 	pub reason: String,
 }
 
-re!(M_BEGIN, r"^begin ok (\S+) (\d+)$");
-re!(M_OK, r"^ok (\d+) (\S+) (\S+) (\d+)$");
-re!(M_ERASED, r"^erased (\d+)$");
-re!(M_WRITE, r"^write (\d+)$");
-re!(M_PROGRESS, r"^(\d+) ([0-9a-fA-F]{1,8})$");
+static M_BEGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^begin ok (\S+) (\d+)$").expect("a valid regex"));
+static M_OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ok (\d+) (\S+) (\S+) (\d+)$").expect("a valid regex"));
+static M_ERASED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^erased (\d+)$").expect("a valid regex"));
+static M_WRITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^write (\d+)$").expect("a valid regex"));
+static M_PROGRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+) ([0-9a-fA-F]{1,8})$").expect("a valid regex"));
 
 /// An `m ...` line of an install or an erase; None when it is not one.
 pub fn parse_module_line(line: &str) -> Option<ModuleLine> {

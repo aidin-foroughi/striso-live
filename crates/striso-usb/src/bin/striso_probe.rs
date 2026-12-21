@@ -24,7 +24,13 @@ fn main() {
 	let rt = real.rt();
 	let service = UsbService::new();
 	let code = real.block_on(async {
-		let p = service.probe().await;
+		let p = match service.probe().await {
+			Ok(p) => p,
+			Err(e) => {
+				println!("{}  {e}", ms());
+				return 1;
+			}
+		};
 		println!(
 			"{}  enumerated in {:.1} ms: {}",
 			ms(),

@@ -420,7 +420,6 @@ impl AppController {
 			st.load_misses = 0;
 			st.load_hist.clear();
 			st.tuning = None;
-			st.tuning_supported = None;
 			st.tuning_suggested = false;
 		}
 		if self.st().disposed {
@@ -550,11 +549,8 @@ impl AppController {
 		for &t in targets {
 			let mut r = c.get_params(t).await.ok();
 			// a text line can be lost if the board drops part of a stream message: read once more
-			if r.as_ref().is_some_and(|r| !r.complete) && self.is_client(&c) {
-				let again = c.get_params(t).await.ok();
-				if again.is_some() {
-					r = again;
-				}
+			if r.is_none() && self.is_client(&c) {
+				r = c.get_params(t).await.ok();
 			}
 			if !self.is_client(&c) {
 				return;
@@ -572,10 +568,7 @@ impl AppController {
 						})
 						.collect();
 					let name = r.name.clone();
-					self.with_sound(|s| s.load(t, ParamSet { name, params, missing: false, complete: r.complete }));
-					if !r.complete {
-						self.toast(&format!("Only {} of {} {} parameters arrived", r.params.len(), r.count, target_noun(t)), "warn");
-					}
+					self.with_sound(|s| s.load(t, ParamSet { name, params, missing: false }));
 					// the voice's words (Stcw: icon, label, hover), by index
 					if t == Target::Voice {
 						let w = c.get_words().await.ok();
@@ -641,7 +634,7 @@ impl AppController {
 				continue;
 			}
 			let Some(r) = r else { continue };
-			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), r.complete, &r.stale));
+			let fresh = self.with_sound(|s| s.read_back_one(t, &r.name, r.params.clone(), &r.stale));
 			if fresh && t == Target::Voice {
 				let w = c.get_words().await.ok();
 				if self.is_client(&c)

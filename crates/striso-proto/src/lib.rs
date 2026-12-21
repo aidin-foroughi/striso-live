@@ -12,10 +12,18 @@
 //! channels. Bytes reach the client through a [`Transport`]: the USB console (striso-usb), the
 //! virtual board (striso-virtual), or a test double.
 //!
-//! ```ignore
-//! let rt = RealRuntime::new();
-//! let client = StrisoClient::new(transport, rt.rt());
-//! let version = rt.block_on(async { client.connect().await?; client.get_version().await })?;
+//! ```no_run
+//! # use std::rc::Rc;
+//! use striso_proto::{RealRuntime, StrisoClient, Transport};
+//!
+//! fn version(transport: Rc<dyn Transport>) -> Result<String, Box<dyn std::error::Error>> {
+//!     let rt = RealRuntime::new();
+//!     let client = StrisoClient::new(transport, rt.rt());
+//!     rt.block_on(client.connect())?; // the transport's error: UsbError
+//!     let v = rt.block_on(client.get_version())?; // a request's: ClientError
+//!     rt.block_on(client.disconnect());
+//!     Ok(v.fw)
+//! }
 //! ```
 //!
 //! The root has what every program needs; the rest is in its module.
@@ -36,7 +44,7 @@ pub mod uf2;
 pub mod usb_audio_stats;
 pub mod voice_keys;
 
-pub use client::StrisoClient;
+pub use client::{ClientError, StrisoClient};
 pub use protocol::{Kind, Param, Src, Target};
 pub use rt::{ManualRuntime, RealRuntime, Rt};
 pub use transport::{Transport, UsbError, UsbErrorCode};

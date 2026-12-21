@@ -15,6 +15,9 @@ pub enum UsbErrorCode {
 	Unplugged,
 	Io,
 	NoDriver,
+	/// Not connected: before the open, after an unplug or a close (a write that found no
+	/// connection; the unplug itself is [`UsbErrorCode::Unplugged`]).
+	Closed,
 	Other,
 }
 
@@ -46,6 +49,10 @@ impl UsbError {
 
 	pub fn unplugged() -> Self {
 		Self::new(UsbErrorCode::Unplugged, "The Striso was unplugged.")
+	}
+
+	pub fn closed() -> Self {
+		Self::new(UsbErrorCode::Closed, "not connected")
 	}
 }
 
@@ -126,6 +133,9 @@ pub trait Transport {
 	/// 2.2 s while its queue is full).
 	fn write(&self, bytes: Vec<u8>, timeout: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>>;
 
-	/// Stream off, the interface released, the device closed.
+	/// The interface released, the device closed: nothing more is written (what the board must
+	/// hear before, the stream off among it, is the client's: [`StrisoClient::disconnect`]).
+	///
+	/// [`StrisoClient::disconnect`]: crate::client::StrisoClient::disconnect
 	fn close(&self) -> LocalBoxFuture<'static, ()>;
 }
