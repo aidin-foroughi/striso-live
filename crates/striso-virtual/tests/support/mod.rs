@@ -1,7 +1,8 @@
 //! A virtual board running by itself with striso_proto's client on its console, for the client's
 //! tests: what the firmware answers is what they expect. The library is $STRISO_VIRTUAL_LIB (a
 //! firmware build's striso_virtual: ci/virtual.sh's, or a firmware checkout's
-//! build/host-virtual/virtual/); they skip (say so and pass) when it is not set.
+//! build/host-virtual/virtual/); they skip (say so and pass) when it is not set, and fail when it
+//! is set to a library that is not there or does not load.
 //!
 //! The tests of one file share the libraries of one process (a library unloaded in one would be
 //! gone for the others): each takes [`serial`] first, so they run one at a time.
@@ -30,13 +31,14 @@ pub fn library() -> String {
 	library_path().expect("STRISO_VIRTUAL_LIB")
 }
 
-/// Why the tests skip: the library is not there (None: it is).
+/// Why the tests skip: STRISO_VIRTUAL_LIB is not set (None: it is). One that is set but missing or
+/// not loading fails the test: a broken build never passes as skipped.
 pub fn library_missing() -> Option<String> {
 	let Some(p) = library_path() else { return Some("STRISO_VIRTUAL_LIB is not set".into()) };
-	match StrisoVirtualLib::load(&p) {
-		Ok(_) => None,
-		Err(e) => Some(format!("striso_virtual at STRISO_VIRTUAL_LIB does not load: {e}")),
+	if let Err(e) = StrisoVirtualLib::load(&p) {
+		panic!("STRISO_VIRTUAL_LIB={p} does not load: {e}");
 	}
+	None
 }
 
 /// Skips the test (returns from it) when the library is not there.

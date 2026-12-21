@@ -25,9 +25,12 @@ use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport};
 pub const SV_TEST_RESET: i32 = 3;
 pub const SV_TEST_MODULE_FAULT: i32 = 8;
 
-/// The striso_virtual library the tests run ($STRISO_VIRTUAL_LIB), or None.
+/// The striso_virtual library the tests run ($STRISO_VIRTUAL_LIB), or None when it is not set; set
+/// to a file that is not there fails the test (a broken build never passes as skipped).
 pub fn virtual_lib() -> Option<PathBuf> {
-	std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| p.exists())
+	let p = std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty()).map(PathBuf::from)?;
+	assert!(p.exists(), "STRISO_VIRTUAL_LIB={} is not there", p.display());
+	Some(p)
 }
 
 /// The library, or None after saying the test is skipped.

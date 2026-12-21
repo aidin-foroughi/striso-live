@@ -29,9 +29,12 @@ use striso_proto::rt::RealRuntime;
 /// the chrome of the screenshots: the window's own buttons drawn (as on Windows and Linux)
 pub const CHROME: Chrome = Chrome { draws_controls: true, traffic_lights: false, window_bar: true };
 
-/// The striso_virtual library ($STRISO_VIRTUAL_LIB), or None.
+/// The striso_virtual library ($STRISO_VIRTUAL_LIB), or None when it is not set; set to a file that
+/// is not there fails the test.
 pub fn virtual_lib() -> Option<PathBuf> {
-	std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| p.exists())
+	let p = std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty()).map(PathBuf::from)?;
+	assert!(p.exists(), "STRISO_VIRTUAL_LIB={} is not there", p.display());
+	Some(p)
 }
 
 /// The library, or None after saying the test is skipped.
