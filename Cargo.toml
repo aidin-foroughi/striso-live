@@ -35,6 +35,8 @@ striso-audio = { path = "crates/striso-audio" }
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798", default-features = false, features = ["font-kit", "image", "wayland", "x11"] }
 futures = "0.3"
+# the one calendar (local and UTC times, their text)
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-timer = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

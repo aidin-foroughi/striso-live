@@ -9,7 +9,6 @@ use std::time::SystemTime;
 use serde_json::{Map, Value, json};
 
 use crate::num_fmt::to_fixed;
-use striso_proto::civil::Civil;
 use striso_proto::protocol::{Kind, Param, Target, conform_value};
 
 /// Sound targets: 0 voice, 1 master effects.
@@ -391,7 +390,8 @@ pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<Target, Vec<Pa
 		name: name.into(),
 		voice: voice_name.into(),
 		engine: voice_name.split(':').next().unwrap_or("").to_string(),
-		created: Civil::from_system_time(now.unwrap_or_else(SystemTime::now)).iso8601(),
+		created: chrono::DateTime::<chrono::Utc>::from(now.unwrap_or_else(SystemTime::now))
+			.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
 		params: strip(Target::Voice),
 		fx: strip(Target::Fx),
 	}
@@ -470,7 +470,7 @@ pub fn collection_json(presets: &[Preset]) -> String {
 	let v = json!({
 		"format": COLLECTION_FORMAT,
 		"version": 1,
-		"exported": Civil::now().iso8601(),
+		"exported": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
 		"presets": presets.iter().map(Preset::to_json).collect::<Vec<_>>(),
 	});
 	serde_json::to_string_pretty(&v).unwrap_or_default()

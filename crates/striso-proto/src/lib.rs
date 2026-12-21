@@ -28,7 +28,6 @@
 //!
 //! The root has what every program needs; the rest is in its module.
 pub mod board_state;
-pub mod civil;
 pub mod client;
 pub mod dials;
 pub mod layout;

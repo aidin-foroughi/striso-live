@@ -80,11 +80,16 @@ pub fn check_config_uf2(data: &[u8]) -> Result<(), ConfigError> {
 	uf2::check_blocks(data, CONFIG_START, CONFIG_END, Some(CONFIG_PAYLOAD)).map_err(|r| ConfigError::new(r.text("config ")))
 }
 
+/// `t` as `yyyy-mm-dd_HHMMSS` in UTC: the backups' names (they only have to sort and differ).
+pub fn stamp(t: SystemTime) -> String {
+	chrono::DateTime::<chrono::Utc>::from(t).format("%Y-%m-%d_%H%M%S").to_string()
+}
+
 /// Backs `current` (the drive's CONFIG.UF2) up to `<dir>/config_<time>.uf2` (the folder made if
 /// need be), synced before it returns; its path.
 pub fn write_backup(dir: &Path, current: &[u8]) -> std::io::Result<PathBuf> {
 	std::fs::create_dir_all(dir)?;
-	let p = dir.join(format!("config_{}.uf2", crate::civil::stamp(SystemTime::now())));
+	let p = dir.join(format!("config_{}.uf2", stamp(SystemTime::now())));
 	let mut f = std::fs::File::create(&p)?;
 	f.write_all(current)?;
 	f.sync_all()?;

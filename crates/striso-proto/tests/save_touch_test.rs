@@ -249,3 +249,10 @@ fn save_to_a_drive_fake_save_every_step_but_the_drive_fail_says_so() {
 	assert!(!fail.ok);
 	assert!(fail.message.contains("fake save failure"));
 }
+
+#[test]
+fn a_backups_name_is_its_utc_time() {
+	let t = std::time::UNIX_EPOCH + Duration::from_secs(1_797_616_560);
+	assert_eq!(striso_proto::save_touch::stamp(t), "2026-12-18_175600");
+	assert_eq!(striso_proto::save_touch::stamp(std::time::UNIX_EPOCH), "1970-01-01_000000");
+}
