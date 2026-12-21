@@ -304,9 +304,8 @@ white; label right in body.
 
 Parameter icon: a voice parameter's label leads with its icon, 14 px in text2, 4 px before the
 name (a toggle's before its pill). The board names it (`Stcw`: awva's icon, `concept` or
-`concept+modifier`), and the drawing is awva's `assets/icons` at `tool/AWVA_COMMIT`
-(`crates/live-gen` writes `app/src/param_icons.rs`; the same shapes as the awva
-app's): 1.5 lines on the 24 grid, round ends and joins, a modifier's mark over a knockout of bg0.
+`concept+modifier`), and the drawing is awva's (the `awva-icons` crate at the awva commit
+Cargo.toml pins; the same shapes as the awva app's): 1.5 lines on the 24 grid, round ends and joins, a modifier's mark over a knockout of bg0.
 The tooltip's first lines are the board's label and hover text, then the name, range and
 gestures. A board without `Stcw`, or a parameter without words, shows the name alone.
 

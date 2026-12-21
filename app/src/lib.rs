@@ -32,7 +32,6 @@ pub mod usb;
 pub mod virtual_support;
 #[rustfmt::skip]
 #[allow(dead_code)]
-mod param_icons;
 pub mod theme;
 #[rustfmt::skip]
 #[allow(dead_code)]

@@ -552,6 +552,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "awva-component"
+version = "0.0.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+dependencies = [
+ "awva-dsp",
+]
+
+[[package]]
+name = "awva-dsp"
+version = "0.0.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+
+[[package]]
+name = "awva-fx"
+version = "0.0.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+dependencies = [
+ "awva-component",
+ "awva-dsp",
+]
+
+[[package]]
+name = "awva-host"
+version = "0.2.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+dependencies = [
+ "awva-component",
+ "awva-fx",
+ "awva-package",
+]
+
+[[package]]
+name = "awva-icons"
+version = "0.2.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
+name = "awva-package"
+version = "0.0.0"
+source = "git+https://github.com/sorbet-ai/awva?rev=d42c3f40c914224b4db5cfcc2f1f67f6de9339b2#d42c3f40c914224b4db5cfcc2f1f67f6de9339b2"
+dependencies = [
+ "awva-component",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3141,6 +3189,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 name = "live-core"
 version = "1.4.0"
 dependencies = [
+ "awva-host",
  "chrono",
  "futures",
  "regex",
@@ -3152,7 +3201,6 @@ dependencies = [
 name = "live-gen"
 version = "1.4.0"
 dependencies = [
- "regex",
  "serde_json",
 ]
 
@@ -5190,6 +5238,7 @@ dependencies = [
 name = "striso-live"
 version = "1.4.0"
 dependencies = [
+ "awva-icons",
  "chrono",
  "futures",
  "gpui",

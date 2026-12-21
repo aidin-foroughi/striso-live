@@ -1,14 +1,11 @@
 //! Parameter model helpers: undo history, morph interpolation, mutation, user presets
 //! (awva-preset/1). Parameters are matched by name, so presets and morph snapshots survive firmware
 //! changes that reorder or add parameters.
-use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use serde_json::{Map, Value, json};
 
-use crate::num_fmt::to_fixed;
 use striso_proto::protocol::{Kind, Param, Target, conform_value};
 
 /// Sound targets: 0 voice, 1 master effects.
@@ -439,29 +436,10 @@ pub fn presets_json(presets: &[Preset]) -> String {
 // ---------------------------------------------------------------------------------------------
 // display
 
+/// A value as every awva host shows it (awva_host::param::format_value: on/off, whole steps,
+/// decimals by the range's span, never "-0.00").
 pub fn format_value(min: f64, max: f64, kind: Kind, v: f64) -> String {
-	if kind == Kind::OnOff {
-		return if v >= 0.5 { "on" } else { "off" }.into();
-	}
-	if kind == Kind::Integer {
-		return format!("{}", v.round() as i64);
-	}
-	let (a, span) = (v.abs(), (max - min).abs());
-	let mut d = if span >= 100.0 {
-		0
-	} else if span >= 10.0 {
-		1
-	} else if span >= 1.0 {
-		2
-	} else {
-		3
-	};
-	if a >= 1000.0 {
-		d = 0;
-	}
-	let s = to_fixed(v, d);
-	static NEG_ZERO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-0(\.0*)?$").expect("a valid regex"));
-	if NEG_ZERO.is_match(&s) { s[1..].to_string() } else { s }
+	awva_host::param::format_value(v, min, max, kind.code())
 }
 
 pub fn format_param(p: &Param, v: Option<f64>) -> String {

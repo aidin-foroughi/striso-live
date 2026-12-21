@@ -4,7 +4,7 @@
 //! what the board does: it reads the controller ([`AppController::st`] and its getters) and calls its
 //! actions.
 //!   controls.rs     the small components: buttons, segments, the select, the toggle, the slider
-//!   icons.rs        the UI's icons and the parameters' (param_icons.rs)
+//!   icons.rs        the UI's icons; the parameters' are awva-icons'
 //!   paint.rs        a canvas's painter; accidentals.rs the quarter-tone accidentals
 //!   text_input.rs   a one-line text field
 //!   chrome.rs       the brand mark, the status dot, the problem strip, toasts, the invite on the

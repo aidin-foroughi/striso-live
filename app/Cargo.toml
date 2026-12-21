@@ -13,6 +13,7 @@ striso-virtual.workspace = true
 striso-audio.workspace = true
 futures.workspace = true
 gpui.workspace = true
+awva-icons.workspace = true
 gpui_platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true

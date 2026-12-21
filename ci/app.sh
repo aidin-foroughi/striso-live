@@ -5,7 +5,7 @@
 #      striso_audio_testing: STRISO_AUDIO_LIB) and its self-test (ioquay's null backend: no device
 #      is opened).
 #   2. The Rust (the pinned toolchain of rust-toolchain.toml): rustfmt, clippy, the tests: live-gen's
-#      (the tokens and icons are current); striso-proto's (the protocol, with the firmware's
+#      (the tokens are current); striso-proto's (the protocol, with the firmware's
 #      transcripts and the recorded fixtures); striso-usb's (no device); striso-audio's (the native
 #      library on its null backend); striso-bench's; the app's (the session machine and the
 #      controller on fake time; the screens drawn by the OS's own renderer against their goldens).

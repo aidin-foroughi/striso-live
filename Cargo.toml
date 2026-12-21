@@ -12,7 +12,7 @@
 #   crates/striso-audio    Through PC, Record and Virtual's output and MIDI inputs, over the native
 #                          striso_audio library (native/striso_audio, C on ioquay)
 #   crates/striso-bench    the Striso's USB audio measured headlessly (a CLI)
-#   crates/live-gen        the design tokens (design/tokens.json) and the parameters' icons as Rust
+#   crates/live-gen        the design tokens (design/tokens.json) as Rust
 #   app/                   the app (StrisoLive): the window, the screens, the controller
 [workspace]
 resolver = "3"
@@ -34,6 +34,11 @@ striso-audio = { path = "crates/striso-audio" }
 # bump is its own change, with the screenshots and ci/local.sh on every OS.
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "edf25d5cdbacf1faa3eaf9cd4923fc40fde7d798", default-features = false, features = ["font-kit", "image", "wayland", "x11"] }
+# awva at one commit (its main): the parameters' icons and pen (awva-icons) and how a parameter's
+# value is shown (awva-host's param), the same in the awva app, its plugins and here. GPUI is the
+# same commit as awva's (above).
+awva-icons = { git = "https://github.com/sorbet-ai/awva", rev = "d42c3f40c914224b4db5cfcc2f1f67f6de9339b2", features = ["gpui"] }
+awva-host = { git = "https://github.com/sorbet-ai/awva", rev = "d42c3f40c914224b4db5cfcc2f1f67f6de9339b2" }
 futures = "0.3"
 # the one calendar (local and UTC times, their text)
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

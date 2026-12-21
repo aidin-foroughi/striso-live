@@ -304,7 +304,8 @@ would), a smoke run. The workspace:
   because no Rust crate does WASAPI exclusive and Core Audio duplex today, and the audio stays off
   the UI thread.
 - `crates/striso-bench`: the bench (below). `crates/live-gen`: the design tokens
-  (`design/tokens.json`) and the parameters' icons (awva's, at `tool/AWVA_COMMIT`) as Rust.
+  (`design/tokens.json`) as Rust. The parameters' icons and pen are awva's `awva-icons`, and a
+  value's text awva-host's `param::format_value`, at the awva commit Cargo.toml pins.
 - `app/`: the app: `controller/` and `session/` (no GPUI: they run on `striso_proto::rt`), `ui/`
   (the screens on GPUI, pinned by commit in `Cargo.toml`), `main.rs`.
 
