@@ -64,6 +64,10 @@ macos) sh native/striso_audio/build_macos.sh --selftest ;;
   build/striso_audio/striso_audio_check --selftest "$tmp"
   ;;
 esac
+if [ "$os" != macos ]; then
+  need ctest
+  ctest --test-dir build/striso_audio -C Release --output-on-failure
+fi
 export STRISO_AUDIO_LIB="$audio_lib"
 echo "::endgroup::"
 

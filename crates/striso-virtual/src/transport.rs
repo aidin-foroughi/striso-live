@@ -148,6 +148,7 @@ pub struct VirtualBoardTransport {
 	data_tx: mpsc::UnboundedSender<Vec<u8>>,
 	data_rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
 	generation: std::cell::Cell<u32>,
+	reader: RefCell<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl VirtualBoardTransport {
@@ -168,6 +169,7 @@ impl VirtualBoardTransport {
 			data_tx,
 			data_rx: RefCell::new(Some(data_rx)),
 			generation: std::cell::Cell::new(0),
+			reader: RefCell::new(None),
 		}
 	}
 
@@ -177,6 +179,23 @@ impl VirtualBoardTransport {
 
 	pub fn is_open(&self) -> bool {
 		self.shared.open.load(Ordering::SeqCst)
+	}
+}
+
+impl VirtualBoardTransport {
+	fn stop_reader(&self) {
+		self.shared.open.store(false, Ordering::SeqCst);
+		self.shared.lost.disarm();
+		if let Some(reader) = self.reader.borrow_mut().take() {
+			reader.thread().unpark();
+			let _ = reader.join();
+		}
+	}
+}
+
+impl Drop for VirtualBoardTransport {
+	fn drop(&mut self) {
+		self.stop_reader();
 	}
 }
 
@@ -209,11 +228,11 @@ impl Transport for VirtualBoardTransport {
 			self.board.console_read(); // what it sent before we came, as a real host would never see it
 			self.shared.open.store(true, Ordering::SeqCst);
 			let (board, shared, tx, poll) = (self.board.clone(), self.shared.clone(), self.data_tx.clone(), self.poll);
-			std::thread::Builder::new()
+			let reader = std::thread::Builder::new()
 				.name("striso-virtual-console".into())
 				.spawn(move || {
 					while shared.open.load(Ordering::SeqCst) {
-						std::thread::sleep(poll);
+						std::thread::park_timeout(poll);
 						if !shared.open.load(Ordering::SeqCst) {
 							break;
 						}
@@ -235,7 +254,11 @@ impl Transport for VirtualBoardTransport {
 						}
 					}
 				})
-				.map_err(|e| UsbError::new(UsbErrorCode::Other, format!("the virtual board's console reader did not start: {e}")))?;
+				.map_err(|e| {
+					self.shared.open.store(false, Ordering::SeqCst);
+					UsbError::new(UsbErrorCode::Other, format!("the virtual board's console reader did not start: {e}"))
+				})?;
+			*self.reader.borrow_mut() = Some(reader);
 			Ok(())
 		})();
 		futures::future::ready(r).boxed_local()
@@ -260,9 +283,7 @@ impl Transport for VirtualBoardTransport {
 	}
 
 	fn close(&self) -> LocalBoxFuture<'static, ()> {
-		// the reader stops at its next look; the lost future never completes now
-		self.shared.open.store(false, Ordering::SeqCst);
-		self.shared.lost.disarm();
+		self.stop_reader();
 		futures::future::ready(()).boxed_local()
 	}
 }

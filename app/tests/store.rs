@@ -33,3 +33,29 @@ fn a_settings_file_is_read_back_as_written() {
 	assert_eq!(again.get_str("usbIntent").as_deref(), Some("off"));
 	assert!(!tmp.path().join("settings.json.tmp").exists());
 }
+
+#[test]
+fn separate_writers_merge_unrelated_keys_and_reject_conflicting_edits() {
+	let tmp = tempfile::tempdir().unwrap();
+	let path = tmp.path().join("settings.json");
+	let a = Store::open(&path);
+	let b = Store::open(&path);
+	assert!(a.set("presets", "stage"));
+	assert!(b.set("colour", "red"));
+	assert!(!b.set("presets", "stale"));
+	assert!(b.raw("presets").is_none());
+	assert_eq!(Store::open(&path).get_str("presets").as_deref(), Some("stage"));
+	assert_eq!(Store::open(&path).get_str("colour").as_deref(), Some("red"));
+	std::fs::create_dir(tmp.path().join("settings.json.tmp")).unwrap();
+	assert!(!a.set("presets", "failed"));
+	assert_eq!(a.get_str("presets").as_deref(), Some("stage"));
+}
+
+#[test]
+fn reading_back_fractional_settings_does_not_look_like_a_conflicting_writer() {
+	let tmp = tempfile::tempdir().unwrap();
+	let s = Store::open(tmp.path().join("settings.json"));
+	let values: Vec<f64> = (1..100).map(|i| i as f64 / 97.0).collect();
+	assert!(s.set("edits", serde_json::json!(values)));
+	assert!(s.set("edits", serde_json::json!([0.1])));
+}

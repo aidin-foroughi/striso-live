@@ -464,6 +464,42 @@ fn recording_while_playing_keeps_playing_after() {
 }
 
 #[test]
+fn auto_keeps_the_capture_period_for_the_entire_recording() {
+	let r = Rig::new(AudioPrefs { through: true, ..AudioPrefs::default() });
+	r.play(3.0, 0.0);
+	r.pc.start_recording();
+	r.play(1.0, 0.0);
+	let path = r.pc.recording_path().unwrap();
+	let frames = r.pc.st().record_frames;
+	r.play(25.0, 0.0); // long enough for Auto to try a smaller buffer
+	assert_eq!(r.fake.last().period, 256);
+	r.fake.dropout(false);
+	r.play(5.0, 0.3); // long enough for Auto to back off
+	assert_eq!(r.fake.last().period, 256);
+	assert_eq!(r.pc.recording_path(), Some(path.clone()));
+	assert!(r.pc.st().record_frames > frames);
+	r.pc.stop_recording();
+	r.play(1.0, 0.0);
+	assert_eq!(r.pc.last_recording(), Some(path));
+	assert_eq!(r.fake.last().period, 512, "Auto resumes after closing the file");
+}
+
+#[test]
+fn switching_to_source_finishes_the_take_and_clears_recording() {
+	let r = Rig::new(AudioPrefs { through: true, ..AudioPrefs::default() });
+	r.play(3.0, 0.0);
+	r.pc.start_recording();
+	r.play(1.0, 0.0);
+	let path = r.pc.recording_path().unwrap();
+	r.pc.set_route(AudioRoute::Source);
+	r.play(1.0, 0.0);
+	assert_eq!(r.fake.s().record_stops, 1);
+	assert!(!r.pc.recording());
+	assert_eq!(r.pc.last_recording(), Some(path));
+	assert_eq!(r.pc.record_note(), None);
+}
+
+#[test]
 fn a_recording_ends_when_the_input_goes_away_and_says_so() {
 	let r = Rig::new(AudioPrefs::default());
 	r.pc.start_recording();

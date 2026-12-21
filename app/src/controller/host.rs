@@ -349,6 +349,10 @@ impl AppController {
 
 	/// The state, the voice list and every parameter value, as the board has them now.
 	pub(super) async fn read_board(&self, c: &Rc<StrisoClient>) {
+		self.read_board_state(c, false).await;
+	}
+
+	pub(super) async fn read_board_state(&self, c: &Rc<StrisoClient>, preset_opened: bool) {
 		let s = c.get_state().await.ok();
 		let flipped = s.as_ref().map(BoardState::flipped);
 		self.apply_state(s);
@@ -368,7 +372,7 @@ impl AppController {
 		if !self.is_client(c) {
 			return;
 		}
-		if self.st().current != before {
+		if preset_opened || self.st().current != before {
 			self.st_mut().last_sound = None;
 			self.refresh_params(&[Target::Voice, Target::Fx], true).await;
 			self.read_back(&[Target::Touch, Target::Keys]).await;
@@ -456,6 +460,8 @@ impl AppController {
 		if !self.can_send() || n == self.st().current {
 			return;
 		}
+		// A readback can finish while we await the switch. Snapshot the departing voice first.
+		self.remember_edits_now();
 		{
 			let mut st = self.st_mut();
 			st.pending_voice = n;

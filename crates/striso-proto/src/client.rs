@@ -276,6 +276,9 @@ struct State {
 	/// a request's body is being sent, or was cut off part way less than [`BODY_QUIET`] ago: the
 	/// next request waits
 	body_busy: bool,
+	/// Raw commands (stream controls, parameters or send) cannot split a framed body.
+	deferred: Vec<WriteJob>,
+	lost_reason: Option<UsbError>,
 	/// who waits for `body_busy` to end (a disconnect's last writes)
 	body_quiet: Vec<oneshot::Sender<()>>,
 }
@@ -434,6 +437,9 @@ impl StrisoClient {
 		self.rt.sleep(ms(30)).await;
 		self.st.borrow_mut().ignore_text = false;
 		self.parser.borrow_mut().reset();
+		if !self.is_open() {
+			return Err(self.st.borrow_mut().lost_reason.take().unwrap_or_else(not_connected));
+		}
 		Ok(())
 	}
 
@@ -525,6 +531,7 @@ impl StrisoClient {
 			return;
 		}
 		self.st.borrow_mut().open = false;
+		self.st.borrow_mut().lost_reason = Some(reason.clone());
 		self.fail_pending();
 		{
 			let mut st = self.st.borrow_mut();
@@ -619,17 +626,23 @@ impl StrisoClient {
 	// writes, in order ----------------------------------------------------------------------------
 
 	fn write(&self, bytes: Vec<u8>) -> impl Future<Output = Result<(), UsbError>> + use<> {
-		self.write_within(bytes, WRITE_TIMEOUT)
+		self.enqueue_write(bytes, WRITE_TIMEOUT, false)
 	}
 
-	fn write_within(&self, bytes: Vec<u8>, timeout: Duration) -> impl Future<Output = Result<(), UsbError>> + use<> {
+	fn enqueue_write(&self, bytes: Vec<u8>, timeout: Duration, frame: bool) -> impl Future<Output = Result<(), UsbError>> + use<> {
 		let rx = {
 			let mut st = self.st.borrow_mut();
 			match &st.write_tx {
 				None => None,
 				Some(tx) => {
 					let (done, rx) = oneshot::channel();
-					let sent = tx.unbounded_send(WriteJob { write: Some((bytes, timeout)), done }).is_ok();
+					let job = WriteJob { write: Some((bytes, timeout)), done };
+					let sent = if st.body_busy && !frame {
+						st.deferred.push(job);
+						true
+					} else {
+						tx.unbounded_send(job).is_ok()
+					};
 					if sent {
 						st.in_flight += 1;
 						st.writes += 1;
@@ -723,7 +736,7 @@ impl StrisoClient {
 			st.current = Some(r);
 			(id, bytes, body)
 		};
-		let w = self.write(bytes);
+		let w = self.enqueue_write(bytes, WRITE_TIMEOUT, true);
 		{
 			let mut st = self.st.borrow_mut();
 			let n = st.writes;
@@ -751,7 +764,7 @@ impl StrisoClient {
 							break;
 						}
 						let Some(c) = me.upgrade().filter(|c| c.is_current(id)) else { break };
-						let w = c.write_within(piece.to_vec(), b.write_timeout);
+						let w = c.enqueue_write(piece.to_vec(), b.write_timeout, true);
 						drop(c);
 						if w.await.is_err() {
 							failed = true;
@@ -773,6 +786,11 @@ impl StrisoClient {
 					let waiting = {
 						let mut st = c.st.borrow_mut();
 						st.body_busy = false;
+						for job in std::mem::take(&mut st.deferred) {
+							if !st.open || st.write_tx.as_ref().is_none_or(|tx| tx.unbounded_send(job).is_err()) {
+								st.in_flight = st.in_flight.saturating_sub(1);
+							}
+						}
 						std::mem::take(&mut st.body_quiet)
 					};
 					for w in waiting {
@@ -1263,7 +1281,7 @@ impl StrisoClient {
 				}
 				let mut w = t.split(' ');
 				let head = w.next() == Some("j")
-					&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+					&& w.next().and_then(|x| x.parse::<i32>().ok()) == Some(id)
 					&& w.next().is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
 					&& w.next().is_none();
 				if head {
@@ -1290,6 +1308,8 @@ impl StrisoClient {
 
 	/// Saves the current voice as a preset (StcF kind 2): the board writes its text.
 	pub async fn save_preset_as(&self, title: &str, description: &str) -> Result<PresetReply, ClientError> {
+		// Queue all accepted changes before the snapshot, even within the throttle window.
+		self.flush(true);
 		self.upload(2, save_as_bytes(title, description)).await
 	}
 
@@ -1305,6 +1325,7 @@ impl StrisoClient {
 	pub async fn open_preset(&self, id: i32) -> Result<OpenReport, ClientError> {
 		let t = ms(1500);
 		let c = preset_open_command(id)?;
+		self.drop_pending(Target::Voice);
 		let mut tries = 0;
 		loop {
 			let mut got: Vec<String> = Vec::new();
@@ -1484,12 +1505,12 @@ impl StrisoClient {
 		let me = self.me.clone();
 		st.flush_timer = Some(self.rt.timer(ms(ms_.max(0) as u64), move || {
 			if let Some(c) = me.upgrade() {
-				c.flush();
+				c.flush(false);
 			}
 		}));
 	}
 
-	fn flush(&self) {
+	fn flush(&self, force: bool) {
 		let (batch, wait) = {
 			let mut st = self.st.borrow_mut();
 			// this timer has fired: it is no longer pending
@@ -1499,7 +1520,7 @@ impl StrisoClient {
 			if !st.open || st.dirty.is_empty() {
 				return;
 			}
-			if st.in_flight > 6 {
+			if !force && (st.in_flight > 6 || st.body_busy) {
 				drop(st);
 				self.schedule_flush(4);
 				return;
@@ -1510,7 +1531,7 @@ impl StrisoClient {
 			let keys: Vec<(Target, u8)> = st.dirty.iter().map(|(k, _)| *k).collect();
 			for k in keys {
 				let since = t - st.last_sent.get(&k).copied().unwrap_or(-1_000_000);
-				if since >= PARAM_INTERVAL_MS {
+				if force || since >= PARAM_INTERVAL_MS {
 					if let Some(i) = st.dirty.iter().position(|(key, _)| *key == k) {
 						batch.push(st.dirty.remove(i).1);
 					}

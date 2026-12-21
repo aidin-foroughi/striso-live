@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use striso_proto::client::{ClientError, INSTALL_STALL, StrisoClient};
-use striso_proto::modules::{InstallStep, ModuleDone, SlotState};
+use striso_proto::modules::{InstallStep, SlotState};
 use striso_proto::playable::PlayableBoard;
 use striso_proto::protocol::{Cmd, Idc, Kind, Src, Target, conform_value};
 use striso_proto::rt::Rt;
@@ -401,81 +401,35 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 	});
 }
 
-/// The voice keys (Stca, StcA): an engine from a slot (a package of an engine the build doesn't link
-/// in, the first of these the board takes) put on a free key, played from it, the board's config
-/// (Stcc) saved through its drive with save_touch, and the key still holds it after the restart; a
-/// board without the module shows the key missing.
+/// Exercise a real module from the packaged factory store, including when no separate
+/// test packages are shipped. The install protocol has its own test above.
 #[test]
 fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_without_it() {
 	let _g = support::serial();
 	need_library!();
-	let candidates: Vec<String> = ["reed", "sine"].iter().filter_map(|id| support::test_package(id)).collect();
-	if candidates.is_empty() {
-		eprintln!("skipped: no package of an engine the build lacks (reed.awvapkg or sine.awvapkg in $STRISO_PACKAGE_DIR)");
-		return;
-	}
 	run(|rt| async move {
-		let dir = TempDir::new("sv-keys");
-		let store = dir.file("modules.bin");
-		let opts = || BoardOptions { module_store: Some(store.clone()), ..Default::default() };
-		let b = realtime(opts());
+		let b = realtime(BoardOptions::default());
 		let c = connect(&rt, &b).await;
-		if c.list_module_slots().await.is_err() {
-			eprintln!("skipped: this build has no engine slots (Stco)");
-			c.disconnect().await;
-			b.dispose();
-			return;
-		}
-		let built_in: std::collections::BTreeSet<String> =
-			c.list_voices().await.expect("the voices").into_iter().map(|v| v.engine).collect();
-		let mut put: Option<ModuleDone> = None;
-		let mut refused = Vec::new();
-		for p in &candidates {
-			let r = c.install_module(&std::fs::read(p).expect("the package"), INSTALL_STALL, None).await;
-			if let Some(d) = r.as_ref().ok().map(|r| r.done.clone()).filter(|d| !built_in.contains(&d.id)) {
-				put = Some(d);
-				break;
-			}
-			let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-			refused.push(format!("{name}: {}", r.as_ref().err().map_or_else(|| "built in".into(), |e| e.to_string())));
-			if let Ok(r) = &r {
-				assert_eq!(c.erase_module_slot(r.done.slot).await, Ok(()));
-			}
-		}
-		let Some(put) = put else {
-			eprintln!("skipped: the board takes none of the packages ({})", refused.join("; "));
-			c.disconnect().await;
-			b.dispose();
-			return;
-		};
-		let id = put.id.clone();
-		c.disconnect().await;
-		b.dispose();
-		let b = realtime(opts()); // a module loads at the next start
-		let c = connect(&rt, &b).await;
-		let Some(vk0) = c.get_voice_keys().await.ok() else {
-			eprintln!("skipped: this build has no voice keys (Stca)");
-			c.disconnect().await;
-			b.dispose();
-			return;
-		};
-		assert!(vk0.get(14).expect("key 14").empty());
+		let vk0 = c.get_voice_keys().await.expect("the factory voice keys");
+		let key = vk0.slots.iter().find(|s| s.empty()).expect("a free key").key;
 		assert_eq!(vk0.get(26).expect("key 26").engine.as_deref(), Some("wind"));
+		let id = "reed".to_string();
+		assert!(c.list_module_slots().await.expect("factory slots").slots.iter().any(|s| s.id.as_deref() == Some("reed")));
 		let entry = c.list_voices().await.expect("the voices").into_iter().find(|v| v.engine == id).expect("its voice").index;
-		let a = c.assign_voice_key(14, entry).await.expect("a reply");
+		let a = c.assign_voice_key(key, entry).await.expect("a reply");
 		assert!(a.ok);
 		assert_eq!(a.engine.as_deref(), Some(id.as_str()));
 		sleep(&rt, 30).await;
 		let vk = c.get_voice_keys().await.expect("the voice keys");
-		assert_eq!(vk.get(14).expect("key 14").state, VoiceKeyState::Ok);
-		assert!(vk.get(14).expect("key 14").colour.is_some_and(|c| c != 0), "its own colour, from its descriptor");
+		assert_eq!(vk.get(key).expect("the free key").state, VoiceKeyState::Ok);
+		assert!(vk.get(key).expect("the free key").colour.is_some_and(|c| c != 0), "its own colour, from its descriptor");
 		let short: String = id.chars().take(8).collect();
-		assert!(vk.edits.iter().any(|e| e.to_string() == format!("a set sGv14a {short}")));
+		assert!(vk.edits.iter().any(|e| e.to_string() == format!("a set sGv{key}a {short}")));
 		let layout = c.get_settings_layout().await.expect("the layout");
-		assert_eq!(layout.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
-		assert!(!layout.get(14).expect("key 14").short.is_empty());
-		// played from the key: Settings + key 14 selects it
-		assert!(c.press_settings_key(14).await.is_ok_and(|r| r.ok));
+		assert_eq!(layout.get(key).expect("the free key").engine.as_deref(), Some(id.as_str()));
+		assert!(!layout.get(key).expect("the free key").short.is_empty());
+		// played from the key: Settings + the free key selects it
+		assert!(c.press_settings_key(key).await.is_ok_and(|r| r.ok));
 		let b2 = b.clone();
 		until10(&rt, move || b2.state().voice == entry).await;
 		// Save to Striso: the board's edits, through the drive; the restart; the key holds the engine
@@ -485,18 +439,18 @@ fn voice_keys_an_engine_from_a_slot_on_a_key_kept_by_save_to_striso_missing_with
 		save_through_the_drive(&rt, &b, &c, &backups).await;
 		let c = connect(&rt, &b).await;
 		let after = c.get_voice_keys().await.expect("the voice keys");
-		assert_eq!(after.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
-		assert_eq!(after.get(14).expect("key 14").state, VoiceKeyState::Ok);
+		assert_eq!(after.get(key).expect("the free key").engine.as_deref(), Some(id.as_str()));
+		assert_eq!(after.get(key).expect("the free key").state, VoiceKeyState::Ok);
 		assert!(after.saved(), "nothing left to write");
 		c.disconnect().await;
 		// the same settings, without the module (empty slots): the key is missing (no other engine on it)
 		let b2 = realtime(BoardOptions { flash: Some(b.flash()), empty_slots: true, ..Default::default() });
 		let c2 = connect(&rt, &b2).await;
 		let bare = c2.get_voice_keys().await.expect("the voice keys");
-		assert_eq!(bare.get(14).expect("key 14").state, VoiceKeyState::Missing);
-		assert_eq!(bare.get(14).expect("key 14").engine.as_deref(), Some(id.as_str()));
-		assert!(c2.get_settings_layout().await.expect("the layout").get(14).is_none());
-		assert!(c2.press_settings_key(14).await.is_ok_and(|r| !r.ok));
+		assert_eq!(bare.get(key).expect("the free key").state, VoiceKeyState::Missing);
+		assert_eq!(bare.get(key).expect("the free key").engine.as_deref(), Some(id.as_str()));
+		assert!(c2.get_settings_layout().await.expect("the layout").get(key).is_none());
+		assert!(c2.press_settings_key(key).await.is_ok_and(|r| !r.ok));
 		c2.disconnect().await;
 		b2.dispose();
 		b.dispose();

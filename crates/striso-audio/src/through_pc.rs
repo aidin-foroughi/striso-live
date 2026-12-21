@@ -762,6 +762,7 @@ impl ThroughCore {
 
 		let applied = self.st.config_gen - self.gen_ >= 0 && self.sent.run;
 		if self.route == AudioRoute::Source {
+			self.record_tick(t); // the route can change before the writer finishes
 			if self.prefs.is_auto() && self.have_devices {
 				self.auto_tick(t, applied);
 			}
@@ -776,7 +777,8 @@ impl ThroughCore {
 		}
 		// the input: open it, or keep looking
 		let running = applied && self.st.capture == DevState::Running;
-		if self.prefs.is_auto() && self.have_devices {
+		// The period is shared by playback and capture. A change reopens the input and ends the take.
+		if self.prefs.is_auto() && self.have_devices && !self.recording() {
 			self.auto_tick(t, applied);
 		}
 		if !running {

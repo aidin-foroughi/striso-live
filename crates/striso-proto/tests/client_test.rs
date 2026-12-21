@@ -835,3 +835,86 @@ fn an_install_stops_sending_at_the_boards_first_error_and_the_console_stays_quie
 		assert!(t_err.get().is_some());
 	}
 }
+
+#[test]
+fn a_throttled_edit_and_stream_controls_cannot_split_an_upload() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None);
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	m.block_on(async move {
+		c.connect().await.unwrap();
+		let edit = c.clone();
+		rt.timer(Duration::from_millis(9), move || {
+			edit.set_param(Target::Voice, 0, 0.5);
+			edit.stop_stream();
+		})
+		.detach();
+		let pkg = package(70000);
+		c.install_module(&pkg, INSTALL_STALL, None).await.unwrap();
+		assert_eq!(*b.pkg.borrow(), pkg);
+		rt.sleep(Duration::from_millis(350)).await;
+		assert!(b.writes.borrow().iter().any(|(_, w)| w.starts_with(b"StcQ")));
+	});
+}
+
+#[test]
+fn a_late_preset_reply_cannot_be_exported_as_another_id() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None);
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	m.block_on(async move {
+		c.connect().await.unwrap();
+		rt.timer(Duration::from_millis(20), move || {
+			b.say("j 1 2\r\nAA\r\nj end\r\nj 2 2\r\nBB\r\nj end\r\n");
+		})
+		.detach();
+		assert_eq!(c.preset_text(2).await.unwrap().text.as_deref(), Some("BB"));
+	});
+}
+
+#[test]
+fn a_disconnect_during_startup_is_a_connection_error() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None);
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	m.block_on(async move {
+		rt.timer(Duration::from_millis(10), move || b.lost.complete(UsbError::unplugged())).detach();
+		assert_eq!(c.connect().await, Err(UsbError::unplugged()));
+	});
+}
+
+#[test]
+fn a_reported_lost_neighbour_is_named_and_a_refused_erase_is_uncertain() {
+	let r = install_recovery(&ClientError::Refused("erase lost a neighbour: slot 5".into()), Some(4), None);
+	assert!(r.contains("loss of slot 5") && !r.contains("keep their modules"));
+	let r = install_recovery(&ClientError::Refused("erase failed".into()), Some(4), None);
+	assert!(!r.contains("is gone"));
+}
+
+#[test]
+fn open_cancels_a_throttled_edit_and_save_flushes_the_next_one_first() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None);
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	m.block_on(async move {
+		c.connect().await.unwrap();
+		c.set_param(Target::Voice, 0, 2.0);
+		rt.sleep(Duration::from_millis(5)).await;
+		c.set_param(Target::Voice, 0, 3.0);
+		let reply = b.clone();
+		rt.timer(Duration::from_millis(10), move || reply.say("O ok 33024 voice 1 exact\r\n")).detach();
+		c.open_preset(33024).await.unwrap();
+		rt.sleep(Duration::from_millis(30)).await;
+		c.set_param(Target::Voice, 0, 4.0);
+		let reply = b.clone();
+		rt.timer(Duration::from_millis(10), move || reply.say("F ok 2\r\n")).detach();
+		c.save_preset_as("new", "").await.unwrap();
+		rt.sleep(Duration::from_millis(100)).await;
+		let commands = b.writes.borrow().iter().map(|(_, w)| w[3]).collect::<Vec<_>>();
+		assert_eq!(commands, b"QOQF");
+	});
+}

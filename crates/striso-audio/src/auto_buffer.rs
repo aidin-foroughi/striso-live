@@ -313,11 +313,9 @@ pub struct AutoBuffer {
 	quiet_since: Option<Time>,
 	// a change waiting for a quiet moment
 	pub pending: Option<i64>,
-	pending_backoff: bool,
-	pending_at: Option<Time>,
-	// the last tightening, to find the device's minimum
-	tightened_from: Option<i64>,
-	buffer_before: Option<i64>,
+	backoff_since: Option<Time>,
+	// The requested period and measured buffer before a tightening we actually applied.
+	trial: Option<(i64, i64)>,
 	/// The device's minimum period (frames, 0 unknown): every size below it gives that minimum, so
 	/// only the largest of them is worth trying.
 	pub device_min: i64,
@@ -345,10 +343,8 @@ impl AutoBuffer {
 			graced: false,
 			quiet_since: None,
 			pending: None,
-			pending_backoff: false,
-			pending_at: None,
-			tightened_from: None,
-			buffer_before: None,
+			backoff_since: None,
+			trial: None,
 			device_min: 0,
 		}
 	}
@@ -357,7 +353,7 @@ impl AutoBuffer {
 	pub fn phase(&self) -> &'static str {
 		match self.pending {
 			None => "",
-			Some(_) if self.pending_backoff => "backing off",
+			Some(_) if self.backoff_since.is_some() => "backing off",
 			Some(_) => "tightening",
 		}
 	}
@@ -416,10 +412,10 @@ impl AutoBuffer {
 	fn reset(&mut self) {
 		self.since = None;
 		self.graced = false;
+		self.quiet_since = None;
 		self.pending = None;
-		self.pending_backoff = false;
-		self.tightened_from = None;
-		self.buffer_before = None;
+		self.backoff_since = None;
+		self.trial = None;
 	}
 
 	/// One tick. `key`: the output (and its share mode); `mem`: what is remembered for it;
@@ -475,15 +471,11 @@ impl AutoBuffer {
 			self.since = Some(now);
 			self.drop_base = dropouts;
 			// a tightening that gave the same device buffer: the device's minimum
-			let (from, before) = (self.tightened_from.take(), self.buffer_before.take());
-			if let (Some(from), Some(before)) = (from, before)
-				&& device_buffer > 0
+			if let Some((from, before)) = self.trial.take()
 				&& device_buffer >= before
 			{
 				let m = AutoMemory { floor: Some(from), ..*mem };
 				self.pending = Some(from);
-				self.pending_backoff = false;
-				self.pending_at = Some(now);
 				let note =
 					format!("auto: {} frames gives the same device buffer ({device_buffer}) as {from}: the device minimum", self.current);
 				return AutoStep { period: self.current, remember: Some(m), note: Some(note) };
@@ -492,10 +484,12 @@ impl AutoBuffer {
 		if dropouts < self.drop_base {
 			self.drop_base = dropouts; // the counter restarted
 		}
-		if dropouts > self.drop_base {
+		// Once a backoff is queued, further dropouts must not push its deadline out.
+		if dropouts > self.drop_base && self.backoff_since.is_none() {
 			let n = dropouts - self.drop_base;
 			self.drop_base = dropouts;
 			self.since = Some(now);
+			self.pending = None; // cancel a queued tightening even at the largest size
 			let mut m = AutoMemory { failed: Some(mem.failed.unwrap_or(0).max(self.current)), failed_at: Some(now.wall()), ..*mem };
 			if mem.stable.is_some_and(|s| s <= self.current) {
 				m.stable = None;
@@ -504,8 +498,7 @@ impl AutoBuffer {
 			if self.current < Self::LADDER[Self::LADDER.len() - 1] {
 				let p = Self::up(self.current);
 				self.pending = Some(p);
-				self.pending_backoff = true;
-				self.pending_at = Some(now);
+				self.backoff_since = Some(now);
 				let note = format!("auto: {n} dropout{s} at {} frames: backing off to {p}", self.current);
 				return AutoStep { period: self.current, remember: Some(m), note: Some(note) };
 			}
@@ -513,19 +506,18 @@ impl AutoBuffer {
 			return AutoStep { period: self.current, remember: Some(m), note: Some(note) };
 		}
 		if let Some(p) = self.pending {
-			let waited = now - self.pending_at.unwrap_or(now);
-			if quiet || (self.pending_backoff && waited >= self.timing.backoff_wait) {
+			if quiet || self.backoff_since.is_some_and(|since| now - since >= self.timing.backoff_wait) {
 				let from = self.current;
 				self.current = p;
-				let why = if self.pending_backoff {
+				let why = if self.backoff_since.take().is_some() {
 					"backed off"
 				} else if self.current < from {
+					self.trial = (device_buffer > 0).then_some((from, device_buffer));
 					"tighter"
 				} else {
 					"back"
 				};
 				self.pending = None;
-				self.pending_backoff = false;
 				self.since = None;
 				self.graced = false;
 				return AutoStep {
@@ -549,10 +541,6 @@ impl AutoBuffer {
 			let m = remember.unwrap_or(*mem);
 			if self.allowed(lower, &m, now) {
 				self.pending = Some(lower);
-				self.pending_backoff = false;
-				self.pending_at = Some(now);
-				self.tightened_from = Some(self.current);
-				self.buffer_before = Some(device_buffer);
 				let note = format!("auto: {} s clean at {} frames: trying {lower} at the next quiet moment", clean.as_secs(), self.current);
 				return AutoStep { period: self.current, remember, note: Some(note) };
 			}

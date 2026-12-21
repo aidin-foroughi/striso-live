@@ -173,12 +173,15 @@ impl AppController {
 
 	// your sounds (kept on this computer) ---------------------------------------------------------
 
-	fn save_presets(&self) {
-		let j: Vec<Value> = self.st().presets.iter().map(Preset::to_json).collect();
+	fn save_presets(&self, presets: Vec<Preset>) -> bool {
+		let j: Vec<Value> = presets.iter().map(Preset::to_json).collect();
 		if !self.store.set("presets", Value::Array(j)) {
 			self.toast("Could not save the sounds to disk", "error");
+			return false;
 		}
+		self.st_mut().presets = presets;
 		self.notify();
+		true
 	}
 
 	pub fn save_current(&self, name: &str) {
@@ -200,20 +203,17 @@ impl AppController {
 			}
 		};
 		let name = p.name.clone();
-		let replaced = {
-			let mut st = self.st_mut();
-			match st.presets.iter().position(|q| q.name == name) {
-				Some(k) => {
-					st.presets[k] = p;
-					true
-				}
-				None => {
-					st.presets.insert(0, p);
-					false
-				}
-			}
+		let mut sounds = self.st().presets.clone();
+		let replaced = if let Some(k) = sounds.iter().position(|q| q.name == name) {
+			sounds[k] = p;
+			true
+		} else {
+			sounds.insert(0, p);
+			false
 		};
-		self.save_presets();
+		if !self.save_presets(sounds) {
+			return;
+		}
 		self.st_mut().last_sound = Some(name.clone());
 		self.toast(&if replaced { format!("Replaced \"{name}\"") } else { format!("Saved \"{name}\"") }, "");
 	}
@@ -285,20 +285,16 @@ impl AppController {
 			self.toast(&format!("Not renamed: {e}"), "warn");
 			return;
 		}
-		{
-			let mut st = self.st_mut();
-			if !st.presets.iter().any(|q| q == p) {
-				return;
-			}
-			st.presets.retain(|q| q.name != name || q == p);
-			if let Some(k) = st.presets.iter().position(|q| q == p) {
-				st.presets[k] = renamed;
-			}
-			if st.last_sound.as_deref() == Some(p.name.as_str()) {
-				st.last_sound = Some(name.to_string());
-			}
+		let mut sounds = self.st().presets.clone();
+		sounds.retain(|q| q.name != name || q == p);
+		let Some(k) = sounds.iter().position(|q| q == p) else { return };
+		sounds[k] = renamed;
+		if !self.save_presets(sounds) {
+			return;
 		}
-		self.save_presets();
+		if self.st().last_sound.as_deref() == Some(p.name.as_str()) {
+			self.st_mut().last_sound = Some(name.to_string());
+		}
 		self.toast(&format!("Renamed to \"{name}\""), "");
 	}
 
@@ -307,8 +303,11 @@ impl AppController {
 	}
 
 	pub fn delete_preset(&self, p: &Preset) {
-		self.st_mut().presets.retain(|q| q != p);
-		self.save_presets();
+		let mut sounds = self.st().presets.clone();
+		sounds.retain(|q| q != p);
+		if !self.save_presets(sounds) {
+			return;
+		}
 		self.toast(&format!("Deleted \"{}\"", p.name), "");
 	}
 
@@ -338,16 +337,16 @@ impl AppController {
 			}
 		}
 		let (presets, errors) = r;
-		{
-			let mut st = self.st_mut();
-			for p in &presets {
-				match st.presets.iter().position(|q| q.name == p.name) {
-					Some(k) => st.presets[k] = p.clone(),
-					None => st.presets.push(p.clone()),
-				}
+		let mut sounds = self.st().presets.clone();
+		for p in &presets {
+			match sounds.iter().position(|q| q.name == p.name) {
+				Some(k) => sounds[k] = p.clone(),
+				None => sounds.push(p.clone()),
 			}
 		}
-		self.save_presets();
+		if !self.save_presets(sounds) {
+			return;
+		}
 		let n = presets.len();
 		if let Some(first) = errors.first() {
 			self.toast(&format!("Imported {n}, skipped {}: {first}", errors.len()), "warn");
@@ -817,6 +816,11 @@ impl AppController {
 		self.set_save_status("Putting the Striso into update mode…", "");
 		let fake = self.options.fake_save;
 		self.log(&format!("saving touch settings{}", fake.map(|f| format!(" (fake save: {f:?})")).unwrap_or_default()));
+		if fake.is_none() && !kept_here && self.rt.blocking(|| !striso_proto::save_touch::find_striso_drives(None).is_empty()).await {
+			self.st_mut().saving = false;
+			self.set_save_status("An update drive is already mounted. Disconnect it before saving.", "err");
+			return;
+		}
 		// the board reboots into its bootloader (a board gone meanwhile: nothing to save to)
 		if !self.session.begin_reboot(RebootWhy::Save, fake.is_none().then(Cmd::bootloader)).await {
 			self.st_mut().saving = false;

@@ -233,6 +233,8 @@ pub fn parse_preset_text<S: AsRef<str>>(lines: &[S]) -> Option<PresetText> {
 			let mut t = body.join("\n");
 			if Some(t.len() + 1) == want {
 				t.push('\n');
+			} else if Some(t.len()) != want {
+				return None;
 			}
 			return Some(PresetText { text: Some(t), why: None });
 		}

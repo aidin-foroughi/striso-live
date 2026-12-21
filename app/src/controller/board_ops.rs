@@ -617,7 +617,9 @@ impl AppController {
 		if !r.exact {
 			self.show_banner(&Self::open_report_text(p, &r), true);
 		}
-		self.sync_voice().await;
+		if self.is_client(&c) {
+			self.read_board_state(&c, true).await;
+		}
 		Some(r)
 	}
 

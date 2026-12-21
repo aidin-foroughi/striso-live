@@ -108,6 +108,7 @@ static struct {
     uint32_t ioq_seq; /* ioquay's events read so far */
 
     /* shared with the audio callbacks */
+    volatile uint32_t play_session; /* ioquay session whose playback state is ready */
     void* volatile pass; /* sa_pass* */
     void* volatile rec;  /* ioq_ring* */
     void* volatile src_fn, *volatile src_user; /* sa_set_source */
@@ -182,7 +183,7 @@ static void markq_push(sa_markq* q, const sa_mark* m) {
     ioq_st(&q->w, w + 1);
 }
 
-/* resets of one side's queue and tap: the control thread, with that device closed */
+/* resets of one side's queue and tap: the control thread, with callbacks closed or gated */
 static void probe_reset(int capture) {
     mx_lock(&G.lock);
     sa_markq* q = capture ? &P.qcap : &P.qplay;
@@ -395,6 +396,12 @@ static void capture_cb(void* user, float* x, const ioq_block* b) {
 
 static void playback_cb(void* user, float* out, const ioq_block* b) {
     (void)user;
+    /* ioquay can switch the default device between control ticks. Never feed the old
+       resampler or probe queues from a new session, even during its pre-roll. */
+    if ((uint32_t)b->session != ioq_ld(&G.play_session)) {
+        memset(out, 0, (size_t)b->frames * b->channels * sizeof(float));
+        return;
+    }
     const int probing = (int)ioq_ld(&P.on);
     const uint64_t t0 = probing ? (uint64_t)ioq_clock_us() : 0;
     const uint32_t n = (uint32_t)b->frames;
@@ -452,6 +459,7 @@ static void playback_cb(void* user, float* out, const ioq_block* b) {
 /* the output as the device gets it: after ioquay's volume stage, before the format conversion */
 static void playback_post(void* user, const float* out, const ioq_block* b) {
     (void)user;
+    if ((uint32_t)b->session != ioq_ld(&G.play_session)) return;
     if (ioq_ld(&P.on) && P.alloc && b->channels == 2) tap_write(2, out, (uint32_t)b->frames, b->frame);
 }
 
@@ -622,14 +630,9 @@ static void rec_service(void) {
 
 /* ------------------------------------------------------------------------ open / close */
 
-static void close_playback(int32_t state, int32_t err) {
-    if (G.play) {
-        const int number = ioq_stream_number(G.play);
-        ioq_stream_close(G.play); /* no playback callback after this; the stream is freed */
-        G.play = NULL;
-        drain_nio_of(G.cap ? ioq_stream_number(G.cap) : -1, number);
-    }
-    G.play_open = 0;
+/* The old output's callbacks have joined on close or on ioquay's automatic reopen.
+   Capture may still be pushing audio, including to the independent recording ring. */
+static void release_pass(void) {
     sa_pass* p = G.pass_owned;
     if (p) {
         ioq_stp(&G.pass, NULL);
@@ -642,6 +645,18 @@ static void close_playback(int32_t state, int32_t err) {
         } /* else leaked on purpose: the capture thread may still hold it */
         G.pass_owned = NULL;
     }
+}
+
+static void close_playback(int32_t state, int32_t err) {
+    if (G.play) {
+        const int number = ioq_stream_number(G.play);
+        ioq_stream_close(G.play); /* no playback callback after this; the stream is freed */
+        G.play = NULL;
+        drain_nio_of(G.cap ? ioq_stream_number(G.cap) : -1, number);
+    }
+    G.play_open = 0;
+    ioq_st(&G.play_session, 0);
+    release_pass();
     G.play_state = state;
     G.play_error = err;
     G.play_buffer = G.play_lat = G.play_actual = 0;
@@ -740,6 +755,50 @@ static float test_volume(void) {
 }
 #endif
 
+/* Control thread only. Publish the session last, after setting up everything the
+   playback thread uses. The input and its WAV writer keep running across a switch. */
+static int prepare_playback(const ioq_stream_status* st) {
+    release_pass();
+    probe_reset(0);
+    G.play_rate = st->rate;
+    G.play_period = st->period;
+    G.play_periods = st->period > 0 && st->buffer > 0 ? (st->buffer + st->period - 1) / st->period : 1;
+    G.play_exclusive = st->exclusive;
+    G.play_transport = st->bus;
+    G.play_buffer = st->period;
+    G.play_actual = st->buffer;
+    G.play_lat = st->stream_latency;
+    G.play_dmin = st->period_min;
+    G.play_ddef = st->period_default;
+    G.play_excl_result = st->exclusive ? 0 : st->excl_result;
+    log_now(SA_EV_OPEN, 0, G.play_buffer, st->exclusive);
+    P.play_rate = st->rate > 0 ? st->rate : 48000;
+    ioq_st(&P.clock_ok, 0);
+    if (!(G.cur.exclusive & SA_OUTPUT_ONLY)) { /* output only: no passthrough, the callback plays the source or silence */
+        sa_pass* p = (sa_pass*)malloc(sizeof(sa_pass));
+        uint32_t in_hint = G.cap_buffer > 0 ? (uint32_t)G.cap_buffer : (uint32_t)G.cap_period;
+        if (!p || sa_pass_init(p, (double)G.cap_rate, (double)st->rate, in_hint) != 0) {
+            free(p);
+            return 0;
+        }
+        /* how late a playback wake-up may come before the device runs dry: exclusive, one buffer (the
+           other one is playing); shared, what the buffer holds beyond one engine period */
+        double slack_us = 0;
+#if defined(_WIN32)
+        if (G.backend == SA_BACKEND_SYSTEM) {
+            double rate = st->rate;
+            int32_t actual = st->buffer, per = st->period;
+            slack_us = st->exclusive ? actual * 1e6 / rate : (actual > per ? (actual - per) * 1e6 / rate : 0);
+        }
+#endif
+        sa_pass_set_output(p, (uint32_t)(G.play_buffer > 0 ? G.play_buffer : 0), slack_us);
+        G.pass_owned = p;
+        ioq_stp(&G.pass, p);
+    }
+    ioq_st(&G.play_session, (uint32_t)st->session);
+    return 1;
+}
+
 static void open_playback(void) {
     ioq_device d;
     memset(&d, 0, sizeof(d));
@@ -753,7 +812,6 @@ static void open_playback(void) {
     }
     G.play_dmin = d.period_min;
     G.play_ddef = d.period_default;
-    probe_reset(0); /* no playback callback runs now */
     ioq_stream_config c;
     memset(&c, 0, sizeof(c));
     if (found) copy_name(c.device, d.id); /* (else the default, followed when it changes) */
@@ -788,40 +846,11 @@ static void open_playback(void) {
     }
     G.play = s;
     G.play_open = 1;
-    G.play_rate = st.rate;
-    G.play_period = st.period;
-    G.play_periods = st.period > 0 && st.buffer > 0 ? (st.buffer + st.period - 1) / st.period : 1;
-    G.play_exclusive = st.exclusive;
-    G.play_transport = st.bus;
-    G.play_buffer = st.period;
-    G.play_actual = st.buffer;
-    G.play_lat = st.stream_latency;
-    log_now(SA_EV_OPEN, 0, G.play_buffer, st.exclusive);
-    P.play_rate = st.rate > 0 ? st.rate : 48000;
-    ioq_st(&P.clock_ok, 0);
-    ioq_stream_measure(s, (int32_t)ioq_ld(&P.on));
-    if (!(G.cur.exclusive & SA_OUTPUT_ONLY)) { /* output only: no passthrough, the callback plays the source or silence */
-        sa_pass* p = (sa_pass*)malloc(sizeof(sa_pass));
-        uint32_t in_hint = G.cap_buffer > 0 ? (uint32_t)G.cap_buffer : (uint32_t)G.cap_period;
-        if (!p || sa_pass_init(p, (double)G.cap_rate, (double)st.rate, in_hint) != 0) {
-            free(p);
-            close_playback(SA_DEV_FAILED, SA_ERR_OPEN_PLAYBACK);
-            return;
-        }
-        /* how late a playback wake-up may come before the device runs dry: exclusive, one buffer (the
-           other one is playing); shared, what the buffer holds beyond one engine period */
-        double slack_us = 0;
-#if defined(_WIN32)
-        if (G.backend == SA_BACKEND_SYSTEM) {
-            double rate = st.rate;
-            int32_t actual = st.buffer, per = st.period;
-            slack_us = st.exclusive ? actual * 1e6 / rate : (actual > per ? (actual - per) * 1e6 / rate : 0);
-        }
-#endif
-        sa_pass_set_output(p, (uint32_t)(G.play_buffer > 0 ? G.play_buffer : 0), slack_us);
-        G.pass_owned = p;
-        ioq_stp(&G.pass, p);
+    if (!prepare_playback(&st)) {
+        close_playback(SA_DEV_FAILED, SA_ERR_OPEN_PLAYBACK);
+        return;
     }
+    ioq_stream_measure(s, (int32_t)ioq_ld(&P.on));
     if (ioq_stream_start(s) != IOQ_OK) {
         ioq_stream_status_get(s, &st);
         close_playback(SA_DEV_FAILED, SA_ERR_OPEN_PLAYBACK);
@@ -890,7 +919,12 @@ static void check_lost(void) {
     }
     if (G.play_open) {
         ioq_stream_status_get(G.play, &st);
-        if (st.state != IOQ_STREAM_RUNNING) close_playback(SA_DEV_LOST, SA_ERR_LOST);
+        if (st.state == IOQ_STREAM_RUNNING) {
+            if ((uint32_t)st.session != ioq_ld(&G.play_session) && !prepare_playback(&st))
+                close_playback(SA_DEV_FAILED, SA_ERR_OPEN_PLAYBACK);
+        } else if (st.state != IOQ_STREAM_OPENED) { /* transient while ioquay starts the new device */
+            close_playback(SA_DEV_LOST, SA_ERR_LOST);
+        }
     }
 }
 

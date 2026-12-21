@@ -16,7 +16,8 @@ gpui.workspace = true
 awva-icons.workspace = true
 gpui_platform.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Compare saved settings with the last values seen by this writer, including f64 edits.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 image.workspace = true
 regex.workspace = true
 chrono.workspace = true

@@ -50,7 +50,13 @@ pub fn install_recovery(e: &ClientError, writing: Option<i32>, was: Option<&Modu
 	let Some(k) = writing else {
 		return "Nothing was written: every slot keeps its module. Fix the cause and install again.".to_string();
 	};
+	let uncertain = !matches!(e, ClientError::Refused(reason) if !reason.starts_with(ERASE_FAILED));
 	let lost = match was {
+		Some(w) if uncertain && matches!(w.state, SlotState::Ok | SlotState::Disabled) => format!(
+			" Slot {k} held {} {}. Check whether it is still installed before replacing it.",
+			w.id.as_deref().unwrap_or("-"),
+			w.version.as_deref().unwrap_or("-")
+		),
 		Some(w) if matches!(w.state, SlotState::Ok | SlotState::Disabled) => format!(
 			" Slot {k} held {} {}: that module is gone, and the slot lists as 'partial' or 'empty'.",
 			w.id.as_deref().unwrap_or("-"),
@@ -58,18 +64,20 @@ pub fn install_recovery(e: &ClientError, writing: Option<i32>, was: Option<&Modu
 		),
 		_ => String::new(),
 	};
-	let neighbours_at_risk = match e {
-		ClientError::Closed | ClientError::TimedOut => true,
-		ClientError::Refused(why) => why == ERASE_FAILED,
-		ClientError::Malformed(_) | ClientError::Range(_) => false,
-	};
-	let sector = if neighbours_at_risk {
-		" The two other slots of its sector were staged in RAM to be programmed back after the erase, and the install stopped meanwhile: one that couldn't be staged lists as 'empty', one not programmed back whole as 'partial'; reinstall those from their packages."
+	if let ClientError::Refused(why) = e
+		&& let Some(slot) = why.strip_prefix("erase lost a neighbour: ")
+	{
+		return format!(
+			"Slot {k} was being written.{lost} The board reported the loss of {slot}. Check all three slots and reinstall missing or incomplete modules from their packages."
+		);
+	}
+	let sector = if uncertain {
+		" Check the two other slots of its sector. They may have been staged in RAM but not programmed back. After erasure a module that couldn't be staged lists as 'empty', one not programmed back whole as 'partial'; reinstall those from their packages."
 	} else {
 		" The two other slots of its sector were programmed back and keep their modules."
 	};
 	format!(
-		"Slot {k} was being written.{lost}{sector} A slot whose install stopped is never run. Fix the cause and install again: it replaces a slot that holds the same engine and fills partial and empty ones first."
+		"Slot {k} was being written.{lost}{sector} Fix the cause and install again: it replaces a slot that holds the same engine and fills partial and empty ones first."
 	)
 }
 

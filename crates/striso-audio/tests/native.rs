@@ -103,6 +103,66 @@ fn the_binding_a_session_on_the_null_backend() {
 }
 
 #[test]
+fn a_take_survives_auto_during_silence_and_includes_the_next_note_before_switching_routes() {
+	let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+	let Some(lib) = support::lib() else { return };
+	let b = Rc::new(NativeAudioBackend::try_load(Some(&lib), BACKEND_NULL).expect("the library"));
+	let dir = support::scratch("striso_audio_auto_take");
+	let folder = dir.to_string_lossy().into_owned();
+	let pc = ThroughPc::new(ThroughPcOptions {
+		backend: Some(b.clone()),
+		prefs: AudioPrefs { through: true, input: Some("NULL Capture Device".into()), ..AudioPrefs::default() },
+		recordings_dir: Some(Box::new(move || folder.clone())),
+		auto_timing: AutoTiming {
+			grace: Duration::from_millis(100),
+			tighten: Duration::from_millis(400),
+			quiet_for: Duration::from_millis(100),
+			..AutoTiming::default()
+		},
+		..ThroughPcOptions::default()
+	});
+	let wait = |condition: &dyn Fn() -> bool| {
+		let end = Instant::now() + Duration::from_secs(10);
+		while !condition() {
+			assert!(Instant::now() < end, "timeout during recording, state {:?}", pc.st().record);
+			sleep(Duration::from_millis(20));
+			pc.tick();
+		}
+	};
+	wait(&|| pc.st().streaming);
+	pc.start_recording();
+	wait(&|| pc.st().record == RecState::On && pc.st().record_frames >= 4800);
+	let path = pc.recording_path().unwrap();
+	let size = || std::fs::metadata(&path).unwrap().len();
+	let early = size();
+	let period = pc.period();
+	let wait_for_frames = |frames| {
+		wait(&|| {
+			assert!(pc.recording() && pc.st().record == RecState::On);
+			assert_eq!(pc.period(), period);
+			pc.st().record_frames >= frames
+		});
+	};
+	wait_for_frames(57600); // 1.2 s of silence, well past the shortened tightening interval
+	let quiet = size();
+	assert!(quiet > early);
+	let testing = b.library().testing().expect("the test build of the library");
+	testing.input(440.0, 0.4);
+	wait_for_frames(pc.st().record_frames + 12000);
+	pc.set_route(AudioRoute::Source);
+	wait(&|| !pc.recording());
+	testing.input(0.0, 0.0);
+	assert_eq!(pc.last_recording().as_deref(), Some(path.as_str()));
+	assert_eq!(pc.record_note(), None);
+	pc.dispose();
+	let wav = std::fs::read(&path).unwrap();
+	assert!(wav.len() as u64 > quiet);
+	assert!(wav[1024..4096].iter().all(|&b| b == 0), "silent start");
+	assert!(wav[wav.len() - 4096..].iter().any(|&b| b != 0), "note recorded after the silence");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn exclusive_output_the_library_applies_the_system_volume_shared_windows_does() {
 	let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
 	let Some(lib) = support::lib() else { return };

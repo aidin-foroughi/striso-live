@@ -50,6 +50,39 @@ impl Policy {
 }
 
 #[test]
+fn continuous_dropouts_do_not_postpone_the_backoff_deadline() {
+	let mut p = Policy::new();
+	p.loud(3.0);
+	for _ in 0..60 {
+		p.drops += 1;
+		p.loud(0.05);
+	}
+	assert_eq!(p.a.phase(), "backing off");
+	p.drops += 1;
+	p.loud(0.05); // three seconds since the first dropout, still loud
+	assert_eq!(p.a.current, 512);
+	assert_eq!(p.a.pending, None);
+	assert_eq!(p.notes.iter().filter(|s| s.contains("backing off")).count(), 1);
+}
+
+#[test]
+fn a_dropout_cancels_a_queued_tightening_even_at_the_largest_size() {
+	for initial in [256, 512] {
+		let mut p = Policy::new();
+		p.mem.stable = Some(initial);
+		p.loud(24.0);
+		assert_eq!(p.a.pending, Some(initial / 2));
+		p.drops += 1;
+		p.loud(6.0);
+		p.go(5.0);
+		assert_eq!(p.a.current, 512);
+		assert_eq!(p.a.pending, None);
+		assert_eq!(p.mem.failed, Some(initial));
+		assert_eq!(p.mem.floor, None, "no smaller buffer was tried");
+	}
+}
+
+#[test]
 fn policy_starts_safe_on_an_unknown_output_tightens_every_20_s_of_clean_playing() {
 	let mut p = Policy::new();
 	p.go(0.05);

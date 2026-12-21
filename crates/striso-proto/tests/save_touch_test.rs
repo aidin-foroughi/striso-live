@@ -256,3 +256,30 @@ fn a_backups_name_is_its_utc_time() {
 	assert_eq!(striso_proto::save_touch::stamp(t), "2026-12-18_175600");
 	assert_eq!(striso_proto::save_touch::stamp(std::time::UNIX_EPOCH), "1970-01-01_000000");
 }
+
+#[test]
+fn a_replaced_drive_is_refused_even_at_the_same_path() {
+	let tmp = Tmp::new();
+	let config = parse_config_reply(&reply()).unwrap();
+	let drive = tmp.drive("A", "Striso Serial: A");
+	let other = tmp.drive("B", "Striso Serial: B");
+	let mut o = SaveTouchOptions::new(tmp.backups());
+	let path = drive.clone();
+	o.roots = Some(Box::new(move || vec![path.display().to_string()]));
+	let path = drive.clone();
+	o.progress = Some(Box::new(move |t| {
+		if t.starts_with("Writing") {
+			std::fs::rename(&path, path.with_extension("old")).unwrap();
+			std::fs::rename(&other, &path).unwrap();
+		}
+	}));
+	let rt = RealRuntime::new();
+	let r = rt.block_on(save_touch(&rt.rt(), &config, o));
+	assert!(!r.ok);
+	assert!(r.backup_path.is_some());
+	assert!(!drive.join("NEWCFG.UF2").exists());
+	let a = write_backup(&tmp.0, b"A").unwrap();
+	let b = write_backup(&tmp.0, b"B").unwrap();
+	assert_ne!(a, b);
+	assert_eq!(std::fs::read(a).unwrap(), b"A");
+}

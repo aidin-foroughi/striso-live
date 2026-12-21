@@ -71,3 +71,8 @@ fn the_replies_the_commands_two_byte_ids_an_upload_with_its_length() {
 	assert_eq!(j, serde_json::json!({"title": "Pad", "description": "Dark."}));
 	assert!(preset_delete_command(0).is_err());
 }
+
+#[test]
+fn a_short_body_with_an_end_marker_is_incomplete() {
+	assert!(parse_preset_text(&["j 3 150", "{}", "j end"]).is_none());
+}

@@ -89,11 +89,21 @@ pub fn stamp(t: SystemTime) -> String {
 /// need be), synced before it returns; its path.
 pub fn write_backup(dir: &Path, current: &[u8]) -> std::io::Result<PathBuf> {
 	std::fs::create_dir_all(dir)?;
-	let p = dir.join(format!("config_{}.uf2", stamp(SystemTime::now())));
-	let mut f = std::fs::File::create(&p)?;
-	f.write_all(current)?;
-	f.sync_all()?;
-	Ok(p)
+	let time = stamp(SystemTime::now());
+	let mut n = 0u64;
+	loop {
+		let suffix = if n == 0 { String::new() } else { format!("_{n:04}") };
+		let p = dir.join(format!("config_{time}{suffix}.uf2"));
+		match std::fs::File::create_new(&p) {
+			Ok(mut f) => {
+				f.write_all(current)?;
+				f.sync_all()?;
+				return Ok(p);
+			}
+			Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+			Err(e) => return Err(e),
+		}
+	}
 }
 
 /// Roots where an update drive can appear.
@@ -142,6 +152,18 @@ pub struct SaveResult {
 	pub ok: bool,
 	pub message: String,
 	pub backup_path: Option<String>,
+}
+
+// Keep the bootloader identity (including the serial when present) and the exact
+// bytes backed up. A mount path alone can be reused by another board.
+fn drive_snapshot(root: &Path) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+	let info = root.join("INFO_UF2.TXT");
+	let before = std::fs::read(&info)?;
+	let current = std::fs::read(root.join("CONFIG.UF2"))?;
+	if !latin1(&before).contains("Striso") || std::fs::read(info)? != before {
+		return Err(std::io::Error::other("the update drive changed"));
+	}
+	Ok((before, current))
 }
 
 /// Writes NEWCFG.UF2 to the update drive and waits until the drive has every block (`sync_all`): the
@@ -229,6 +251,7 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 	say("Waiting for the Striso\u{2019}s update drive\u{2026}");
 	let mut root: Option<String> = None;
 	let current: Vec<u8>;
+	let mut identity = Vec::new();
 	if o.fake.is_some() {
 		rt.sleep(Duration::from_millis(600)).await;
 		current = config.to_vec();
@@ -246,13 +269,13 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 			return Err(ConfigError::new(format!("more than one Striso update drive ({}): unplug the others", found.join(", "))));
 		}
 		let r = found.remove(0);
-		let at = Path::new(&r).join("CONFIG.UF2");
-		current = rt.blocking(move || std::fs::read(at)).await.map_err(io)?;
+		let at = PathBuf::from(&r);
+		(identity, current) = rt.blocking(move || drive_snapshot(&at)).await.map_err(io)?;
 		root = Some(r);
 	}
 	say("Backing up the current settings\u{2026}");
 	let dir = PathBuf::from(&o.backup_dir);
-	let bp = rt.blocking(move || write_backup(&dir, &current)).await.map_err(io)?;
+	let (bp, current) = rt.blocking(move || write_backup(&dir, &current).map(|p| (p, current))).await.map_err(io)?;
 	*backup_path = Some(bp.to_string_lossy().into_owned());
 	say("Writing the new settings\u{2026}");
 	if let Some(fake) = o.fake {
@@ -262,8 +285,11 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 		}
 	} else {
 		let (r, config) = (root.clone().unwrap_or_default(), config.to_vec());
+		if drives().await != [r.clone()] {
+			return Err(ConfigError::new("the update drive changed: nothing written"));
+		}
 		rt.blocking(move || {
-			if !is_striso_drive(&r) {
+			if drive_snapshot(Path::new(&r)).ok() != Some((identity, current)) {
 				return Err(ConfigError::new("the update drive changed: nothing written"));
 			}
 			write_to_drive(&r, &config).map_err(io)

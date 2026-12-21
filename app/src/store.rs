@@ -102,15 +102,46 @@ impl Store {
 	/// Sets (Value::Null removes) and writes the file; false when it could not be written.
 	pub fn set(&self, key: &str, value: impl Into<Value>) -> bool {
 		let value = value.into();
-		{
-			let mut d = self.data.borrow_mut();
+		let update = |d: &mut Map<String, Value>| {
 			if value.is_null() {
 				d.remove(key);
 			} else {
-				d.insert(key.to_string(), value);
+				d.insert(key.to_string(), value.clone());
+			}
+		};
+		if let Some(path) = &self.path {
+			if self.read_only {
+				return false;
+			}
+			let commit = || -> std::io::Result<()> {
+				if let Some(dir) = path.parent() {
+					std::fs::create_dir_all(dir)?;
+				}
+				// The file itself is replaced by rename, so lock a stable sibling.
+				let lock =
+					std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path.with_added_extension("lock"))?;
+				lock.lock()?;
+				let mut disk: Map<String, Value> = match std::fs::read(path) {
+					Ok(bytes) => serde_json::from_slice(&bytes)?,
+					Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+					Err(e) => return Err(e),
+				};
+				if disk.get(key) != self.data.borrow().get(key) && disk.get(key) != Some(&value) {
+					return Err(std::io::Error::other(format!("another writer changed {key}")));
+				}
+				update(&mut disk);
+				let mut buf = Vec::new();
+				let mut ser = serde_json::Serializer::with_formatter(&mut buf, serde_json::ser::PrettyFormatter::with_indent(b" "));
+				disk.serialize(&mut ser).map_err(std::io::Error::other)?;
+				write_atomic(path, &buf)
+			};
+			if let Err(e) = commit() {
+				app_log().err(&format!("could not save settings: {e}"));
+				return false;
 			}
 		}
-		self.flush()
+		update(&mut self.data.borrow_mut());
+		true
 	}
 
 	pub fn remove(&self, key: &str) -> bool {
@@ -120,25 +151,5 @@ impl Store {
 	/// The folder the settings file is in (None in memory).
 	pub fn dir(&self) -> Option<PathBuf> {
 		self.path.as_deref().and_then(Path::parent).map(Path::to_path_buf)
-	}
-
-	fn flush(&self) -> bool {
-		let Some(p) = &self.path else { return true };
-		if self.read_only {
-			return false;
-		}
-		let r = (|| -> std::io::Result<()> {
-			let mut buf = Vec::new();
-			let mut ser = serde_json::Serializer::with_formatter(&mut buf, serde_json::ser::PrettyFormatter::with_indent(b" "));
-			self.data.borrow().serialize(&mut ser).map_err(std::io::Error::other)?;
-			write_atomic(p, &buf)
-		})();
-		match r {
-			Ok(()) => true,
-			Err(e) => {
-				app_log().err(&format!("could not save settings: {e}"));
-				false
-			}
-		}
 	}
 }
