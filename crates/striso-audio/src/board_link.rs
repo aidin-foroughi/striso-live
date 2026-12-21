@@ -155,9 +155,10 @@ impl BoardAudioLink {
 			}
 			return;
 		};
+		// (StcU's counters reset at every reply: the one after a miss holds what happened meanwhile,
+		// counted; only the first after Through PC starts is the baseline)
 		if self.stats_missed.replace(false) {
 			(self.log)("the board reports its USB audio counters again");
-			self.baseline.set(true);
 		}
 		if self.baseline.replace(false) {
 			let t = s.ring_target.map_or("?".to_string(), |t| t.to_string());

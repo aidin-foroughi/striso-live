@@ -54,7 +54,9 @@ fn the_baseline_then_the_counters_and_the_target() {
 }
 
 /// Counters that did not come (the console busy, or a firmware without StcU) are flagged once and
-/// asked again at every poll; once they come, the first is a new baseline.
+/// asked again at every poll; once they come, the first after Through PC started is the baseline,
+/// and one after a miss later on is counted (StcU resets at every reply: it holds the underruns of
+/// the time the board was too busy to answer).
 #[test]
 fn counters_not_answered_are_flagged_and_asked_again() {
 	let r = support::Rig::new(AudioPrefs { through: true, period: 128, ..AudioPrefs::default() });
@@ -89,6 +91,12 @@ fn counters_not_answered_are_flagged_and_asked_again() {
 	assert_eq!(r.pc.dropouts_last_minute()[&DropSide::Board], 0, "the first answer is the baseline");
 	m.advance_ms(2000);
 	assert_eq!(r.pc.dropouts_last_minute()[&DropSide::Board], 5);
+	answers.set(false);
+	m.advance_ms(2000);
+	assert_eq!(r.pc.dropouts_last_minute()[&DropSide::Board], 5, "a miss counts nothing");
+	answers.set(true);
+	m.advance_ms(2000);
+	assert_eq!(r.pc.dropouts_last_minute()[&DropSide::Board], 10, "the reply after a miss is counted, not a baseline");
 }
 
 /// A Stct reply that did not come in time (the console busy for 400 ms) is not a board without
