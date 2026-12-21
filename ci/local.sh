@@ -8,7 +8,7 @@
 #                  Rust there is rustup's (~/.cargo/bin); gh gets this machine's token for the run
 #                  (on ssh's stdin)
 #   Linux jobs     in Docker on this machine (ci/linux.Dockerfile: the ubuntu-24.04 runner's OS with
-#                  what the app job installs), on their lane's 4 CPUs (--cpuset-cpus); cargo's
+#                  what the app job installs), on their lane's 4 CPUs ($CI_DOCKER_ARGS); cargo's
 #                  registry and git checkouts kept in Docker volumes of the job's slot
 # A slot keeps build/ and target/ (later builds are incremental).
 #
@@ -42,7 +42,8 @@ ci_changed() { # <job> <base>: the commit changes what the job builds, checks or
   *) return 1 ;; # (release-*: by name)
   esac
 }
-ci_init "app-windows app-macos app-linux virtual-windows virtual-macos release-windows release-macos" "$default" "$@"
+# (the jobs longest first: the order they queue in)
+ci_init "app-macos app-linux app-windows release-macos release-windows virtual-macos virtual-windows" "$default" "$@"
 
 signing="${SIGNING:-false}"
 unset SIGNING
@@ -94,17 +95,19 @@ linux_job() { # <script>: the script in the slot's clone, in the Linux image
   path="$(pwd -W 2> /dev/null || pwd)"
   # cargo's registry and git checkouts in volumes of the slot's own (cargo's lock on them is in
   # the container: two containers must not share them)
-  MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus="$CI_CPUS" -e JOBS -e CI=true \
+  # shellcheck disable=SC2086 # (its label and its lane's CPUs, split on spaces)
+  MSYS_NO_PATHCONV=1 docker run --rm $CI_DOCKER_ARGS -e JOBS -e CI=true \
     -v "$name-ci-cargo-${slot##*/}:/opt/cargo/registry" -v "$name-ci-cargo-git-${slot##*/}:/opt/cargo/git" \
     -v "$path:/src" -w /src "$image" "$1"
 }
 
-ci_job app-windows windows signed app-windows bash ci/app.sh &
-ci_job virtual-windows windows bash ci/virtual.sh &
-ci_job release-windows windows signed release-windows bash ci/release_build.sh &
-ci_job app-macos mac ci/app.sh &
-ci_job app-linux linux linux_job ci/app.sh &
-ci_job virtual-macos mac ci/virtual.sh &
-ci_job release-macos mac ci/release_build.sh &
+# (in ci_init's order: the longest first)
+ci_job app-macos mac ci/app.sh
+ci_job app-linux linux linux_job ci/app.sh
+ci_job app-windows windows signed app-windows bash ci/app.sh
+ci_job release-macos mac ci/release_build.sh
+ci_job release-windows windows signed release-windows bash ci/release_build.sh
+ci_job virtual-macos mac ci/virtual.sh
+ci_job virtual-windows windows bash ci/virtual.sh
 wait
 ci_summary
