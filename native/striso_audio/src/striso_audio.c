@@ -20,6 +20,11 @@
  */
 #include "striso_audio.h"
 #include "ioquay.h"
+/* the ioquay API this library is written against (its submodule's pin): a different one is a
+ * change of its own here, never compiled through */
+#if IOQ_API_VERSION != 5
+#error "striso_audio is written against ioquay's API 5 (IOQ_API_VERSION)"
+#endif
 #ifdef SA_TESTING
 #include "ioquay_test.h"
 #include "striso_audio_test.h"
