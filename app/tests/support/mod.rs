@@ -1,7 +1,7 @@
 //! The app's tests on the virtual Striso: the firmware's own code (striso_virtual), as Virtual or as
 //! the USB Striso. The library is $STRISO_VIRTUAL_LIB; a test without it says so and passes
-//! (skipped). Fake time for the app (rt::ManualRuntime) that never runs ahead of real time, real
-//! time for the board (its own threads): [`Rig::pass`].
+//! (skipped). Fake time for the app (rt::ManualRuntime) that never runs ahead of real time nor of
+//! the boards' own clocks, real time for the boards (their own threads): [`Rig::pass`].
 #![allow(dead_code)]
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -252,14 +252,60 @@ impl Rig {
 		Self { m, rt, lib, board, usb, audio, midi, store, ctl, tmp, _one: one }
 	}
 
-	/// `ms` of the app's fake time, never ahead of real time (at most `step` a step): the client's
-	/// reply timeouts are on the fake clock and the boards answer on the wall clock.
+	/// The boards running now (in real time, the firmware running: not in its bootloader), each by
+	/// its native board with its clock (ms of board time).
+	fn board_clocks(&self) -> Vec<(usize, u64)> {
+		let app = self.ctl.virtual_rt.instrument().map(|i| i.board.clone());
+		self.board
+			.iter()
+			.cloned()
+			.chain(app)
+			.filter(|b| b.realtime() && !b.in_bootloader())
+			.filter_map(|b| Some((b.hold()?.board() as usize, b.time_frames() / 48)))
+			.collect()
+	}
+
+	/// `ms` of the app's fake time (at most `step` a step), never ahead of real time nor of a
+	/// running board's own clock: the client's reply timeouts and the app's waits are on the fake
+	/// clock, and the boards answer on theirs, which a loaded machine holds back (their threads not
+	/// run). So a timeout passes only once the board has had that time to answer, however loaded
+	/// the machine. A board whose clock stands still for 10 s of real time (stopped, reset) is
+	/// followed no more in this pass.
 	pub fn pass_step(&self, ms: u64, step: u64) {
+		struct Followed {
+			board: usize,
+			/// its clock and fake time when this pass first saw it
+			at: u64,
+			t: u64,
+			/// its clock last, and when that last moved
+			last: u64,
+			moved: Instant,
+		}
 		let real = Instant::now();
 		let mut t = 0u64;
+		let mut followed: Vec<Followed> = Vec::new();
+		let mut dropped: Vec<usize> = Vec::new();
 		while t < ms {
 			std::thread::sleep(Duration::from_millis((step / 4).max(1)));
-			let d = step.min(ms - t).min((real.elapsed().as_millis() as u64).saturating_sub(t));
+			let clocks = self.board_clocks();
+			// a board gone, or whose clock went back (a reset), is seen afresh
+			followed.retain(|f| clocks.iter().any(|&(b, c)| b == f.board && c >= f.last));
+			for &(b, c) in &clocks {
+				if dropped.contains(&b) {
+					continue;
+				}
+				match followed.iter_mut().find(|f| f.board == b) {
+					Some(f) if c > f.last => (f.last, f.moved) = (c, Instant::now()),
+					Some(f) if f.moved.elapsed() > Duration::from_secs(10) => dropped.push(b),
+					Some(_) => {}
+					None => followed.push(Followed { board: b, at: c, t, last: c, moved: Instant::now() }),
+				}
+			}
+			followed.retain(|f| !dropped.contains(&f.board));
+			let mut d = step.min(ms - t).min((real.elapsed().as_millis() as u64).saturating_sub(t));
+			for f in &followed {
+				d = d.min((f.t + (f.last - f.at)).saturating_sub(t));
+			}
 			if d == 0 {
 				continue;
 			}
