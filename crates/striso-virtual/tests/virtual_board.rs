@@ -352,7 +352,7 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		let opts = || BoardOptions { module_store: Some(store.clone()), ..Default::default() };
 		let b = realtime(opts());
 		let c = connect(&rt, &b).await;
-		let Some(slots) = c.list_module_slots().await.ok() else {
+		let Some(slots) = c.list_module_slots().await.ok().map(|m| m.slots) else {
 			eprintln!("skipped: this build has no engine slots (Stco)");
 			b.dispose();
 			return;
@@ -366,7 +366,7 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		let done = r.expect("installed").done;
 		// the slot is written once every byte came (and was checked)
 		assert_eq!(seen.borrow().last().copied(), Some(InstallStep::Writing { slot: done.slot }));
-		let listed: Vec<_> = c.list_module_slots().await.unwrap().into_iter().filter(|s| s.holds_engine()).collect();
+		let listed: Vec<_> = c.list_module_slots().await.unwrap().slots.into_iter().filter(|s| s.holds_engine()).collect();
 		assert_eq!(listed.len(), 1);
 		assert_eq!((listed[0].slot, listed[0].id.clone(), listed[0].state), (done.slot, Some(done.id.clone()), SlotState::Ok));
 		assert_eq!(c.list_voices().await.expect("the voices").len(), own.len(), "loaded at the next start");
@@ -387,7 +387,7 @@ fn a_package_into_a_slot_its_voices_from_the_next_start_erased_again() {
 		assert!(added.iter().all(|v| v.engine == done.id));
 		assert!(c.select_voice(added[0].index).await.is_ok_and(|s| s.ok));
 		assert_eq!(c.erase_module_slot(listed[0].slot).await, Ok(()));
-		assert!(!c.list_module_slots().await.unwrap().iter().any(|s| s.holds_engine()));
+		assert!(!c.list_module_slots().await.unwrap().slots.iter().any(|s| s.holds_engine()));
 		c.disconnect().await;
 		b.dispose();
 

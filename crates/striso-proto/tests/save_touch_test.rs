@@ -54,14 +54,54 @@ fn a_reply_that_is_not_whole_not_hex_or_the_board_s_refusal_no_bytes() {
 #[test]
 fn the_guard_only_striso_config_blocks_inside_0x08020000_to_0x08040000() {
 	let data = parse_config_reply(&reply()).unwrap();
-	refuses(check_config_uf2(&[]), "not a UF2");
-	refuses(check_config_uf2(&[0u8; 100]), "not a UF2");
+	refuses(check_config_uf2(&[]), "not a config UF2");
+	refuses(check_config_uf2(&[0u8; 100]), "not a config UF2");
 	let mut outside = data.clone();
 	set_u32(&mut outside, 12, 0x08000000);
-	refuses(check_config_uf2(&outside), "outside the config area");
+	refuses(check_config_uf2(&outside), "outside 0x08020000-0x08040000");
 	let mut foreign = data.clone();
 	set_u32(&mut foreign, 28, 0x12345678);
 	refuses(check_config_uf2(&foreign), "not a Striso UF2 block");
+}
+
+/// The firmware tool's check (fw-cli 12): whole, in order, every block of the config's own size,
+/// the family flag set, main flash.
+#[test]
+fn the_guard_a_config_cut_short_out_of_order_or_of_other_blocks_is_refused() {
+	let one = parse_config_reply(&reply()).unwrap();
+	// the recorded config's block, and a second after it: a config of two blocks
+	let mut data = [one[..512].to_vec(), one[..512].to_vec()].concat();
+	set_u32(&mut data, 24, 2);
+	set_u32(&mut data, 512 + 20, 1);
+	set_u32(&mut data, 512 + 24, 2);
+	let at = u32::from_le_bytes(data[12..16].try_into().unwrap());
+	set_u32(&mut data, 512 + 12, at + 256);
+	check_config_uf2(&data).unwrap();
+	refuses(check_config_uf2(&data[..512]), "out of order");
+	let swapped = [&data[512..], &data[..512]].concat();
+	refuses(check_config_uf2(&swapped), "out of order");
+	let mut size = data.clone();
+	set_u32(&mut size, 16, 255);
+	refuses(check_config_uf2(&size), "not a main-flash block of the size it should be");
+	let mut not_main = data.clone();
+	not_main[8] |= 1;
+	refuses(check_config_uf2(&not_main), "not a main-flash block");
+	let mut no_flag = data.clone();
+	no_flag[9] &= !0x20;
+	refuses(check_config_uf2(&no_flag), "not a Striso UF2 block");
+	let mut end = data.clone();
+	end[508] ^= 1;
+	refuses(check_config_uf2(&end), "not a Striso UF2 block");
+}
+
+#[test]
+fn a_backup_is_named_by_its_time_and_written_whole() {
+	let dir = std::env::temp_dir().join(format!("striso-proto-backup-{}", std::process::id()));
+	let p = write_backup(&dir.join("deeper"), b"the old config").unwrap();
+	let name = p.file_name().unwrap().to_string_lossy().into_owned();
+	assert!(name.starts_with("config_20") && name.ends_with(".uf2") && name.len() == "config_2026-12-20_123456.uf2".len(), "{name}");
+	assert_eq!(std::fs::read(&p).unwrap(), b"the old config");
+	let _ = std::fs::remove_dir_all(&dir);
 }
 
 // save to a drive ---------------------------------------------------------------------------------
@@ -186,7 +226,7 @@ fn save_to_a_drive_no_drive_times_out_nothing_written_a_config_outside_the_area_
 	o.roots = Some(tmp.roots());
 	let refused = real.block_on(save_touch(&real.rt(), &bad, o));
 	assert!(!refused.ok);
-	assert!(refused.message.contains("outside the config area"));
+	assert!(refused.message.contains("outside 0x08020000-0x08040000"), "{}", refused.message);
 	assert!(!exists(&tmp.0.join("S/NEWCFG.UF2")));
 	assert!(!exists(&tmp.0.join("backups")), "refused before the backup");
 }

@@ -53,6 +53,12 @@ impl Civil {
 	}
 }
 
+/// `t` as `yyyy-mm-dd_HHMMSS` in UTC: the backups' names (they only have to sort and differ).
+pub fn stamp(t: SystemTime) -> String {
+	let c = Civil::from_system_time(t);
+	format!("{:04}-{:02}-{:02}_{:02}{:02}{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second)
+}
+
 #[cfg(test)]
 mod tests {
 	use std::time::Duration;

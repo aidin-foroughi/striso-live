@@ -191,8 +191,12 @@ fn poll_load(rt: &Rt, c: &Rc<StrisoClient>, every: u64) -> Task<()> {
 
 #[test]
 fn without_a_board_module_lines_the_slot_list_install_and_erase_replies_crc32() {
-	assert!(parse_module_slots(&["slot 2 empty"]).is_none(), "cut off");
-	let l = parse_module_slots(&[
+	const LIMITS: &str = "slot limits hot 24576 stream 102400 bulk 163840 stack 3072 voices 10 abi 2 image 16776896";
+	assert!(parse_module_slots(&[LIMITS, "slot 2 empty"]).is_none(), "cut off");
+	assert!(parse_module_slots(&["slot 2 empty", "slot end"]).is_none(), "no limits first");
+	assert!(parse_module_slots(&["slot limits hot 1 stream 2", "slot end"]).is_none(), "limits cut off");
+	let all = parse_module_slots(&[
+		LIMITS,
 		"slot 2 partial",
 		"slot 3 accordion 0.1.0 2 61440 ok",
 		"slot 4 bowed 1.2 1 50000 disabled: abi 1, firmware has 2",
@@ -200,6 +204,8 @@ fn without_a_board_module_lines_the_slot_list_install_and_erase_replies_crc32() 
 		"slot end",
 	])
 	.unwrap();
+	assert_eq!(all.limits, SlotLimits { hot: 24576, stream: 102400, bulk: 163840, stack: 3072, voices: 10, abi: 2, image: 16776896 });
+	let l = all.slots;
 	assert_eq!(
 		l.iter().map(|s| s.state).collect::<Vec<_>>(),
 		vec![SlotState::Partial, SlotState::Ok, SlotState::Disabled, SlotState::Disabled]

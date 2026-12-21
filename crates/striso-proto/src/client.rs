@@ -22,7 +22,7 @@ use crate::board_state::{
 use crate::dials::{DialInfo, dial_list_command, dial_set_command, is_dial_line, parse_dial_list, parse_dial_reply};
 use crate::layout::{KeyLayout, is_key_layout_end, is_key_layout_header, is_key_layout_line, parse_key_layout};
 use crate::modules::{
-	InstallStep, ModuleInstalled, ModuleLine, ModuleSlot, is_module_slot_line, module_erase_command, module_install_head,
+	InstallStep, ModuleInstalled, ModuleLine, ModuleSlots, is_module_slot_line, module_erase_command, module_install_head,
 	module_slots_command, parse_module_line, parse_module_slots,
 };
 use crate::presets::{
@@ -1099,8 +1099,8 @@ impl StrisoClient {
 
 	// the engine-module slots (modules.rs) ---------------------------------------------------------
 
-	/// The slots (Stco).
-	pub fn list_module_slots(&self) -> Ask<'_, Vec<ModuleSlot>> {
+	/// The slot limits and the slots (Stco).
+	pub fn list_module_slots(&self) -> Ask<'_, ModuleSlots> {
 		Ask::new(ms(600), move |t| {
 			let c = Self::lines_until(is_module_slot_line, |l| l.trim() == "slot end");
 			self.request_lines(module_slots_command(), c, t, Duration::ZERO, "the slot list", parse_module_slots)

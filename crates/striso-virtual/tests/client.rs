@@ -264,7 +264,7 @@ fn the_slots_erase_holds_the_console_a_one_second_write_fails_through_it_an_inst
 		assert!(took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT + Duration::from_millis(500), "{took:?}");
 		// the rest of the erase: the install ends, and the console works again
 		sleep(&rt, 3000).await;
-		let slots = c.list_module_slots().await.expect("the console answers again");
+		let slots = c.list_module_slots().await.expect("the console answers again").slots;
 		assert!(slots.iter().any(|s| s.holds_engine()), "installed");
 		c.install_module(&pkg, None).await.expect("installed");
 		drop(s);
@@ -285,7 +285,9 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let dir = TempDir::new("sv-slots");
 		let s = boot(&rt, Some(dir.file("modules.bin"))).await;
 		let c = &s.c;
-		let slots = c.list_module_slots().await.expect("the slots");
+		let all = c.list_module_slots().await.expect("the slots");
+		assert!(all.limits.image > 0 && all.limits.voices > 0 && all.limits.hot > 0, "the board's limits: {:?}", all.limits);
+		let slots = all.slots;
 		assert!(!slots.is_empty());
 		assert!(slots.iter().all(|s| s.state == SlotState::Empty));
 		let own = c.list_voices().await.expect("the voices").len();
@@ -310,7 +312,7 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let d = r.done.clone();
 		assert_eq!(*last, InstallStep::Writing { slot: d.slot });
 		assert_eq!(d.slot, slots[0].slot, "the first free slot");
-		let listed = c.list_module_slots().await.unwrap().into_iter().find(|s| s.slot == d.slot).expect("listed");
+		let listed = c.list_module_slots().await.unwrap().slots.into_iter().find(|s| s.slot == d.slot).expect("listed");
 		assert_eq!(
 			(listed.state, listed.id.clone(), listed.version.clone(), listed.abi),
 			(SlotState::Ok, Some(d.id.clone()), Some(d.version.clone()), Some(d.abi))
@@ -323,7 +325,7 @@ fn engine_slots_install_with_progress_listed_as_the_board_took_it_the_boards_ref
 		let past = slots.last().unwrap().slot + 1;
 		assert!(matches!(c.erase_module_slot(past).await, Err(ClientError::Refused(why)) if why.contains(&past.to_string())));
 		assert_eq!(c.erase_module_slot(d.slot).await, Ok(()));
-		assert!(!c.list_module_slots().await.unwrap().iter().any(|s| s.holds_engine()));
+		assert!(!c.list_module_slots().await.unwrap().slots.iter().any(|s| s.holds_engine()));
 		drop(s);
 	});
 }

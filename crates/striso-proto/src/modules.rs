@@ -12,7 +12,9 @@
 //!                                      first problem m err <reason> (bytes that stop for the
 //!                                      console's gap: m err timeout); a refused upload's bytes are
 //!                                      taken and dropped, none read as a command
-//!   Stco                               slot <k> empty | partial
+//!   Stco                               slot limits hot <bytes> stream <bytes> bulk <bytes>
+//!                                        stack <bytes> voices <n> abi <n> image <bytes>
+//!                                      slot <k> empty | partial
 //!                                      slot <k> <id> <version> <abi> <bytes> ok | disabled: <reason>
 //!                                      slot end
 //!   Stcz <digit>                       m erased <k>, or m err <reason>
@@ -136,6 +138,42 @@ pub fn is_module_slot_line(line: &str) -> bool {
 	line.trim().starts_with("slot ")
 }
 
+/// What an engine may take on this board, as Stco's first line says it (the firmware's
+/// module_limits: module_host.hpp's arenas, the stack an engine's call may take, the voices it must
+/// play, the engine ABI, the largest image a slot holds). A packager and the installer check a
+/// package against these; the board checks it again at its install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SlotLimits {
+	/// The arenas, in bytes: hot (DTCM), stream and bulk.
+	pub hot: u32,
+	pub stream: u32,
+	pub bulk: u32,
+	/// The stack an engine's call may take, in bytes.
+	pub stack: u32,
+	/// The voices the board plays (an engine must play at least as many).
+	pub voices: u32,
+	/// The engine component ABI the board runs.
+	pub abi: u32,
+	/// The largest image a slot holds, in bytes.
+	pub image: u32,
+}
+
+/// The slots as Stco lists them: the limits, then every slot.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ModuleSlots {
+	pub limits: SlotLimits,
+	pub slots: Vec<ModuleSlot>,
+}
+
+re!(LIMITS_RE, r"^slot limits hot (\d+) stream (\d+) bulk (\d+) stack (\d+) voices (\d+) abi (\d+) image (\d+)$");
+
+/// Stco's first line; None when it is not one.
+pub fn parse_slot_limits(line: &str) -> Option<SlotLimits> {
+	let m = LIMITS_RE.captures(line.trim())?;
+	let n = |i: usize| m[i].parse::<u32>().ok();
+	Some(SlotLimits { hot: n(1)?, stream: n(2)?, bulk: n(3)?, stack: n(4)?, voices: n(5)?, abi: n(6)?, image: n(7)? })
+}
+
 re!(SLOT_RE, r"^slot (\d+) (\S+) (\S+) (\S+) (\S+) (ok|disabled: (.*))$");
 re!(SLOT_SHORT, r"^slot (\d+) (empty|partial)$");
 
@@ -159,13 +197,15 @@ pub fn parse_module_slot(line: &str) -> Option<ModuleSlot> {
 	})
 }
 
-/// The slots, from Stco's lines; None without its `slot end` (a firmware that has no slots does
-/// not answer).
-pub fn parse_module_slots<S: AsRef<str>>(lines: &[S]) -> Option<Vec<ModuleSlot>> {
+/// The limits and the slots, from Stco's lines as the firmware writes them: the limits first, the
+/// slots, `slot end`; None when one of them is not there (a firmware that has no slots does not
+/// answer).
+pub fn parse_module_slots<S: AsRef<str>>(lines: &[S]) -> Option<ModuleSlots> {
+	let limits = parse_slot_limits(lines.first()?.as_ref())?;
 	if !lines.iter().any(|l| l.as_ref().trim() == "slot end") {
 		return None;
 	}
-	Some(lines.iter().filter_map(|l| parse_module_slot(l.as_ref())).collect())
+	Some(ModuleSlots { limits, slots: lines[1..].iter().filter_map(|l| parse_module_slot(l.as_ref())).collect() })
 }
 
 /// A line of an install (Stci) or an erase (Stcz): what the firmware said.

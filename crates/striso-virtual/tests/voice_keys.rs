@@ -70,7 +70,7 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 		assert!(dark.len() >= 8, "the other engines' keys are dark: {:?}", vk.slots);
 		assert!(dark.iter().all(|k| k.empty() && k.engine.as_deref() != Some("strisy")), "{dark:?}");
 		assert!(vk.slots.iter().any(|k| k.plays() && k.engine.as_deref() == Some("strisy")), "strisy's key plays");
-		if let Ok(slots) = c.list_module_slots().await {
+		if let Ok(slots) = c.list_module_slots().await.map(|m| m.slots) {
 			assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 		}
 		// strisy's voice has no parameters of its own (its sound is the effects'); the rest are there

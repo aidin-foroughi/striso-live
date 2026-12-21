@@ -32,6 +32,7 @@ pub mod rt;
 pub mod save_touch;
 pub mod transport;
 pub mod tuning;
+pub mod uf2;
 pub mod usb_audio_stats;
 pub mod voice_keys;
 

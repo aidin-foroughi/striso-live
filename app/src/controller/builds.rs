@@ -208,7 +208,7 @@ impl AppController {
 	}
 
 	pub(super) async fn read_slots(&self, c: &Rc<StrisoClient>) {
-		let s = c.list_module_slots().await.ok();
+		let s = c.list_module_slots().await.ok().map(|m| m.slots);
 		if !self.is_client(c) {
 			return;
 		}

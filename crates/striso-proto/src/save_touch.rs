@@ -4,8 +4,9 @@
 //! B) and let go of it.
 //!
 //! Safety: only a drive whose INFO_UF2.TXT mentions the Striso is used, and only when there is
-//! exactly one; the current CONFIG.UF2 is backed up first; every block written must be a Striso
-//! config block inside the config area (0x08020000-0x08040000).
+//! exactly one; the current CONFIG.UF2 is backed up first ([`write_backup`]); the file written must
+//! be whole Striso config blocks, in order, inside the config area (0x08020000-0x08040000):
+//! [`check_config_uf2`], the firmware tool's check too.
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -13,9 +14,13 @@ use std::time::{Duration, SystemTime};
 
 use crate::protocol::{latin1, re};
 use crate::rt::Rt;
+use crate::uf2;
 
+/// The config sector (the firmware's src/app/config_schema.hpp).
 pub const CONFIG_START: u32 = 0x08020000;
 pub const CONFIG_END: u32 = 0x08040000;
+/// The payload of each block of the config the board builds (Stcc).
+pub const CONFIG_PAYLOAD: u32 = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
@@ -67,31 +72,21 @@ pub fn parse_config_reply<S: AsRef<str>>(lines: &[S]) -> Result<Vec<u8>, ConfigE
 	Ok(out)
 }
 
-const MAGIC0: u32 = 0x0A324655;
-const MAGIC1: u32 = 0x9E5D5157;
-const MAGIC_END: u32 = 0x0AB16F30;
-const FAMILY: u32 = 0xA21E1295;
-
-fn u32_at(d: &[u8], o: usize) -> u32 {
-	u32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]])
+/// A config UF2 the bootloader takes whole: Striso-family main-flash blocks of
+/// [`CONFIG_PAYLOAD`] bytes, in order, each inside the config sector ([`uf2::check_blocks`]).
+pub fn check_config_uf2(data: &[u8]) -> Result<(), ConfigError> {
+	uf2::check_blocks(data, CONFIG_START, CONFIG_END, Some(CONFIG_PAYLOAD)).map_err(|r| ConfigError::new(r.text("config ")))
 }
 
-/// Every block of a UF2 written to the drive must be a Striso config block inside the config area.
-pub fn check_config_uf2(data: &[u8]) -> Result<(), ConfigError> {
-	if data.is_empty() || !data.len().is_multiple_of(512) {
-		return Err(ConfigError::new("REFUSED: not a UF2 file"));
-	}
-	for o in (0..data.len()).step_by(512) {
-		let (m0, m1, fam) = (u32_at(data, o), u32_at(data, o + 4), u32_at(data, o + 28));
-		let (addr, size) = (u32_at(data, o + 12), u32_at(data, o + 16));
-		if m0 != MAGIC0 || m1 != MAGIC1 || fam != FAMILY || u32_at(data, o + 508) != MAGIC_END {
-			return Err(ConfigError::new(format!("REFUSED: block {} is not a Striso UF2 block", o / 512)));
-		}
-		if !(CONFIG_START <= addr && (addr as u64 + size as u64) <= CONFIG_END as u64) {
-			return Err(ConfigError::new(format!("REFUSED: block {} writes 0x{addr:x}, outside the config area", o / 512)));
-		}
-	}
-	Ok(())
+/// Backs `current` (the drive's CONFIG.UF2) up to `<dir>/config_<time>.uf2` (the folder made if
+/// need be), synced before it returns; its path.
+pub fn write_backup(dir: &Path, current: &[u8]) -> std::io::Result<PathBuf> {
+	std::fs::create_dir_all(dir)?;
+	let p = dir.join(format!("config_{}.uf2", crate::civil::stamp(SystemTime::now())));
+	let mut f = std::fs::File::create(&p)?;
+	f.write_all(current)?;
+	f.sync_all()?;
+	Ok(p)
 }
 
 /// Roots where an update drive can appear.
@@ -140,13 +135,6 @@ pub struct SaveResult {
 	pub ok: bool,
 	pub message: String,
 	pub backup_path: Option<String>,
-}
-
-/// The local time as `yyyy-mm-dd_HHMMSS` (UTC where the OS gives no zone here: the name only has
-/// to sort and differ).
-fn stamp(t: SystemTime) -> String {
-	let c = crate::civil::Civil::from_system_time(t);
-	format!("{:04}-{:02}-{:02}_{:02}{:02}{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second)
 }
 
 /// Writes NEWCFG.UF2 to the update drive and waits until the drive has every block (`sync_all`): the
@@ -238,17 +226,9 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 		root = Some(r);
 	}
 	say("Backing up the current settings\u{2026}");
-	let bp: PathBuf = Path::new(&o.backup_dir).join(format!("config_{}.uf2", stamp(SystemTime::now())));
+	let dir = PathBuf::from(&o.backup_dir);
+	let bp = rt.blocking(move || write_backup(&dir, &current)).await.map_err(io)?;
 	*backup_path = Some(bp.to_string_lossy().into_owned());
-	let (dir, b) = (o.backup_dir.clone(), bp.clone());
-	rt.blocking(move || {
-		std::fs::create_dir_all(dir)?;
-		let mut f = std::fs::File::create(b)?;
-		f.write_all(&current)?;
-		f.sync_all()
-	})
-	.await
-	.map_err(io)?;
 	say("Writing the new settings\u{2026}");
 	if let Some(fake) = &o.fake {
 		rt.sleep(Duration::from_millis(600)).await;
