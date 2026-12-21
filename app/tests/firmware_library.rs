@@ -363,3 +363,43 @@ fn windows_a_loaded_build_installed_again_fails_and_lists_once() {
 	assert_eq!(names, ["v1"]);
 	assert!(install_firmware(&zip, &fw, API, Some("windows-x64"), Some(&xattr)).is_ok(), "installed once it is let go");
 }
+
+/// A build moved aside whose way back failed is put back by the next install (the error's promise);
+/// what earlier installs left is cleared, and a file in STAGING that can't be deleted never stops
+/// an install.
+#[test]
+fn the_next_install_puts_back_a_build_left_aside_and_clears_the_rest() {
+	let tmp = tempfile::tempdir().unwrap();
+	let fw = tmp.path().join("firmware");
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	// a failed install's folder: v0 aside, its place empty
+	let failed = fw.join(STAGING).join("1").join("v0.old");
+	std::fs::create_dir_all(&failed).unwrap();
+	std::fs::write(failed.join(virtual_lib_name()), "v0 bytes").unwrap();
+	// a finished one's leftover (a loaded library's folder): never put back
+	let done = fw.join(STAGING).join("2");
+	std::fs::create_dir_all(done.join("v9.old")).unwrap();
+	std::fs::write(done.join("done"), "").unwrap();
+	install_firmware(&zip_with(tmp.path(), "v1", &[]), &fw, API, Some("windows-x64"), Some(&xattr)).unwrap();
+	assert_eq!(std::fs::read_to_string(fw.join("v0").join(virtual_lib_name())).unwrap(), "v0 bytes");
+	assert!(!fw.join("v9").exists());
+	assert_eq!(std::fs::read_dir(fw.join(STAGING)).unwrap().count(), 0, "STAGING cleared");
+}
+
+/// A library file is put in place as a zip's build is: through STAGING, nothing left beside it.
+#[test]
+fn a_library_file_goes_through_staging_and_leaves_nothing_beside_it() {
+	let tmp = tempfile::tempdir().unwrap();
+	let d = tmp.path().join("my build");
+	std::fs::create_dir_all(&d).unwrap();
+	let f = d.join(virtual_lib_name());
+	std::fs::write(&f, LIB_BYTES).unwrap();
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	let fw = tmp.path().join("firmware");
+	let p = install_firmware(&f, &fw, API, None, Some(&xattr)).unwrap();
+	install_firmware(&f, &fw, API, None, Some(&xattr)).unwrap();
+	let names: Vec<String> =
+		std::fs::read_dir(p.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+	assert_eq!(names, [virtual_lib_name()]);
+	assert_eq!(std::fs::read_dir(fw.join(STAGING)).unwrap().count(), 0);
+}

@@ -218,9 +218,11 @@ pub type RenameFn<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
 
 /// `new` (a folder in [`STAGING`]) becomes `dest`: a `dest` there is moved aside into `old` first,
 /// so a folder that can't move (Windows: a library loaded from it) stays whole and the install
-/// fails; when `new` can't take its place, `old` goes back. Once `new` is in place the install is
-/// done: `old` is deleted, and when it can't be (macOS and Linux keep a loaded library's file
-/// until it is unloaded; Windows refuses) it stays in STAGING for the next install to clear.
+/// fails; when `new` can't take its place, `old` goes back, and when even that fails it stays in
+/// STAGING and the next install puts it back ([`clear_staging`]). Once `new` is in place the
+/// install is done: `old` is deleted, and when it can't be (macOS and Linux keep a loaded
+/// library's file until it is unloaded; Windows refuses) it stays in STAGING for the next install
+/// to clear.
 pub fn replace_dir(new: &Path, dest: &Path, old: &Path, rename: RenameFn) -> std::io::Result<()> {
 	if !dest.exists() {
 		return rename(new, dest);
@@ -233,11 +235,52 @@ pub fn replace_dir(new: &Path, dest: &Path, old: &Path, rename: RenameFn) -> std
 		// the build that was there goes back (when even that fails, the error says where it is)
 		return match rename(old, dest) {
 			Ok(()) => Err(e),
-			Err(back) => Err(std::io::Error::other(format!("{e}; the build that was there is left in {} ({back})", old.display()))),
+			Err(back) => Err(std::io::Error::other(format!(
+				"{e}; the build that was there is in {} ({back}): the next install puts it back",
+				old.display()
+			))),
 		};
 	}
 	let _ = std::fs::remove_dir_all(old); // (see above: kept for the next install)
 	Ok(())
+}
+
+/// What earlier installs left in `dir`'s [`STAGING`] (a folder each), before the next: a build
+/// moved aside whose place is still empty (`<v>.old`: its way back failed) goes back to `dir/<v>`;
+/// the rest (a build replaced whose library was loaded, what a failed install unpacked) is deleted.
+/// Best effort: what can't be deleted now (a file another program holds) stays for a later install,
+/// and the next install unpacks in a folder of its own ([`install_folder`]).
+pub fn clear_staging(dir: &Path) {
+	let Ok(installs) = std::fs::read_dir(dir.join(STAGING)) else { return };
+	for i in installs.flatten().map(|e| e.path()) {
+		let failed = !i.join(DONE).exists();
+		for p in std::fs::read_dir(&i).into_iter().flatten().flatten().map(|e| e.path()) {
+			if let Some(dest) = file_name(&p).strip_suffix(".old").map(|v| dir.join(v))
+				&& failed
+				&& !dest.exists()
+			{
+				let _ = std::fs::rename(&p, &dest);
+			}
+		}
+		let _ = if i.is_dir() { std::fs::remove_dir_all(&i) } else { std::fs::remove_file(&i) };
+	}
+}
+
+/// In an install's folder of STAGING: it finished, nothing in it goes back.
+const DONE: &str = "done";
+
+/// A new folder of STAGING for one install (1, 2, ...: one left behind is never written into).
+fn install_folder(staging: &Path) -> std::io::Result<PathBuf> {
+	std::fs::create_dir_all(staging)?;
+	for n in 1u32.. {
+		let p = staging.join(n.to_string());
+		match std::fs::create_dir(&p) {
+			Ok(()) => return Ok(p),
+			Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+			Err(e) => return Err(e),
+		}
+	}
+	unreachable!("a free folder")
 }
 
 fn file_name(p: &Path) -> String {
@@ -248,6 +291,8 @@ fn file_name(p: &Path) -> String {
 /// - a release zip (striso_virtual-VERSION-PLATFORM.zip): unpacked, its manifest.json checked
 ///   (this platform, the C API `api_version`, the library's sha256), kept as DIR/VERSION/;
 /// - a library file: copied into DIR/its folder's name/.
+///
+/// Either is put in place the same way: unpacked in [`STAGING`], then [`replace_dir`].
 ///
 /// macOS: the quarantine attribute is cleared on what is installed.
 pub fn install_firmware(
@@ -264,7 +309,7 @@ pub fn install_firmware(
 	std::fs::create_dir_all(firmware_dir).map_err(io)?;
 	let dir = absolute(firmware_dir);
 	let (dest, lib);
-	if source.to_string_lossy().to_lowercase().ends_with(".zip") {
+	let files: Vec<(String, Vec<u8>)> = if source.to_string_lossy().to_lowercase().ends_with(".zip") {
 		let files = match read_zip(source) {
 			Ok(f) => f,
 			Err(e) => return err(format!("{} is not a zip: {e}", file_name(source))),
@@ -276,7 +321,7 @@ pub fn install_firmware(
 		if mf.len() != 1 {
 			return err("it is not a striso_virtual release (no manifest.json)");
 		}
-		let top = &mf[0].0[..mf[0].0.len() - "manifest.json".len()];
+		let top = mf[0].0[..mf[0].0.len() - "manifest.json".len()].to_string();
 		let m = FirmwareManifest::parse(&String::from_utf8_lossy(&mf[0].1))?;
 		let want: &str = match platform {
 			Some(p) => p,
@@ -292,39 +337,19 @@ pub fn install_firmware(
 			));
 		}
 		let want_lib = format!("{top}{}", m.library);
+		drop(mf);
 		let Some((_, bytes)) = files.iter().find(|(n, _)| *n == want_lib) else { return err(format!("the zip has no {}", m.library)) };
 		let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
 		if got != m.sha256 {
 			return err(format!("{} does not match its manifest (sha256 {got}, the manifest says {})", m.library, m.sha256));
 		}
 		dest = dir.join(safe_folder(&m.version)?);
-		// (safe_folder makes one name of it: what is replaced or deleted is in the firmware folder)
-		assert_eq!(dest.parent(), Some(dir.as_path()), "a build's folder is in the firmware folder");
-		// what an earlier install left (see replace_dir) goes first
-		let staging = dir.join(STAGING);
-		if staging.exists() {
-			std::fs::remove_dir_all(&staging).map_err(io)?;
-		}
-		let folder = file_name(&dest);
-		let (tmp, old) = (staging.join(&folder), staging.join(format!("{folder}.old")));
-		std::fs::create_dir_all(&tmp).map_err(io)?;
-		for (name, b) in &files {
-			let Some(rel) = name.strip_prefix(top) else { continue };
-			if rel.is_empty() {
-				continue;
-			}
-			let out = tmp.join(rel);
-			if let Some(p) = out.parent() {
-				std::fs::create_dir_all(p).map_err(io)?;
-			}
-			std::fs::write(&out, b).map_err(io)?;
-		}
-		let r = replace_dir(&tmp, &dest, &old, &|a, b| std::fs::rename(a, b));
-		if r.is_err() {
-			let _ = std::fs::remove_dir_all(&tmp); // (what was unpacked: STAGING is cleared by the next install anyway)
-		}
-		r.map_err(io)?;
 		lib = dest.join(&m.library);
+		files
+			.into_iter()
+			.filter_map(|(name, b)| Some((name.strip_prefix(top.as_str())?.to_string(), b)))
+			.filter(|(rel, _)| !rel.is_empty())
+			.collect()
 	} else {
 		if !source.to_string_lossy().ends_with(virtual_lib_name()) {
 			return err(format!("pick a release zip or a {}", virtual_lib_name()));
@@ -332,16 +357,35 @@ pub fn install_firmware(
 		let src = absolute(source);
 		let folder = src.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "loaded".into());
 		dest = dir.join(safe_folder(&folder)?);
-		std::fs::create_dir_all(&dest).map_err(io)?;
 		lib = dest.join(virtual_lib_name());
-		if absolute(&lib) != src {
-			// a new file renamed over the old: a library loaded from there keeps its own (macOS and
-			// Linux map it; Windows refuses the rename while it is loaded)
-			let incoming = PathBuf::from(format!("{}.incoming", lib.display()));
-			std::fs::copy(&src, &incoming).map_err(io)?;
-			std::fs::rename(&incoming, &lib).map_err(io)?;
+		if absolute(&lib) == src {
+			return Ok(src); // (the build installed already, picked again)
+		}
+		vec![(virtual_lib_name().to_string(), std::fs::read(&src).map_err(io)?)]
+	};
+	// (safe_folder makes one name of it: what is replaced or deleted is in the firmware folder)
+	assert_eq!(dest.parent(), Some(dir.as_path()), "a build's folder is in the firmware folder");
+	// unpacked in STAGING, then in the build's place at once (replace_dir): a library loaded from
+	// there keeps its own file (macOS and Linux map it; Windows refuses while it is loaded)
+	clear_staging(&dir);
+	let folder = file_name(&dest);
+	let mine = install_folder(&dir.join(STAGING)).map_err(io)?;
+	let (tmp, old) = (mine.join(&folder), mine.join(format!("{folder}.old")));
+	let r = (|| {
+		for (rel, b) in &files {
+			let out = tmp.join(rel);
+			std::fs::create_dir_all(out.parent().unwrap_or(&tmp))?;
+			std::fs::write(&out, b)?;
+		}
+		replace_dir(&tmp, &dest, &old, &|a, b| std::fs::rename(a, b))
+	})();
+	if r.is_ok() || !old.exists() {
+		// what was unpacked, and the build replaced; what can't go yet is marked done, never put back
+		if std::fs::remove_dir_all(&mine).is_err() {
+			let _ = std::fs::write(mine.join(DONE), b"");
 		}
 	}
+	r.map_err(io)?;
 	if !clear_quarantine(&dest, run) {
 		return err(format!("macOS keeps it in quarantine (xattr failed on {})", dest.display()));
 	}
