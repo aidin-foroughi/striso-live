@@ -75,3 +75,6 @@ esac
 rustup toolchain install # (the pinned one, rust-toolchain.toml)
 cargo test --locked -j "$jobs" -p striso-virtual
 cargo test --locked -j "$jobs" -p striso-live
+echo "::group::the examples on the virtual board"
+run_example striso-virtual virtual_board
+echo "::endgroup::"

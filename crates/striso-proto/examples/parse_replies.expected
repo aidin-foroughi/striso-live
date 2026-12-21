@@ -1,0 +1,12 @@
+# What `cargo run -p striso-proto --example parse_replies` prints: each line an extended regular
+# expression a line of its output matches, in order (ci/lib.sh's run_example).
+^firmware 2026-12-19_v2\.2\.4-338-142-g5a1b68a$
+^voice  0: engine strisy  preset -$
+^voice  1: engine sine    preset -$
+^voice  2: engine va      preset classic  \(playing\)$
+^voice  3: engine va      preset pad$
+^parameter 0 'gain': 0\.328 \(range 0\.1\.\.6\)$
+^slot limits: hot 24576 B, stream 102400 B, bulk 163840 B, stack 3072 B, 10 voices, ABI 2, image 1310720 B$
+^slot 0: va 1\.4\.0 \(98304 B\)$
+^slot 1: empty$
+^slot 2: bowed disabled: abi 1, firmware has 2$

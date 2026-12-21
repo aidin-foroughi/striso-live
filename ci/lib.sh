@@ -8,6 +8,9 @@
 #   tmp                scratch space: $RUNNER_TEMP on GitHub, else build/ci-tmp
 #   firmware_source <ref>   the firmware source (the tests' cross-checks) in $tmp, at a branch or
 #                      a commit, as STRISO_FW_DIR; optional: on a failure the tests skip
+#   run_example <package> <example>   runs a crate's example and checks what it prints against
+#                      crates/<package>/examples/<example>.expected: each of its lines (but blanks and
+#                      #s) an extended regular expression a line of the output matches, in order
 # shellcheck source=ci/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 # shellcheck disable=SC2034 # read by need
@@ -26,4 +29,14 @@ firmware_source() { # <branch | commit>   FIRMWARE_SOURCE: the repository to fet
   else
     echo "firmware source: none (the cross-checks skip)"
   fi
+}
+
+run_example() { # <package> <example>
+  local out want="crates/$1/examples/$2.expected"
+  out="$(cargo run --locked -j "$jobs" -q -p "$1" --example "$2")" || { echo "ci: example $2 failed" >&2; return 1; }
+  printf '%s\n' "$out"
+  printf '%s\n' "$out" | tr -d '\r' | awk -v want="$want" '
+    BEGIN { while ((getline p < want) > 0) { sub(/\r$/, "", p); if (p != "" && p !~ /^#/) pats[n++] = p } }
+    i < n && $0 ~ pats[i] { i++ }
+    END { if (i < n) { printf "ci: example output: no line matches %s (%s)\n", pats[i], want > "/dev/stderr"; exit 1 } }'
 }

@@ -1,0 +1,7 @@
+# What `cargo run -p striso-virtual --example virtual_board` prints on the firmware's Virtual
+# library: each line an extended regular expression a line of its output matches, in order
+# (ci/lib.sh's run_example). The note must sound: a peak above 0.
+^firmware [0-9]{4}-[0-9]{2}-[0-9]{2}_v[^ ]+$
+^the board says firmware [0-9]{4}-[0-9]{2}-[0-9]{2}_v[^ ]+$
+^[1-9][0-9]* voices; playing: [a-z]
+^rendered 12000 frames, peak (0\.[0-9]*[1-9]|1\.000)$

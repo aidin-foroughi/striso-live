@@ -78,6 +78,10 @@ echo "::group::tests"
 cargo test --workspace --locked -j "$jobs"
 echo "::endgroup::"
 
+echo "::group::the examples without a board"
+run_example striso-proto parse_replies
+echo "::endgroup::"
+
 echo "::group::the bench's simulation"
 cargo run --release --locked -j "$jobs" -p striso-bench --bin striso_bench -- all --sim --n 20 --seconds 3 --minutes 0.05 \
   --out-seconds 0.5 --json "$tmp/bench-sim.json" > /dev/null
