@@ -305,7 +305,8 @@ would), a smoke run. The workspace:
   the UI thread.
 - `crates/striso-bench`: the bench (below). `crates/live-gen`: the design tokens
   (`design/tokens.json`) as Rust. The parameters' icons and pen are awva's `awva-icons`, and a
-  value's text awva-host's `param::format_value`, at the awva commit Cargo.toml pins.
+  value's text awva's `awva_param::format_value` (a crate with no dependencies), at the awva
+  commit Cargo.toml pins.
 - `app/`: the app: `controller/` and `session/` (no GPUI: they run on `striso_proto::rt`), `ui/`
   (the screens on GPUI, pinned by commit in `Cargo.toml`), `main.rs`.
 

@@ -467,10 +467,10 @@ pub fn preset_file_name(p: &Preset) -> String {
 // ---------------------------------------------------------------------------------------------
 // display
 
-/// A value as every awva host shows it (awva_host::param::format_value: on/off, whole steps,
+/// A value as every awva host shows it (awva_param::format_value: on/off, whole steps,
 /// decimals by the range's span, never "-0.00").
 pub fn format_value(min: f64, max: f64, kind: Kind, v: f64) -> String {
-	awva_host::param::format_value(v, min, max, kind.code())
+	awva_param::format_value(v, min, max, kind.code())
 }
 
 pub fn format_param(p: &Param, v: Option<f64>) -> String {
