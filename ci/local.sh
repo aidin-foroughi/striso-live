@@ -95,10 +95,15 @@ linux_job() { # <script>: the script in the slot's clone, in the Linux image
   path="$(pwd -W 2> /dev/null || pwd)"
   # cargo's registry and git checkouts in volumes of the slot's own (cargo's lock on them is in
   # the container: two containers must not share them)
+  # target/ in a volume of the slot's own too: on the PC's folder (Docker Desktop's file sharing)
+  # the builds' writes and links were slow, and cargo, its timestamps off, built the dependencies
+  # again each run. Only the screenshots (target/screens: the tests' output) on the PC's folder
+  mkdir -p target/screens
   # shellcheck disable=SC2086 # (its label and its lane's CPUs, split on spaces)
   MSYS_NO_PATHCONV=1 docker run --rm $CI_DOCKER_ARGS -e JOBS -e CI=true \
     -v "$name-ci-cargo-${slot##*/}:/opt/cargo/registry" -v "$name-ci-cargo-git-${slot##*/}:/opt/cargo/git" \
-    -v "$path:/src" -w /src "$image" "$1"
+    -v "$path:/src" -v "$name-ci-target-${slot##*/}:/src/target" -v "$path/target/screens:/src/target/screens" \
+    -w /src "$image" "$1"
 }
 
 # (in ci_init's order: the longest first)
