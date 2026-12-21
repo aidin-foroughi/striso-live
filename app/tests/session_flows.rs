@@ -334,6 +334,25 @@ fn a_striso_back_from_a_save_but_held_by_another_program_fails_busy() {
 	assert!(matches!(r.state(), SessionState::Failed { mode: Mode::Striso, kind: FailKind::Busy, .. }), "{:?}", r.state());
 }
 
+/// Busy once, then unplugged for the rest of the wait: the failure is "did not come back", not the
+/// busy of a board that has left since.
+#[test]
+fn a_striso_busy_then_unplugged_after_a_save_fails_not_back() {
+	let r = Rig::new();
+	r.usb.present.set(true);
+	r.spawn_connect(Mode::Striso);
+	r.m.advance_ms(500);
+	let s = r.s.clone();
+	assert!(r.m.block_on(async move { s.begin_reboot(RebootWhy::Save, None).await }));
+	r.usb.refuse.set(Some(UsbErrorCode::Busy));
+	let s = r.s.clone();
+	r.m.rt().spawn(async move { s.come_back().await }).detach();
+	r.m.advance_ms(3_000);
+	r.usb.present.set(false);
+	r.m.advance_ms(45_000);
+	assert!(matches!(r.state(), SessionState::Failed { mode: Mode::Striso, kind: FailKind::NotBack, .. }), "{:?}", r.state());
+}
+
 /// Saved, and the Striso never came back: that failure, with its own kind.
 #[test]
 fn a_striso_not_back_from_a_save_fails_not_back() {

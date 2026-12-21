@@ -813,6 +813,9 @@ impl Session {
 				if !self.state().is_rebooting() {
 					return false;
 				}
+			} else {
+				// not on USB now: what an earlier connect found is about a board that left
+				self.inner.borrow_mut().reboot_fail = None;
 			}
 			self.rt.sleep(Duration::from_millis(1500)).await;
 		}
