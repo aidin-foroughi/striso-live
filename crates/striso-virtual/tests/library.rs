@@ -153,6 +153,7 @@ fn probe_tells_the_api_and_firmware_without_keeping_it() {
 /// hold goes (it is destroyed then).
 #[test]
 fn a_board_disposed_while_held_stays_for_the_holder_until_it_lets_go() {
+	let _g = support::serial();
 	need_library!();
 	let b = VirtualBoard::boot().expect("a board");
 	b.start_realtime(0);
