@@ -453,13 +453,18 @@ impl Screen {
 			self.ctl.toast("No saved sounds to export yet", "warn");
 			return;
 		}
-		let name = format!("striso-sounds-{}.json", today());
-		let rx = cx.prompt_for_new_path(&documents_dir(), Some(&name));
+		// a folder: one awva-preset/1 file a sound (what awva reads), in striso-sounds-<day>
+		let rx =
+			cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Export here".into()) });
 		let ctl = self.ctl.clone();
 		cx.spawn(async move |_, _| {
-			let Ok(Ok(Some(path))) = rx.await else { return };
-			match std::fs::write(&path, ctl.export_presets()) {
-				Ok(()) => ctl.toast(&format!("Exported {n} sounds"), ""),
+			let Ok(Ok(Some(paths))) = rx.await else { return };
+			let Some(dir) = paths.first() else { return };
+			let dir = dir.join(format!("striso-sounds-{}", today()));
+			let r = std::fs::create_dir_all(&dir)
+				.and_then(|()| ctl.export_presets().into_iter().try_for_each(|(name, text)| std::fs::write(dir.join(name), text)));
+			match r {
+				Ok(()) => ctl.toast(&format!("Exported {n} sounds to {}", dir.display()), ""),
 				Err(e) => ctl.toast(&format!("Export failed: {e}"), "error"),
 			}
 		})
@@ -467,13 +472,12 @@ impl Screen {
 	}
 
 	fn import_sounds(&mut self, cx: &mut Context<Self>) {
-		let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) });
+		let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import".into()) });
 		let ctl = self.ctl.clone();
 		cx.spawn(async move |_, _| {
 			let Ok(Ok(Some(paths))) = rx.await else { return };
-			let Some(path) = paths.first() else { return };
-			match std::fs::read_to_string(path) {
-				Ok(t) => ctl.import_presets(&t),
+			match paths.iter().map(std::fs::read_to_string).collect::<Result<Vec<_>, _>>() {
+				Ok(texts) => ctl.import_presets(&texts),
 				Err(e) => ctl.toast(&format!("Import failed: {e}"), "error"),
 			}
 		})
@@ -484,11 +488,4 @@ impl Screen {
 /// today as yyyy-mm-dd (UTC: a file name's day)
 fn today() -> String {
 	chrono::Utc::now().format("%Y-%m-%d").to_string()
-}
-
-/// the user's Documents folder (the file dialogs open there), else home
-pub fn documents_dir() -> std::path::PathBuf {
-	let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from).unwrap_or_default();
-	let d = home.join("Documents");
-	if d.is_dir() { d } else { home }
 }

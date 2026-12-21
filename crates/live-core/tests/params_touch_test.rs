@@ -112,33 +112,54 @@ fn my_sounds_are_awva_presets_and_round_trip() {
 	let mut state = BTreeMap::new();
 	state.insert(Target::Voice, P());
 	state.insert(Target::Fx, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), Kind::Continuous)]);
-	let pr = make_preset("Velvet pad #2", "va:pad", &state);
-	let text = presets_json(std::slice::from_ref(&pr));
+	let pr = make_preset("Velvet pad #2", "va:pad", &state).unwrap();
+	let text = pr.to_file();
 	let v: serde_json::Value = serde_json::from_str(&text).unwrap();
 	assert_eq!(v["format"], "awva-preset/1");
 	assert_eq!(v["engine"]["id"], "va");
 	assert_eq!(v["title"], "Velvet pad #2");
 	assert_eq!(v["fx"]["rv_mix"].to_string(), "0.22", "a float32 written with the fewest digits");
-	let back = parse_preset_file(&text);
-	assert!(back.errors.is_empty(), "{:?}", back.errors);
-	assert_eq!(back.presets[0].name, pr.name);
-	assert_eq!(back.presets[0].voice, "va:pad");
+	let back = parse_preset_file(&text).unwrap();
+	assert_eq!(back.name, pr.name);
+	assert_eq!(back.voice, "va:pad");
 	let f32s = |l: &[PresetParam]| l.iter().map(|p| (p.name.clone(), p.value as f32)).collect::<Vec<_>>();
-	assert_eq!(f32s(&back.presets[0].params), f32s(&pr.params));
-	assert_eq!(f32s(&back.presets[0].fx), f32s(&pr.fx));
-	// several: a list of them
-	let two = parse_preset_file(&presets_json(&[pr.clone(), pr.clone()]));
-	assert_eq!((two.presets.len(), two.errors.len()), (2, 0));
-	// a board's preset file reads as one (its own keys skipped; no fx, the engine's voice)
+	assert_eq!(f32s(&back.params), f32s(&pr.params));
+	assert_eq!(f32s(&back.fx), f32s(&pr.fx));
+	assert_eq!(preset_file_name(&pr), "Velvet pad #2.json");
+	// a board's preset file reads as one (no fx, the engine's voice), and what it holds beside the
+	// sound (awva's description, tags, heroes; the engine's version and params_hash) is written back
 	let board = parse_preset_file(
-		r#"{"format":"awva-preset/1","engine":{"id":"va","version":"v2","params_hash":"0123abcd"},"title":"Lead","heroes":["gain"],"params":{"gain":0.5}}"#,
+		r#"{"format":"awva-preset/1","engine":{"id":"va","version":"v2","params_hash":"0123abcd"},"title":"Lead","description":"bright","tags":["lead"],"heroes":["gain"],"params":{"gain":0.5}}"#,
+	)
+	.unwrap();
+	assert_eq!(board.voice, "va");
+	assert!(board.fx.is_empty());
+	let out = board.to_json();
+	assert_eq!(
+		(out["description"].as_str(), out["engine"]["params_hash"].as_str(), out["engine"]["version"].as_str()),
+		(Some("bright"), Some("0123abcd"), Some("v2"))
 	);
-	assert_eq!(board.presets[0].voice, "va");
-	assert!(board.presets[0].fx.is_empty());
-	// refused with the reason
-	assert_eq!(parse_preset_file(r#"{"name":"x"}"#).errors, ["preset: not an awva-preset/1 preset"]);
-	assert_eq!(parse_preset_file(r#"{"format":"awva-preset/1","engine":{"id":"va"},"title":"t"}"#).errors, ["t: no params"]);
-	assert!(parse_preset_file("nope").presets.is_empty());
+	assert_eq!((out["tags"][0].as_str(), out["heroes"][0].as_str()), (Some("lead"), Some("gain")));
+	// refused with the reason: not a preset, a list of them (awva reads one a file), over awva's limits
+	assert_eq!(parse_preset_file(r#"{"name":"x"}"#).err().unwrap(), "not an awva-preset/1 preset");
+	assert_eq!(parse_preset_file(r#"{"format":"awva-preset/1","engine":{"id":"va"},"title":"t"}"#).err().unwrap(), "t: no params");
+	assert!(parse_preset_file("nope").is_err());
+	assert!(parse_preset_file(&format!("[{text}]")).is_err());
+	let long = "x".repeat(PRESET_MAX_TITLE + 1);
+	assert!(make_preset(&long, "va:pad", &state).unwrap_err().contains("title"));
+	assert!(make_preset(&"x".repeat(PRESET_MAX_TITLE), "va:pad", &state).is_ok());
+	assert_eq!(make_preset("t", ":pad", &state).unwrap_err(), "no engine");
+	let mut many = state.clone();
+	many.insert(
+		Target::Voice,
+		(0..=PRESET_MAX_PARAMS as u8).map(|i| Param::new(i, &format!("p{i}"), "g", 0.0, 1.0, 0.5, Kind::Continuous)).collect(),
+	);
+	assert!(make_preset("t", "va:pad", &many).unwrap_err().contains("more than"));
+	let mut long_name = state.clone();
+	long_name.insert(Target::Voice, vec![Param::new(0, &"n".repeat(PRESET_MAX_NAME + 1), "g", 0.0, 1.0, 0.5, Kind::Continuous)]);
+	assert!(make_preset("t", "va:pad", &long_name).is_err());
+	let over = format!(r#"{{"format":"awva-preset/1","engine":{{"id":"va"}},"title":"{long}","params":{{"gain":0.5}}}}"#);
+	assert!(parse_preset_file(&over).is_err(), "a file over awva's limits is refused on import");
 	assert_eq!(format_value(0.0, 80.0, Kind::Continuous, 46.0), "46.0");
 	assert_eq!(format_value(-1.0, 1.0, Kind::Continuous, -0.0001), "0.00");
 }

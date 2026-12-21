@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use live_core::harmony::{MusicKey, make_key, scale_def};
 use live_core::live_state::LiveState;
-use live_core::params::{Preset, Random, parse_preset_file};
+use live_core::params::{Preset, Random};
 use serde_json::Value;
 use striso_audio::{AudioBackend, AudioPrefs, AudioRoute, MidiBackend, MidiInputs, MidiInputsOptions, ThroughPc, ThroughPcOptions};
 use striso_proto::board_state::{BoardState, HeroKnobs, SettingsLayout};
@@ -633,8 +633,8 @@ impl AppController {
 		st.settings_on = self.store.get_bool("settingsOverlay").unwrap_or(false);
 		st.tab = self.store.get_str("tab").and_then(|t| AppTab::from_name(&t)).unwrap_or(AppTab::Play);
 		st.morph_open = self.store.get_bool("morphOpen").unwrap_or(false);
-		if let Some(ps @ Value::Array(_)) = self.store.raw("presets") {
-			st.presets = parse_preset_file(&ps.to_string()).presets;
+		if let Some(Value::Array(ps)) = self.store.raw("presets") {
+			st.presets = ps.iter().filter_map(|p| Preset::from_json(p).ok()).collect();
 		}
 		if let Some(Value::Object(ms)) = self.store.raw("morph") {
 			st.morph_store = ms;

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use live_core::harmony::{spell_tonic, tpc_name};
-use live_core::params::{SOUND_TARGETS, Snapshot, make_preset, morph_values, presets_json, snapshot};
+use live_core::params::{SOUND_TARGETS, Snapshot, make_preset, morph_values, parse_preset_file, preset_file_name, snapshot};
 use live_core::touch::{Measured, Suggestion, median, suggest_factors};
 use live_core::tuning_text::{QtLabel, quarter_tone_label};
 use serde_json::json;
@@ -192,7 +192,14 @@ impl AppController {
 			let t = chrono::Local::now();
 			name = format!("{} {}", voice.split(':').next_back().unwrap_or(""), t.format("%H:%M"));
 		}
-		let p = make_preset(&name, &voice, &self.sound_state());
+		let p = match make_preset(&name, &voice, &self.sound_state()) {
+			Ok(p) => p,
+			Err(e) => {
+				self.toast(&format!("Not saved: {e}"), "warn");
+				return;
+			}
+		};
+		let name = p.name.clone();
 		let replaced = {
 			let mut st = self.st_mut();
 			match st.presets.iter().position(|q| q.name == name) {
@@ -273,6 +280,11 @@ impl AppController {
 		if name.is_empty() || name == p.name {
 			return;
 		}
+		let renamed = Preset { name: name.to_string(), ..p.clone() };
+		if let Err(e) = renamed.check() {
+			self.toast(&format!("Not renamed: {e}"), "warn");
+			return;
+		}
 		{
 			let mut st = self.st_mut();
 			if !st.presets.iter().any(|q| q == p) {
@@ -280,7 +292,7 @@ impl AppController {
 			}
 			st.presets.retain(|q| q.name != name || q == p);
 			if let Some(k) = st.presets.iter().position(|q| q == p) {
-				st.presets[k] = Preset { name: name.to_string(), ..p.clone() };
+				st.presets[k] = renamed;
 			}
 			if st.last_sound.as_deref() == Some(p.name.as_str()) {
 				st.last_sound = Some(name.to_string());
@@ -291,7 +303,7 @@ impl AppController {
 	}
 
 	pub fn export_preset(&self, p: &Preset) -> String {
-		presets_json(std::slice::from_ref(p))
+		p.to_file()
 	}
 
 	pub fn delete_preset(&self, p: &Preset) {
@@ -300,15 +312,35 @@ impl AppController {
 		self.toast(&format!("Deleted \"{}\"", p.name), "");
 	}
 
-	pub fn export_presets(&self) -> String {
-		presets_json(&self.st().presets)
+	/// Every saved sound as its own file (awva reads one preset a file): its file name, its text.
+	/// Two that would have the same name are told apart (" 2", " 3", ...).
+	pub fn export_presets(&self) -> Vec<(String, String)> {
+		let mut out: Vec<(String, String)> = Vec::new();
+		for p in &self.st().presets {
+			let base = preset_file_name(p);
+			let stem = base.trim_end_matches(".json").to_string();
+			let name = (1..)
+				.map(|n| if n == 1 { base.clone() } else { format!("{stem} {n}.json") })
+				.find(|n| !out.iter().any(|(m, _)| m.eq_ignore_ascii_case(n)))
+				.expect("a free name");
+			out.push((name, p.to_file()));
+		}
+		out
 	}
 
-	pub fn import_presets(&self, text: &str) {
-		let r = parse_preset_file(text);
+	/// Preset files (one preset each) into the saved sounds; one of the same title is replaced.
+	pub fn import_presets(&self, texts: &[String]) {
+		let mut r = (Vec::new(), Vec::new());
+		for t in texts {
+			match parse_preset_file(t) {
+				Ok(p) => r.0.push(p),
+				Err(e) => r.1.push(e),
+			}
+		}
+		let (presets, errors) = r;
 		{
 			let mut st = self.st_mut();
-			for p in &r.presets {
+			for p in &presets {
 				match st.presets.iter().position(|q| q.name == p.name) {
 					Some(k) => st.presets[k] = p.clone(),
 					None => st.presets.push(p.clone()),
@@ -316,9 +348,9 @@ impl AppController {
 			}
 		}
 		self.save_presets();
-		let n = r.presets.len();
-		if let Some(first) = r.errors.first() {
-			self.toast(&format!("Imported {n}, skipped {}: {first}", r.errors.len()), "warn");
+		let n = presets.len();
+		if let Some(first) = errors.first() {
+			self.toast(&format!("Imported {n}, skipped {}: {first}", errors.len()), "warn");
 		} else {
 			self.toast(&format!("Imported {n} sound{}", if n == 1 { "" } else { "s" }), "");
 		}

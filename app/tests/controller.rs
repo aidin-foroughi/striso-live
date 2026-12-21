@@ -297,11 +297,11 @@ fn presets_save_recall_onto_another_voice_export_and_import() {
 	r.ctl.save_current("Velvet");
 	assert_eq!(r.ctl.st().presets.len(), 1);
 	assert_eq!(r.ctl.st().presets[0].name, "Velvet");
-	let json = r.ctl.export_presets();
+	let files: Vec<String> = r.ctl.export_presets().into_iter().map(|(_, t)| t).collect();
 	let only = r.ctl.st().presets[0].clone();
 	r.ctl.delete_preset(&only);
 	assert!(r.ctl.st().presets.is_empty());
-	r.ctl.import_presets(&json);
+	r.ctl.import_presets(&files);
 	assert_eq!(r.ctl.st().presets[0].voice, r.ctl.st().voice_name);
 	// to another voice and back by recalling the sound
 	let other = r.ctl.st().voices.iter().find(|v| v.engine == "modal").cloned().unwrap();
