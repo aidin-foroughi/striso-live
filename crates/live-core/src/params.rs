@@ -1,6 +1,6 @@
-//! Parameter model helpers: undo history, morph interpolation, mutation, user presets (JSON) and the
-//! C export. Parameters are matched by name, so presets and morph snapshots survive firmware changes
-//! that reorder or add parameters.
+//! Parameter model helpers: undo history, morph interpolation, mutation, user presets
+//! (awva-preset/1). Parameters are matched by name, so presets and morph snapshots survive firmware
+//! changes that reorder or add parameters.
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -308,114 +308,93 @@ impl History {
 }
 
 // ---------------------------------------------------------------------------------------------
-// user presets
+// user presets ("My sounds"): awva-preset/1, the one preset format of awva and the board
 
-pub const PRESET_FORMAT: &str = "striso-live-preset";
-pub const COLLECTION_FORMAT: &str = "striso-live-presets";
+/// The format of a sound kept on this computer: awva's (awva/preset.h), as the board's presets.
+pub const PRESET_FORMAT: &str = "awva-preset/1";
 
+/// A parameter of a sound, by name (a preset survives firmware changes that reorder or add
+/// parameters).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PresetParam {
-	pub index: u8,
 	pub name: String,
-	pub group: String,
 	pub value: f64,
-	pub min: f64,
-	pub max: f64,
-	pub kind: Kind,
 }
 
-impl PresetParam {
-	pub fn to_json(&self) -> Value {
-		json!({"index": self.index, "name": self.name, "group": self.group, "value": self.value, "min": self.min, "max": self.max, "kind": self.kind.code()})
-	}
-
-	/// None when the entry has no name or value.
-	pub fn from_json(j: &Value) -> Option<Self> {
-		Some(Self {
-			index: j.get("index").and_then(Value::as_u64).and_then(|x| u8::try_from(x).ok()).unwrap_or(0),
-			name: j.get("name")?.as_str()?.to_string(),
-			group: j.get("group").and_then(Value::as_str).unwrap_or("").to_string(),
-			value: j.get("value")?.as_f64()?,
-			min: j.get("min").and_then(Value::as_f64).unwrap_or(0.0),
-			max: j.get("max").and_then(Value::as_f64).unwrap_or(1.0),
-			kind: j.get("kind").and_then(Value::as_f64).and_then(|x| Kind::from_code(x as i32)).unwrap_or(Kind::Continuous),
-		})
-	}
-}
-
-/// A sound the user keeps on this computer ("My sounds").
+/// A sound the user keeps on this computer ("My sounds"): an awva-preset/1 file (the engine's id,
+/// the title, the engine's parameters by name) with two keys of Striso Live's own, which other
+/// readers skip: "fx", the board's effects by name, and "voice", the voice it was made from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
 	pub name: String,
 	pub voice: String,
 	pub engine: String,
-	pub created: String,
 	pub params: Vec<PresetParam>,
 	pub fx: Vec<PresetParam>,
 }
 
 impl Preset {
 	pub fn to_json(&self) -> Value {
+		// the board's values are float32: written with the fewest digits that read back as the same
+		// float32 (as awva's writer does)
+		let f32_digits = |v: f64| (v as f32).to_string().parse::<f64>().unwrap_or(0.0);
+		let by_name = |l: &[PresetParam]| Value::Object(l.iter().map(|p| (p.name.clone(), json!(f32_digits(p.value)))).collect());
 		json!({
 			"format": PRESET_FORMAT,
-			"version": 1,
-			"name": self.name,
+			"engine": {"id": self.engine},
+			"title": self.name,
+			"params": by_name(&self.params),
+			"fx": by_name(&self.fx),
 			"voice": self.voice,
-			"engine": self.engine,
-			"created": self.created,
-			"params": self.params.iter().map(PresetParam::to_json).collect::<Vec<_>>(),
-			"fx": self.fx.iter().map(PresetParam::to_json).collect::<Vec<_>>(),
+		})
+	}
+
+	/// The preset of an awva-preset/1 object, or what is wrong with it.
+	pub fn from_json(p: &Value) -> Result<Self, String> {
+		let Some(m) = p.as_object() else { return Err("not an object".into()) };
+		if m.get("format").and_then(Value::as_str) != Some(PRESET_FORMAT) {
+			return Err(format!("not an {PRESET_FORMAT} preset"));
+		}
+		let engine = m.get("engine").and_then(|e| e.get("id")).and_then(Value::as_str).unwrap_or("");
+		if engine.is_empty() {
+			return Err("no engine".into());
+		}
+		let name = m.get("title").and_then(Value::as_str).unwrap_or("").trim();
+		if name.is_empty() {
+			return Err("no title".into());
+		}
+		let by_name = |key: &str, required: bool| -> Result<Vec<PresetParam>, String> {
+			let Some(v) = m.get(key) else { return if required { Err(format!("no {key}")) } else { Ok(Vec::new()) } };
+			let Some(o) = v.as_object() else { return Err(format!("{key} is not an object")) };
+			o.iter()
+				.map(|(k, v)| match v.as_f64().filter(|x| x.is_finite()) {
+					Some(value) => Ok(PresetParam { name: k.clone(), value }),
+					None => Err(format!("{key}: {k} is not a number")),
+				})
+				.collect()
+		};
+		Ok(Self {
+			name: name.to_string(),
+			voice: m.get("voice").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(engine).to_string(),
+			engine: engine.to_string(),
+			params: by_name("params", true)?,
+			fx: by_name("fx", false)?,
 		})
 	}
 }
 
-/// The sound now as a preset; `now`: its creation time (None: now).
-pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<Target, Vec<Param>>, now: Option<SystemTime>) -> Preset {
+/// The sound now as a preset.
+pub fn make_preset(name: &str, voice_name: &str, state: &BTreeMap<Target, Vec<Param>>) -> Preset {
 	let strip = |t: Target| -> Vec<PresetParam> {
-		state.get(&t).map_or(Vec::new(), |l| {
-			l.iter()
-				.map(|p| PresetParam {
-					index: p.index,
-					name: p.name.clone(),
-					group: p.group.clone(),
-					value: p.value,
-					min: p.min,
-					max: p.max,
-					kind: p.kind,
-				})
-				.collect()
-		})
+		state.get(&t).map_or(Vec::new(), |l| l.iter().map(|p| PresetParam { name: p.name.clone(), value: p.value }).collect())
 	};
 	Preset {
 		name: name.into(),
 		voice: voice_name.into(),
 		engine: voice_name.split(':').next().unwrap_or("").to_string(),
-		created: chrono::DateTime::<chrono::Utc>::from(now.unwrap_or_else(SystemTime::now))
-			.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
 		params: strip(Target::Voice),
 		fx: strip(Target::Fx),
 	}
-}
-
-/// What is wrong with a preset's JSON, or None.
-pub fn validate_preset(p: &Value) -> Option<String> {
-	let Some(m) = p.as_object() else { return Some("not an object".into()) };
-	if m.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
-		return Some("missing name".into());
-	}
-	if m.get("voice").and_then(Value::as_str).is_none_or(str::is_empty) {
-		return Some("missing voice".into());
-	}
-	for key in ["params", "fx"] {
-		let Some(l) = m.get(key).and_then(Value::as_array) else { return Some(format!("missing {key}")) };
-		for q in l {
-			let ok = q.get("name").is_some_and(Value::is_string) && q.get("value").and_then(Value::as_f64).is_some_and(f64::is_finite);
-			if !ok {
-				return Some(format!("bad entry in {key}"));
-			}
-		}
-	}
-	None
 }
 
 /// The valid presets of a file, and the errors.
@@ -425,114 +404,36 @@ pub struct ParsedPresets {
 	pub errors: Vec<String>,
 }
 
-/// One preset or a collection; returns the valid presets and the errors.
+/// One preset, or a list of them (an export of several); the valid presets and the errors.
 pub fn parse_preset_file(text: &str) -> ParsedPresets {
 	let data: Value = match serde_json::from_str(text) {
 		Ok(d) => d,
 		Err(e) => return ParsedPresets { presets: Vec::new(), errors: vec![format!("not JSON: {e}")] },
 	};
-	let list: Vec<Value> = match &data {
-		Value::Array(a) => a.clone(),
-		Value::Object(m) if m.get("format").and_then(Value::as_str) == Some(COLLECTION_FORMAT) => {
-			m.get("presets").and_then(Value::as_array).cloned().unwrap_or_default()
-		}
-		_ => vec![data.clone()],
+	let list = match data {
+		Value::Array(a) => a,
+		one => vec![one],
 	};
 	let mut out = ParsedPresets::default();
 	for p in &list {
-		if let Some(err) = validate_preset(p) {
-			let name = p.as_object().map_or("preset".to_string(), |m| match m.get("name") {
-				Some(Value::String(s)) => s.clone(),
-				Some(Value::Null) | None => "preset".into(),
-				Some(v) => v.to_string(),
-			});
-			out.errors.push(format!("{name}: {err}"));
-			continue;
+		match Preset::from_json(p) {
+			Ok(pr) => out.presets.push(pr),
+			Err(e) => {
+				let name = p.get("title").and_then(Value::as_str).unwrap_or("preset");
+				out.errors.push(format!("{name}: {e}"));
+			}
 		}
-		let voice = p["voice"].as_str().unwrap_or_default().to_string();
-		let list = |k: &str| p[k].as_array().map_or(Vec::new(), |l| l.iter().filter_map(PresetParam::from_json).collect());
-		out.presets.push(Preset {
-			name: p["name"].as_str().unwrap_or_default().to_string(),
-			engine: p
-				.get("engine")
-				.and_then(Value::as_str)
-				.map_or_else(|| voice.split(':').next().unwrap_or("").to_string(), str::to_string),
-			created: p.get("created").and_then(Value::as_str).unwrap_or("").to_string(),
-			params: list("params"),
-			fx: list("fx"),
-			voice,
-		});
 	}
 	out
 }
 
-pub fn collection_json(presets: &[Preset]) -> String {
-	let v = json!({
-		"format": COLLECTION_FORMAT,
-		"version": 1,
-		"exported": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-		"presets": presets.iter().map(Preset::to_json).collect::<Vec<_>>(),
-	});
-	serde_json::to_string_pretty(&v).unwrap_or_default()
-}
-
-// ---------------------------------------------------------------------------------------------
-// C export: arrays in EngineParams index order, one value per line with its name
-
-/// The shortest decimal that reads back as the same float32 (Rust's float formatting), with a C
-/// float suffix: `0.1f`, `46.0f`, `1e-7f`.
-pub fn c_float(x: f64) -> String {
-	let v = x as f32;
-	if v.is_finite() { format!("{v:?}f") } else { "0.0f".into() }
-}
-
-static NON_IDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^a-z0-9]+").expect("a valid regex"));
-static EDGE_UNDERSCORES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_+|_+$").expect("a valid regex"));
-
-pub fn c_ident(name: &str) -> String {
-	let lower = name.to_lowercase();
-	let id = NON_IDENT.replace_all(&lower, "_");
-	let mut id = EDGE_UNDERSCORES.replace_all(&id, "").into_owned();
-	if id.starts_with(|c: char| c.is_ascii_digit()) {
-		id = format!("p_{id}");
-	}
-	if id.is_empty() { "preset".into() } else { id }
-}
-
-pub fn preset_to_c(preset: &Preset) -> String {
-	let id = c_ident(&preset.name);
-	let engine = &preset.engine;
-	let date = if preset.created.len() >= 10 { &preset.created[..10] } else { "" };
-	let mut lines = vec![
-		format!("// Striso Live preset \"{}\" for {engine} (made from {}), {date}", preset.name.replace('"', "'"), preset.voice)
-			.trim_end()
-			.to_string(),
-		format!("// Values in strisy::EngineParams<{engine}::Engine> index order; apply each with"),
-		"//   *strisy::EngineParams<E>::ptr(e, i) = v; strisy::EngineParams<E>::changed(e, i);".to_string(),
-	];
-	let mut block = |list: &[PresetParam], arr: String, label: &str| {
-		let mut sorted = list.to_vec();
-		sorted.sort_by_key(|p| p.index);
-		if sorted.is_empty() {
-			lines.push(format!("// (no {label} parameters)"));
-			return;
-		}
-		let w = sorted.iter().map(|p| c_float(p.value).chars().count()).chain([4]).max().unwrap_or(4) + 1;
-		lines.push(format!("static const float {arr}[{}] = {{", sorted.len()));
-		let mut group: Option<&str> = None;
-		for p in &sorted {
-			if group != Some(p.group.as_str()) {
-				group = Some(p.group.as_str());
-				lines.push(format!("\t// {}", p.group));
-			}
-			let v = format!("{},", c_float(p.value));
-			lines.push(format!("\t{v:<width$}// {:>2} {}", p.index, p.name, width = w + 1));
-		}
-		lines.push("};".into());
+/// One preset as its file; several as a list of them.
+pub fn presets_json(presets: &[Preset]) -> String {
+	let v = match presets {
+		[one] => one.to_json(),
+		all => Value::Array(all.iter().map(Preset::to_json).collect()),
 	};
-	block(&preset.params, format!("preset_{id}_{}", c_ident(engine)), "voice");
-	block(&preset.fx, format!("preset_{id}_fx"), "effects");
-	format!("{}\n", lines.join("\n"))
+	serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------------------------

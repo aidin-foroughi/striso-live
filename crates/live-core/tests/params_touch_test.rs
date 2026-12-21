@@ -108,27 +108,37 @@ fn params_history_coalesces_a_gesture_and_undoes_redoes_it() {
 }
 
 #[test]
-fn params_presets_round_trip_through_json_and_export_to_c() {
+fn my_sounds_are_awva_presets_and_round_trip() {
 	let mut state = BTreeMap::new();
 	state.insert(Target::Voice, P());
 	state.insert(Target::Fx, vec![Param::new(0, "rv_mix", "reverb", 0.0, 1.0, to_float32(0.22), Kind::Continuous)]);
-	let pr = make_preset("Velvet pad #2", "va:pad", &state, None);
-	let back = parse_preset_file(&collection_json(std::slice::from_ref(&pr)));
-	assert!(back.errors.is_empty());
-	assert_eq!(
-		back.presets[0].params.iter().map(PresetParam::to_json).collect::<Vec<_>>(),
-		pr.params.iter().map(PresetParam::to_json).collect::<Vec<_>>()
+	let pr = make_preset("Velvet pad #2", "va:pad", &state);
+	let text = presets_json(std::slice::from_ref(&pr));
+	let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+	assert_eq!(v["format"], "awva-preset/1");
+	assert_eq!(v["engine"]["id"], "va");
+	assert_eq!(v["title"], "Velvet pad #2");
+	assert_eq!(v["fx"]["rv_mix"].to_string(), "0.22", "a float32 written with the fewest digits");
+	let back = parse_preset_file(&text);
+	assert!(back.errors.is_empty(), "{:?}", back.errors);
+	assert_eq!(back.presets[0].name, pr.name);
+	assert_eq!(back.presets[0].voice, "va:pad");
+	let f32s = |l: &[PresetParam]| l.iter().map(|p| (p.name.clone(), p.value as f32)).collect::<Vec<_>>();
+	assert_eq!(f32s(&back.presets[0].params), f32s(&pr.params));
+	assert_eq!(f32s(&back.presets[0].fx), f32s(&pr.fx));
+	// several: a list of them
+	let two = parse_preset_file(&presets_json(&[pr.clone(), pr.clone()]));
+	assert_eq!((two.presets.len(), two.errors.len()), (2, 0));
+	// a board's preset file reads as one (its own keys skipped; no fx, the engine's voice)
+	let board = parse_preset_file(
+		r#"{"format":"awva-preset/1","engine":{"id":"va","version":"v2","params_hash":"0123abcd"},"title":"Lead","heroes":["gain"],"params":{"gain":0.5}}"#,
 	);
-	assert_eq!(parse_preset_file(r#"{"name":"x"}"#).errors.len(), 1);
+	assert_eq!(board.presets[0].voice, "va");
+	assert!(board.presets[0].fx.is_empty());
+	// refused with the reason
+	assert_eq!(parse_preset_file(r#"{"name":"x"}"#).errors, ["preset: not an awva-preset/1 preset"]);
+	assert_eq!(parse_preset_file(r#"{"format":"awva-preset/1","engine":{"id":"va"},"title":"t"}"#).errors, ["t: no params"]);
 	assert!(parse_preset_file("nope").presets.is_empty());
-	let c = preset_to_c(&pr);
-	assert!(c.contains("static const float preset_velvet_pad_2_va[3] = {"));
-	assert!(regex::Regex::new(r"\t1\.0f, +//  0 gain").unwrap().is_match(&c));
-	assert!(regex::Regex::new(r"\t0\.22f, +//  0 rv_mix").unwrap().is_match(&c));
-	assert_eq!(c_float(to_float32(0.1)), "0.1f");
-	assert_eq!(c_float(46.0), "46.0f");
-	assert_eq!(c_float(1e-7), "1e-7f");
-	assert_eq!(c_ident("9 lives!"), "p_9_lives");
 	assert_eq!(format_value(0.0, 80.0, Kind::Continuous, 46.0), "46.0");
 	assert_eq!(format_value(-1.0, 1.0, Kind::Continuous, -0.0001), "0.00");
 }

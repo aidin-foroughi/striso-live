@@ -1,5 +1,5 @@
 //! Sound (DESIGN.md 3): the top row (the name, undo and redo, Reset, Mutate and its menu, A/B, Save
-//! sound, more), the voice parameters in groups, the effects column with each effect's switch in its
+//! sound), the voice parameters in groups, the effects column with each effect's switch in its
 //! label row, My sounds, and the morph tool at the bottom. Below 1200 px everything stacks.
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,20 +7,18 @@ use std::time::Duration;
 use crate::params_model::MutateScope;
 use gpui::prelude::*;
 use gpui::{
-	AnyElement, ClipboardItem, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div,
-	point, px,
+	AnyElement, Context, ElementId, MouseButton, MouseDownEvent, PathPromptOptions, Task, Window, anchored, deferred, div, point, px,
 };
-use live_core::params::{Preset, preset_to_c};
+use live_core::params::Preset;
 use striso_proto::protocol::{Kind, Param, Target};
 
-use super::chrome::Dialog;
-use super::controls::{BtnKind, MenuItem, empty_note, micro, shadow};
+use super::controls::{BtnKind, empty_note, micro, shadow};
 use super::icons::Icon;
 use super::knobs::{KnobDrag, pretty_name};
 use super::play_tab::ListRow;
 use super::{Act, Drag, DragMove, Screen, act};
 use crate::controller::engine_info;
-use crate::theme::{self, c, mono, text};
+use crate::theme::{self, c, text};
 
 /// Sound's own state.
 #[derive(Default)]
@@ -165,7 +163,6 @@ impl Screen {
 			window,
 			cx,
 		);
-		let more = self.more_menu(window, cx);
 		div()
 			.h(px(theme::HEADER))
 			.flex_none()
@@ -184,8 +181,6 @@ impl Screen {
 			.child(ab)
 			.child(div().w(px(theme::S)))
 			.child(save)
-			.child(div().w(px(theme::S)))
-			.child(more)
 			.into_any_element()
 	}
 
@@ -297,62 +292,6 @@ impl Screen {
 			}),
 		)
 		.into_any_element()
-	}
-
-	fn more_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-		const ID: &str = "sound-more";
-		let ok = self.ctl.has_sound() && !self.ctl.st().voice_name.is_empty();
-		let open = self.menu.as_deref() == Some(ID);
-		let mut b = self.icon_btn(ID, Icon::More, "More", false, act(|s, _, _| s.toggle_menu(&ID.into())), window, cx).relative();
-		if open {
-			let items = vec![MenuItem::item(
-				"Copy as C",
-				ok.then(|| -> Act {
-					Rc::new(|s, _, cx| {
-						let p = s.ctl.current_as_preset();
-						s.show_code(&p, cx);
-					})
-				}),
-			)];
-			b = b.child(self.popover_menu(items, 160.0, window, cx));
-		}
-		b.into_any_element()
-	}
-
-	/// The sound as C (preset_to_c): copied to the clipboard and shown.
-	pub fn show_code(&mut self, p: &Preset, cx: &mut Context<Self>) {
-		let code = preset_to_c(p);
-		cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-		self.ctl.toast("Copied to the clipboard", "");
-		let shown = code.clone();
-		self.open_dialog(Dialog {
-			id: "dlg-code".into(),
-			title: format!("C code for \"{}\"", p.name),
-			body: Rc::new(move |_, _, _| {
-				div()
-					.id("code")
-					.h(px(360.0))
-					.overflow_y_scroll()
-					.p(px(theme::M))
-					.rounded(px(theme::RADIUS_SMALL))
-					.bg(c(theme::BG0))
-					.child(mono(div(), 12.0, theme::TEXT1).child(shown.clone()))
-					.into_any_element()
-			}),
-			actions: vec![
-				(
-					"Copy".into(),
-					false,
-					Some(Rc::new(move |s: &mut Screen, _: &mut Window, cx: &mut Context<Screen>| {
-						cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-						s.ctl.toast("Copied to the clipboard", "");
-					})),
-				),
-				("Done".into(), true, Some(Rc::new(|s: &mut Screen, _: &mut Window, _: &mut Context<Screen>| s.close_dialog()))),
-			],
-			width: 760.0,
-			on_close: None,
-		});
 	}
 
 	/// Parameters in groups, in the firmware's order (the order each group first appears).

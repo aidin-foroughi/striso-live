@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use live_core::harmony::{spell_tonic, tpc_name};
-use live_core::params::{SOUND_TARGETS, Snapshot, collection_json, make_preset, morph_values, snapshot};
+use live_core::params::{SOUND_TARGETS, Snapshot, make_preset, morph_values, presets_json, snapshot};
 use live_core::touch::{Measured, Suggestion, median, suggest_factors};
 use live_core::tuning_text::{QtLabel, quarter_tone_label};
 use serde_json::json;
@@ -192,7 +192,7 @@ impl AppController {
 			let t = chrono::Local::now();
 			name = format!("{} {}", voice.split(':').next_back().unwrap_or(""), t.format("%H:%M"));
 		}
-		let p = make_preset(&name, &voice, &self.sound_state(), None);
+		let p = make_preset(&name, &voice, &self.sound_state());
 		let replaced = {
 			let mut st = self.st_mut();
 			match st.presets.iter().position(|q| q.name == name) {
@@ -291,7 +291,7 @@ impl AppController {
 	}
 
 	pub fn export_preset(&self, p: &Preset) -> String {
-		collection_json(std::slice::from_ref(p))
+		presets_json(std::slice::from_ref(p))
 	}
 
 	pub fn delete_preset(&self, p: &Preset) {
@@ -301,7 +301,7 @@ impl AppController {
 	}
 
 	pub fn export_presets(&self) -> String {
-		collection_json(&self.st().presets)
+		presets_json(&self.st().presets)
 	}
 
 	pub fn import_presets(&self, text: &str) {
@@ -322,14 +322,6 @@ impl AppController {
 		} else {
 			self.toast(&format!("Imported {n} sound{}", if n == 1 { "" } else { "s" }), "");
 		}
-	}
-
-	pub fn current_as_preset(&self) -> Preset {
-		let (name, voice) = {
-			let st = self.st();
-			(st.last_sound.clone().unwrap_or_else(|| st.voice_name.split(':').next_back().unwrap_or("").to_string()), st.voice_name.clone())
-		};
-		make_preset(&name, &voice, &self.sound_state(), None)
 	}
 
 	// key, scale highlighting and harmony ---------------------------------------------------------

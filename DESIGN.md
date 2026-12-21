@@ -186,7 +186,7 @@ parameters (Sound), motion (Setup), stats and diagnostics (console), Refresh (en
 
 ```
 ┌ header ────────────────────────────────────────────────────────────────────────────────────┐
-│ viola · bowed          ↶ ↷   Reset   Mutate ▾   A/B   [Save sound]                ⋯        │
+│ viola · bowed          ↶ ↷   Reset   Mutate ▾   A/B   [Save sound]                         │
 │                                                                                            │
 │ LEVEL      BOW                                       STRING        │ CHORUS  ⬭ on            │
 │ ◔ level    ◔ bow force ◔ bow speed ◔ bow pos ◔ rosin ◔ damping ◔ inharm │ ◔ rate ◔ depth ◔ mix  │
@@ -203,7 +203,7 @@ parameters (Sound), motion (Setup), stats and diagnostics (console), Refresh (en
 
 Top row (48 px): sound name + engine colour; undo / redo icon ghosts; Reset (ghost, enabled when
 any value ≠ loadValue); Mutate (secondary) with a `▾` popover for scope and amount; A/B (see 6);
-Save sound (primary when edited) opens a name field inline in My sounds; `⋯` holds Copy as C.
+Save sound (primary when edited) opens a name field inline in My sounds.
 
 Voice parameters: groups in firmware order, each a micro label then 44 px knobs in a flowing row
 (8 px gaps, 24 px between groups), no boxes; on/off parameters are inline toggles. Effects: a
@@ -447,6 +447,5 @@ themes.
 - Merge the Probe line into the board toolbar's right end (hover readout).
 - Merge BannerBar into the toast system as the persistent strip.
 - Merge Motion into Setup; remove it from the Play board area.
-- Move "Copy as C" into the Sound `⋯` menu.
 - Keep the serif roman numerals, the undo model, the key-EQ drawing logic and the static/dynamic
   board layers; restyle only.
