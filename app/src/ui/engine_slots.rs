@@ -1,5 +1,5 @@
-//! The engine slots of the board that plays, the Striso's or Virtual's (research/
-//! board_engine_modules.md 4.3): what its firmware lists in each slot (Stco), the engine library's
+//! The engine slots of the board that plays, the Striso's or Virtual's (the firmware's
+//! doc/engines.md, "Engine modules"): what its firmware lists in each slot (Stco), the engine library's
 //! packages to put on it (Stci, with the firmware's progress), an erase per slot (Stcz) and Add an
 //! engine… for a package from elsewhere. Everything shown is what the firmware said.
 use std::rc::Rc;

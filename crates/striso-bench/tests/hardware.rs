@@ -1,4 +1,4 @@
-//! The hardware suite (tools/hwtest.ps1, tools/hwtest.sh run it after the bench): ignored by
+//! The hardware suite (tool/hwtest.ps1, tool/hwtest.sh run it after the bench): ignored by
 //! default (`cargo test -p striso-bench --test hardware -- --ignored`), and each test also skips
 //! itself unless a Striso is on USB. Each test reads the bench's report: the one in
 //! STRISO_BENCH_REPORT (the suite's own run), else it runs the bench command itself. They close a

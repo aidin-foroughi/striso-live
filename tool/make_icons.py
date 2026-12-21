@@ -1,4 +1,4 @@
-"""Draw the Striso Live mark (four keys on the ink plate, as in the web app's favicon) and write
+"""Draw the Striso Live mark (four keys on the ink plate) and write
 the app's icons: assets/icon/StrisoLive.ico (Windows: the executable's resource, app/build.rs) and
 assets/icon/StrisoLive.png (1024 px; macOS: tool/package.sh makes the .icns from it). Needs Pillow. Run from the repository root:
 

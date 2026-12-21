@@ -43,8 +43,7 @@ use std::borrow::Cow;
 
 use gpui::{App, Bounds, Point, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, point, px, size};
 
-/// the window's size at the start and its least (DESIGN.md; the Flutter runner's 1480 x 960, and
-/// Sizes.minWidth / minHeight)
+/// the window's size at the start (DESIGN.md) and its least
 pub const WINDOW_SIZE: (f32, f32) = (1480.0, 960.0);
 pub const WINDOW_MIN: (f32, f32) = (theme::MIN_WIDTH, theme::MIN_HEIGHT);
 

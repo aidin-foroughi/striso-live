@@ -242,7 +242,7 @@ title, sentence and buttons. The same object renders both. The status line shows
 | problem | title | sentence | actions |
 |---|---|---|---|
 | no Striso (you clicked Striso) | No Striso on USB | Plug it in and switch it on; it connects by itself. | Play Virtual… |
-| busy (after 30 s of quiet retries, or a direct click) | Your Striso is busy | Another program holds it: the striso tool, the web app, a flash tool. Close it, then connect. | Connect Striso · Play Virtual… |
+| busy (after 30 s of quiet retries, or a direct click) | Your Striso is busy | Another program holds it: the striso tool, a flash tool. Close it, then connect. | Connect Striso · Play Virtual… |
 | no driver (Windows) | No driver for the Striso | Interface 2 needs the WinUSB driver. Zadig sets it: Options › List all devices, Striso (Interface 2), WinUSB. | Connect Striso |
 | Striso too old | This Striso needs a firmware update | Striso Live needs the current firmware; this Striso runs v2.2.3-…. Flash the latest release, then plug it in again. | Copy version · Play Virtual… |
 | USB off (`--no-usb`) | USB is off in this run | The app was started with --no-usb. | Play Virtual… |
@@ -300,7 +300,7 @@ and how the firmware folder is opened (`open`, `explorer`).
 ## 10. Engines in the board's slots
 
 An awva engine reaches a board, Virtual or the Striso, in one way: as a package
-(`<id>-<slug>.awvapkg`, research/package_format.md) put into one of the board's engine slots
+(`<id>-<slug>.awvapkg`, awva's docs/packages.md) put into one of the board's engine slots
 over the console. The firmware checks it, keeps it in flash (Virtual: its module store file,
 `<app data>/virtual/module_store.bin`), and lists its voices after the built-in engines from the
 next start. strisy is the one engine built in; the rest come installed: a board leaves the

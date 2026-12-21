@@ -37,8 +37,8 @@ keep="/build /target"
 ci_changed() { # <job> <base>: the commit changes what the job builds, checks or runs since <base>
   # (the tests read README.md, CHANGELOG.md and ci/release.sh too)
   case "$1" in
-  app-*) ci_diff "$2" . ':!docs' ':!tools' ':!ci/virtual.sh' ':!.github/workflows/virtual-board.yml' ;;
-  virtual-*) ci_diff "$2" . ':!docs' ':!tools' ':!ci/linux.Dockerfile' ':!.github/workflows/striso-live.yml' ;;
+  app-*) ci_diff "$2" . ':!docs' ':!tool/hwtest.*' ':!ci/virtual.sh' ':!.github/workflows/virtual-board.yml' ;;
+  virtual-*) ci_diff "$2" . ':!docs' ':!tool/hwtest.*' ':!ci/linux.Dockerfile' ':!.github/workflows/striso-live.yml' ;;
   *) return 1 ;; # (release-*: by name)
   esac
 }

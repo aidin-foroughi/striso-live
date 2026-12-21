@@ -2,8 +2,8 @@
 //! [`Transport`] per connection (nusb: pure Rust on WinUSB, IOKit and usbfs).
 //!
 //! A connection runs on two threads of its own, so nothing here blocks the app's thread:
-//! - the reader keeps 16 bulk IN transfers of one packet in flight (as the web app's WebUSB reads
-//!   did), and sends what arrives to the app's thread in batches, with when it arrived;
+//! - the reader keeps 16 bulk IN transfers of one packet in flight (the board
+//!   never waits for a read), and sends what arrives to the app's thread in batches, with when it arrived;
 //! - the writer runs the writes in order, each one a bulk OUT transfer, cancelled at the write's
 //!   timeout ([`Transport::write`]).
 //!

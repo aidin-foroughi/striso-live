@@ -3,7 +3,7 @@
 # timestamped JSON report and a summary to test-results\ (gitignored). Nothing plays a sound: the
 # real output is only opened to play digital silence, at most 30 s per run.
 #
-#   powershell -File tools\hwtest.ps1 [-SoakMinutes 5] [-Markers 50] [-NoTests]
+#   powershell -File tool\hwtest.ps1 [-SoakMinutes 5] [-Markers 50] [-NoTests]
 param(
   [double]$SoakMinutes = 5,
   [int]$Markers = 50,

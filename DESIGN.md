@@ -319,7 +319,7 @@ Engine button: 24 px circle, 1.5 px ring in the engine colour, transparent insid
 2 px, tooltip with name and blurb. Selected: filled disc in the engine colour; strisy's grey
 disc gets an accentInk centre dot so it reads as "on". Missing from this firmware: ring @ 30% and
 a tooltip "not in this firmware". Keyboard `1`–`8`. Switching engine selects its remembered
-preset (existing `voiceKeyAction`).
+preset.
 
 Preset row: 28 px, body text2, hover bg2, current: text1 500 with a 6 px engine-colour dot at
 the left; pending (board not yet confirmed): text at 50% with a 1 px indeterminate bar under the
@@ -372,7 +372,6 @@ Dialogs (confirm save, code view): bg1, radius 12, 24 px pad, title + body + but
 | rebooting / saving | accent, rotating 270° arc | Saving to the Striso… | Save button shows the indeterminate bar; board dims to 60% |
 | lost / unplugged | error | Unplugged | persistent strip with the reconnect sentence |
 | busy | accent steady | Board busy | strip: "Another program holds the board." |
-| demo | demo blue | Demo | a small `DEMO` chip (micro, demo colour) next to the sound name; keys are clickable |
 
 ## 5. Board visualisation
 
@@ -400,27 +399,24 @@ The board reads as an instrument at rest and as light while playing, and the two
 1. **Stage mode** (`F` or F11, Esc leaves). The board fills the window; the header shrinks to a
    24 px strip (dot, sound name, CPU); the chord strip overlays the bottom 80 px at 60% bg0 with
    the `stage` type; no columns, no toolbar; label sizes ×1.3. Why: on stage you need the board
-   and the chord from two metres away. Implementation: a `stage` flag in the controller, a
-   different `HomePage` layout branch, 320 ms transition.
+   and the chord from two metres away. A 320 ms transition.
 2. **Hero knobs per engine/preset.** The firmware names them for the voice it plays (`StcH`: the
    engine's list, or a preset's own; then the effect amounts). Why: the Play tab must offer the
    right six knobs, not the first six.
 3. **Restore the edited sound after a reconnect.** The board forgets edits on reboot (Save to
    Striso, power cycle). Keep the last snapshot per voice in the store; on reconnect, if the
    board's values differ, toast "Your edited viola is back: Restore" with a ghost action.
-   Why: the one thing that loses a sound mid-rehearsal. Implementation: `snapshot()` on every
-   `history.commit`, compare in `refreshParams(voiceChanged: true)`.
+   Why: the one thing that loses a sound mid-rehearsal.
 4. **A/B compare.** Hold the A/B button (or `B`) to hear loadValues; release returns the edits.
    Click toggles. Why: judging an edit against the preset is how sounds get finished.
-   Implementation: `setValue(record: false)` for all voice and fx params, swap back, no history.
+   No history: the values are swapped, then swapped back.
 5. **Set list.** Star any preset or user sound; the stars form a Set list at the top of the Play
    left column, stepped with `PageDown`/`PageUp` (and shown in stage mode as "3/8 · glassy").
-   Why: switching across engines mid-set in one keystroke. Implementation: an ordered list of
-   voice names + optional user-sound names in the store; `recallPreset`/`selectVoice`.
+   Why: switching across engines mid-set in one keystroke: an ordered list of voice names and
+   user-sound names in the store.
 6. **Shortcut overlay** (`?`) and a tidy set: `1–8` engines, `[` `]` presets, `PgUp/PgDn` set
    list, `Ctrl+S` save sound, `Ctrl+Z/Y` undo/redo, `M` mutate, `B` A/B, `F` stage, `` ` ``
-   console, `Ctrl+1/2/3` tabs. Why: hands stay on the instrument. Implementation: extend
-   `_onKey`, one overlay widget listing them in two columns.
+   console, `Ctrl+1/2/3` tabs. Why: hands stay on the instrument. One overlay lists them in two columns.
 7. **Expression monitor** (Setup, under Sensitivity). A 4 s scope of the last touched key:
    pressure, tilt y, bend x as three lines (accent, text1, demo blue), the note-on threshold as
    a hairline. Why: setting sensitivities by feel is guesswork; seeing the curve makes it a

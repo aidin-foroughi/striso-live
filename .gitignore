@@ -15,5 +15,5 @@ __pycache__/
 **/build/
 *.dmg
 
-# hardware suite reports (tools/hwtest.ps1, tools/hwtest.sh, striso_bench --json)
+# hardware suite reports (tool/hwtest.ps1, tool/hwtest.sh, striso_bench --json)
 /test-results/

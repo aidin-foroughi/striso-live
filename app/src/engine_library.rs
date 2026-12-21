@@ -1,4 +1,4 @@
-//! The engine library (research/package_format.md: awva-package/2): awva engine packages, one
+//! The engine library (awva's docs/packages.md: awva-package/2): awva engine packages, one
 //! file per engine build, `<id>-<slug>.awvapkg`, kept in <app data>/engines/ to put on a board's
 //! engine slots, the Striso's or Virtual's, over the console (Stci), e.g.
 //!   %APPDATA%\Striso Live\engines\va-fit.awvapkg
@@ -36,7 +36,7 @@ fn stem(file: &str) -> String {
 	}
 }
 
-/// An engine package's extension (research/package_format.md).
+/// An engine package's extension (awva's docs/packages.md).
 pub const PACKAGE_EXT: &str = "awvapkg";
 
 fn is_package(name: &str) -> bool {

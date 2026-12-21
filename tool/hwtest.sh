@@ -3,7 +3,7 @@
 # board's console), runs the bench and the hardware tests, writes test-results/hw-<time>.json,
 # .txt and .log (gitignored). Nothing plays a sound: the output is opened only for silence, at most
 # 30 s per run. Without a Striso the board's parts are skipped and `out` still runs.
-#   sh tools/hwtest.sh [soak minutes, default 5] [markers, default 50]
+#   sh tool/hwtest.sh [soak minutes, default 5] [markers, default 50]
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"

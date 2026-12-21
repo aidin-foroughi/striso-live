@@ -36,8 +36,8 @@ anyway**.
 
 The firmware, its build and flash tools are in
 [striso-control-firmware](https://github.com/aidin-foroughi/striso-control-firmware) (`tools/`).
-**Striso Live 1.3 needs firmware v2.2.4-231 or newer**: one that reports its settings layout, its
-state and its hero knobs (StcX, StcY, Stcy, StcH). With an older firmware the app connects, reads
+**Striso Live needs firmware v2.2.4-338-93 or newer** (`MIN_FIRMWARE`): one that reports its key
+layout, settings layout, state and hero knobs (StcG, StcX, StcY, Stcy, StcH). With an older firmware the app connects, reads
 the version and stops with *This Striso needs a firmware update* (the version it found, Copy
 version, Play Virtual); there is no fallback for older firmware. Virtual loads `striso_virtual`
 builds of C API 2, with the same firmware requirement. What changed is in `CHANGELOG.md`.
@@ -48,9 +48,8 @@ your own sounds, names chords with roman numerals and a progression strip, highl
 shows what every key does in the Striso's settings mode, and evens out the keys (touch settings,
 key equalizer with a live pressure meter and Suggest) and saves those to the board.
 
-USB goes straight to the Striso's console with nusb (WinUSB on Windows, IOKit on macOS; no browser,
-no WebUSB device chooser, no libusb). (The Flutter app with libusb was live about 0.3 s after it
-started talking to the board; the nusb timing is to be measured on the board.)
+USB goes straight to the Striso's console with nusb (WinUSB on Windows, IOKit on macOS, usbfs on
+Linux; no browser, no libusb).
 
 ## Run it
 
@@ -64,8 +63,8 @@ started talking to the board; the nusb timing is to be measured on the board.)
 
 The installer (`StrisoLive-<version>-windows-x64.msi`) installs per user without admin rights
 (`%LOCALAPPDATA%\Programs\Striso Live`, a Start menu entry, an entry in Settings > Apps; a newer
-version replaces the older one) and gets the same SmartScreen warning. Striso Live 1.3's installer
-(`windows-setup.exe`) must be uninstalled first; the `.msi` says so.
+version replaces the older one) and gets the same SmartScreen warning. The Flutter 1.3 release's
+installer (`windows-setup.exe`) must be uninstalled first; the `.msi` says so.
 
 The Striso's USB interface 2 must use the WinUSB driver (the board asks for it itself; if
 Connect says there is no usable driver, the Zadig tool can set WinUSB for *Striso, interface 2*).
@@ -87,8 +86,8 @@ Connect says there is no usable driver, the Zadig tool can set WinUSB for *Stris
 ### Good to know
 
 - **One program at a time.** Only one program can hold the Striso's interface. If Connect says
-  the board is busy, close the web app tab, the Electron app or a `striso` tool session
-  (the firmware repository's board tool).
+  the board is busy, close the other program: a `striso` tool session (the firmware
+  repository's board tool) or a flash tool.
 - **Connects by itself** when the Striso is on USB: right away at start, 4 s after it is plugged
   in or comes back from a reboot (so a flash tool gets it first), retrying a busy board for 30 s;
   never after you clicked Disconnect (then only the **Striso** segment or **Connect Striso**
@@ -105,7 +104,7 @@ Connect says there is no usable driver, the Zadig tool can set WinUSB for *Stris
 
 ### Through PC and Record
 
-Firmware with USB audio (the board shows up as the input **Striso Synth**: UAC1, 48 kHz stereo,
+Firmware with USB audio (the board shows up as the input **Striso Synth**: UAC2, 48 kHz stereo,
 24 bit) plays its synth through the computer's speakers or interface, no DAW needed. The
 headphone jack keeps working at the same time.
 
@@ -200,7 +199,7 @@ resets; Alt+click locks against Mutate.
 | flag | |
 |---|---|
 | `--virtual` | start Virtual |
-| `--virtual-lib=<path>` | the firmware build Virtual runs: a `striso_virtual.dll` / `.dylib` / `.so` built from any firmware branch (default: the one chosen in Setup, `$STRISO_VIRTUAL_LIB`, the newest in the firmware folder, or `../striso-control-firmware/build/host-virtual/virtual/`) |
+| `--virtual-lib=<path>` | the firmware build Virtual runs: a `striso_virtual.dll` / `.dylib` / `.so` built from any firmware branch (default: the one chosen in Setup, `$STRISO_VIRTUAL_LIB`, else the newest in the firmware folder) |
 | `--no-usb` | never touch USB |
 | `--fake-save[=ok\|fail]` | Save to Striso runs every step except the drive |
 | `--hidden` | no window at all: the controller alone (smoke runs; no display needed, no Dock icon) |
@@ -223,7 +222,9 @@ bar needs, or if it does not close on WM_CLOSE. CI runs it after the smoke run.
 
 Rust (the toolchain pinned in `rust-toolchain.toml`; rustup installs it), CMake and a C compiler
 for the native audio library (Visual Studio 2022's C++ tools on Windows; on macOS the Command Line
-Tools are enough: no Xcode). From the repository root:
+Tools are enough: no Xcode). The audio library builds on ioquay, a submodule: clone with
+`git clone --recursive`, or run `git submodule update --init --recursive` in a clone. From the
+repository root:
 
 ```
 cmake -S native/striso_audio -B build/striso_audio            # Windows; macOS: sh native/striso_audio/build_macos.sh --selftest
@@ -330,7 +331,7 @@ push to main and every pull request, and uploads the archives and the screenshot
 artifacts. It clones the firmware so the cross-checks run.
 
 **Releases.** Set the version in `Cargo.toml` (the workspace's), add its section to `CHANGELOG.md`, commit, then
-push a matching tag: `git tag -a v1.3.0 -m "Striso Live 1.3.0" && git push origin main v1.3.0`.
+push a matching tag: `git tag -a v1.4.0 -m "Striso Live 1.4.0" && git push origin main v1.4.0`.
 `.github/workflows/release.yml` tests, builds the Windows zip and installer and the universal macOS
 dmg and zip, and publishes a GitHub Release with them, fixed-name copies for the install scripts
 (`StrisoLive-macos.zip`, `StrisoLive-windows-x64.zip`, each with a `.sha256`), `SHA256SUMS.txt`
@@ -346,7 +347,7 @@ cargo run -p striso-usb --bin striso_probe -- connect 1
 
 ## Testing without the hardware
 
-**Two modes.** **Striso**: the app manages and plays the hardware over its USB console (voices, parameters, settings, tunings, Save to Striso, Through PC). **Virtual**: a standalone soft instrument, the Striso firmware compiled for the computer (the firmware repository's `virtual/`, built as the `striso_virtual` library by `tools/virtual.sh`): the same `synth_control.cpp`, every voice engine and the effects, the console protocol and the config store. It holds no USB session with any Striso. The header's **Striso | Virtual** control switches; a switch is a full teardown of one mode, the same as Disconnect, then the start of the other. The architecture is in `docs/architecture.md`.
+**Two modes.** **Striso**: the app manages and plays the hardware over its USB console (voices, parameters, settings, tunings, Save to Striso, Through PC). **Virtual**: a standalone soft instrument, the Striso firmware compiled for the computer (the firmware repository's `virtual/`, built as the `striso_virtual` library by `tools/virtual.sh`): the same `synth_control.cpp`, strisy built in and every other engine a module from its module store, the effects, the console protocol and the config store. It holds no USB session with any Striso. The header's **Striso | Virtual** control switches; a switch is a full teardown of one mode, the same as Disconnect, then the start of the other. The architecture is in `docs/architecture.md`.
 
 In Virtual the app talks to the firmware over the same console protocol as to the Striso (`crates/striso-virtual`: `VirtualBoardTransport`), so the lists, voices, live parameters, A/B, touch and key settings, the settings overlay and tunings all act on the virtual instrument. Save writes through its own bootloader drive into its flash, which is kept on this computer (`<data>/virtual/flash.bin`) and boots the next one.
 - **Sound**: Virtual plays to the computer's output (Setup › Audio: the output, its buffer (Auto), exclusive mode and gain), whatever Through PC says: it runs on its own real-time thread, a buffer and 2 ms ahead of the output's callback, which only copies what it rendered (`sa_set_source` with `sv_audio_source`) and paces it. Its clock never depends on the output. When the output does not open or stalls, the wall clock paces it, and the status says "No sound: …".
@@ -413,8 +414,8 @@ Tests:
 ```
 cargo test -p striso-bench                               # marker detection, timestamp alignment, statistics, the report schema
 cargo test -p striso-bench --test hardware -- --ignored  # with a Striso: connect < 1 s, usbaudio2 + MIDI, usb-in median < 8 ms, no board underruns, silence
-powershell -File tools\hwtest.ps1                    # the whole hardware suite: test-results\hw-<time>.json, .txt, .log
-sh tools/hwtest.sh                                   # the same on macOS
+powershell -File tool\hwtest.ps1                    # the whole hardware suite: test-results\hw-<time>.json, .txt, .log
+sh tool/hwtest.sh                                   # the same on macOS
 ```
 
 `test-results/` is gitignored. CI (`ci/app.sh`) runs the bench tests and

@@ -1,6 +1,5 @@
-//! Preferences and saved sounds in a JSON file in the app's support folder (the desktop
-//! counterpart of the web app's localStorage keys). Writes go to a temp file, on the disk before it
-//! replaces the file ([`write_atomic`]). A file that can't be read is never written over: it is
+//! Preferences and saved sounds in a JSON file in the app's support folder. Writes go to a temp
+//! file, on the disk before it replaces the file ([`write_atomic`]). A file that can't be read is never written over: it is
 //! moved aside (settings.json.bad-<time>) and the app starts fresh, or, when it can't be moved
 //! either, nothing is written this run.
 use std::cell::RefCell;

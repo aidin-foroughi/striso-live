@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 (unreleased)
+## 1.4.0
 
 Needs board firmware v2.2.4-338-93 or newer (next5 1532ce2: the key layout StcG, the config Stcc, presets, StcW,
 the dials StcT, the voice keys, the engine slots, Mono, midikey). Voices are selected only with
@@ -52,8 +52,7 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
   ends in the app's own minimize, maximize and close buttons, also in stage mode and above
   dialogs. Snapping, the Windows 11 snap layouts on the maximize button, resizing from every edge
   and Alt+Space are the system's, as before. On macOS the title bar is transparent, the content
-  runs under it and the traffic lights sit centred in the header. Built with Flutter 3.50.3
-  (window_manager 0.7.2; the Material widgets from `package:material_ui`).
+  runs under it and the traffic lights sit centred in the header.
 
 - **A quieter UI.** The explanatory sentences under Audio, MIDI out, the key equalizer's meter,
   the preset dialogs and the save dialog are gone or became tooltips; a firmware without a
