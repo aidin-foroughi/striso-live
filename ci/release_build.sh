@@ -14,7 +14,7 @@ if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "v$v" ]; then
   echo "ci: tag $GITHUB_REF_NAME does not match Cargo.toml's version $v (expected v$v)" >&2
   exit 1
 fi
-firmware_source main
+firmware_source "$(cat ci/firmware.pin)"
 t="${STRISO_FW_DIR:-$tmp/none}/tools"
 if [ -f "$t/requirements.txt" ]; then
   python -m venv "$t/.venv"

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Job "virtual" of .github/workflows/virtual-board.yml: the app's tests on the virtual board
-# (striso_virtual), the firmware built for this PC. The zip for this platform comes from the
-# firmware main's latest green CI run (artifact virtual-<platform>: the firmware the app is
-# developed against), or with FIRMWARE_TAG from that release (checked against its SHA256SUMS); its
+# (striso_virtual), the firmware built for this PC. The zip for this platform comes from the green
+# CI run on the firmware's main of the commit ci/firmware.pin names (artifact virtual-<platform>:
+# the firmware the app is developed against; a bump of the pin is a change of its own), or with
+# FIRMWARE_TAG from that release (checked against its SHA256SUMS); its
 # C API must be the one crates/striso-virtual wants, and it must hold the factory store (the board's
 # install of the engine modules: the boards the tests start run on copies of it; a board on empty
 # slots, strisy alone, is a test of its own). Then the tests on it, with the firmware source
@@ -11,6 +12,7 @@
 # and as the USB Striso; the screens on Virtual against their goldens).
 # Needs gh signed in (GH_TOKEN on GitHub).
 # Usage: [FIRMWARE_TAG=<tag> | FIRMWARE_COMMIT=<sha> | FIRMWARE_ZIP=<path>] ci/virtual.sh
+#   FIRMWARE_COMMIT: another commit's green run than the pin's
 #   FIRMWARE_ZIP: a striso_virtual zip on this machine (a firmware commit's local CI, before it is
 #   pushed: the app checked against it first), its source fetched by its commit from
 #   FIRMWARE_SOURCE (a local firmware repository that has the commit)
@@ -22,6 +24,7 @@ macos) platform=macos-universal; need unzip ;;
 *) echo "ci/virtual.sh: Windows or macOS" >&2; exit 2 ;;
 esac
 dir="$tmp/striso_virtual"
+commit="${FIRMWARE_COMMIT:-$(cat ci/firmware.pin)}"
 rm -rf "$dir" && mkdir -p "$dir"
 (
   cd "$dir"
@@ -35,11 +38,10 @@ rm -rf "$dir" && mkdir -p "$dir"
     if command -v sha256sum > /dev/null; then sum=(sha256sum); else need shasum; sum=(shasum -a 256); fi
     grep "  $zip\$" SHA256SUMS | "${sum[@]}" -c -
   else
-    # FIRMWARE_COMMIT: that commit's green run on main instead of the latest
     run="$(gh run list --repo "$FIRMWARE_REPO" --workflow firmware.yml --branch main --event push \
       --status success --limit 100 --json databaseId,headSha \
-      --jq "[.[] | select(\"${FIRMWARE_COMMIT:-}\" == \"\" or (.headSha | startswith(\"${FIRMWARE_COMMIT:-}\")))][0].databaseId // empty")"
-    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main${FIRMWARE_COMMIT:+ for $FIRMWARE_COMMIT}" >&2; exit 1; }
+      --jq "[.[] | select(.headSha | startswith(\"$commit\"))][0].databaseId // empty")"
+    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main for $commit among its last 100 (ci/firmware.pin: pin a recent one)" >&2; exit 1; }
     echo "firmware run $run"
     gh run download "$run" --repo "$FIRMWARE_REPO" --name "virtual-$platform"
   fi
@@ -59,7 +61,6 @@ lib="$(dirname "$manifest")/$(jq -r .library "$manifest")"
 if [ "$os" = windows ]; then lib="$(cygpath -m "$lib")"; fi
 export STRISO_VIRTUAL_LIB="$lib"
 firmware_source "$(jq -r .commit "$manifest")"
-[ -n "${STRISO_FW_DIR:-}" ] || { echo "ci: no firmware source at the zip's commit" >&2; exit 1; }
 # the native audio library's test build (Virtual's sound tests play into its null backend)
 case "$os" in
 windows)

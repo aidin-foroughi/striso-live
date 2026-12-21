@@ -6,8 +6,8 @@
 #   setup_tools_macos  the tools the workflows install (need takes them as the runner's): Python
 #                      for the release (actions/setup-python)
 #   tmp                scratch space: $RUNNER_TEMP on GitHub, else build/ci-tmp
-#   firmware_source <ref>   the firmware source (the tests' cross-checks) in $tmp, at a branch or
-#                      a commit, as STRISO_FW_DIR; optional: on a failure the tests skip
+#   firmware_source <commit>   the firmware source (the tests' cross-checks) in $tmp, at a commit
+#                      (ci/firmware.pin's, or a zip's), as STRISO_FW_DIR; a failure fails the job
 #   run_example <package> <example>   runs a crate's example and checks what it prints against
 #                      crates/<package>/examples/<example>.expected: each of its lines (but blanks and
 #                      #s) an extended regular expression a line of the output matches, in order
@@ -19,7 +19,7 @@ FIRMWARE_REPO="${FIRMWARE_REPO:-aidin-foroughi/striso-control-firmware}"
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 tmp="${RUNNER_TEMP:-$PWD/build/ci-tmp}"
 mkdir -p "$tmp"
-firmware_source() { # <branch | commit>   FIRMWARE_SOURCE: the repository to fetch it from (default GitHub's)
+firmware_source() { # <commit>   FIRMWARE_SOURCE: the repository to fetch it from (default GitHub's)
   local d="$tmp/striso-control-firmware" src="${FIRMWARE_SOURCE:-https://github.com/$FIRMWARE_REPO.git}"
   rm -rf "$d"
   if git init --quiet "$d" && git -C "$d" fetch --quiet --depth 1 "$src" "$1" &&
@@ -27,7 +27,8 @@ firmware_source() { # <branch | commit>   FIRMWARE_SOURCE: the repository to fet
     export STRISO_FW_DIR="$d"
     echo "firmware source: $1 ($(git -C "$d" rev-parse --short HEAD))"
   else
-    echo "firmware source: none (the cross-checks skip)"
+    echo "ci: the firmware source at $1 could not be fetched from $src" >&2
+    exit 1
   fi
 }
 

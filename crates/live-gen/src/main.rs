@@ -1,7 +1,7 @@
 // One source for the app's look: the generated Rust of
 //   the design tokens (design/tokens.json)                   -> app/src/tokens.rs
 //   the parameters' icons (awva's assets/icons/*.svg at the  -> app/src/param_icons.rs
-//   commit tool/AWVA_COMMIT pins: the awva the firmware is built on; read from git, never copied here)
+//   commit tool/AWVA_COMMIT pins; read from git, never copied here)
 //
 //   cargo run -p live-gen [AWVA_CHECKOUT]   writes both; the icons from a local awva clone that has the
 //                                           pinned commit, else from GitHub (into a temporary directory)

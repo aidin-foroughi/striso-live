@@ -69,7 +69,7 @@ echo "::endgroup::"
 
 rustup toolchain install # (the pinned one, rust-toolchain.toml)
 cargo --version
-firmware_source main
+firmware_source "$(cat ci/firmware.pin)"
 echo "::group::rustfmt, clippy"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -j "$jobs" -- -D warnings

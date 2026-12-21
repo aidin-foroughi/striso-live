@@ -3,9 +3,8 @@
 # virtual-windows-x64 and virtual-macos-universal: striso_virtual-<version>-<platform>.zip with the
 # library, its header, manifest.json with the firmware and C API versions and the commit), and a
 # firmware tag v* publishes those zips in a release. This takes the zip for the runner from the
-# firmware main's latest green CI run (the firmware the app is developed against, as the app
-# workflow's cross-checks), or, when the repository variable FIRMWARE_TAG is set, from that release
-# (checked against its SHA256SUMS); checks its C API against the one crates/striso-virtual wants;
+# green CI run of the firmware commit ci/firmware.pin names (the firmware the app is developed
+# against, as the app workflow's cross-checks); checks its C API against the one crates/striso-virtual wants;
 # and runs the tests on it: crates/striso-virtual's (the client, save, reset, audio) and the app's
 # (its controller on it: as the USB Striso, as Virtual; Virtual's sound and MIDI with the native
 # audio library on its null backend), with the firmware source at the zip's commit. The steps are ci/virtual.sh (this file sets up the toolchain and calls it);
@@ -43,9 +42,7 @@ jobs:
         with:
           submodules: recursive # (native/striso_audio/third_party/ioquay, as in every job)
 
-      - name: striso_virtual from the firmware's CI (or the release FIRMWARE_TAG), the tests on it (ci/virtual.sh)
+      - name: striso_virtual from the firmware's CI (the commit of ci/firmware.pin), the tests on it (ci/virtual.sh)
         env:
           GH_TOKEN: ${{ github.token }}
-          FIRMWARE_TAG: ${{ vars.FIRMWARE_TAG }}
-          FIRMWARE_COMMIT: ${{ vars.FIRMWARE_COMMIT }}
         run: ci/virtual.sh
