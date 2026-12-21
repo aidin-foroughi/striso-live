@@ -12,6 +12,7 @@
 //!   board_link.rs   the board's side of Through PC (its USB audio counters, its ring target)
 //!   source.rs       what the native threads call (the output's source, the MIDI inputs' sinks),
 //!                   kept while they may call it
+//!   ioq             ioquay's integer constants, from its headers (build.rs)
 pub mod auto_buffer;
 pub mod backend;
 pub mod board_link;
@@ -22,6 +23,11 @@ pub mod midi_native;
 pub mod native;
 pub mod source;
 pub mod through_pc;
+
+/// ioquay's `#define IOQ_*` integer constants, read from its headers when this crate is built.
+pub mod ioq {
+	include!(concat!(env!("OUT_DIR"), "/ioquay_consts.rs"));
+}
 
 pub use auto_buffer::*;
 pub use backend::*;

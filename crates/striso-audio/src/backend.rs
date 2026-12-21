@@ -274,7 +274,7 @@ impl Mic {
 
 /// A status' `playback_excl_result` when another program holds the output (ioquay.h's
 /// IOQ_EXCL_BUSY, which striso_audio passes on).
-pub const EXCL_BUSY: i64 = -1003;
+pub const EXCL_BUSY: i64 = crate::ioq::IOQ_EXCL_BUSY as i64;
 
 /// A snapshot of sa_status.
 #[derive(Clone, Debug, PartialEq)]

@@ -12,16 +12,12 @@ use std::rc::Rc;
 
 use crate::source::{Kept, MidiSinks};
 
-/// ioquay_midi.h's error codes.
-pub const MIDI_OK: i32 = 0;
-pub const MIDI_ERR_NOT_FOUND: i32 = -2;
-pub const MIDI_ERR_BAD_ARG: i32 = -10;
-pub const MIDI_ERR_NOT_INITIALISED: i32 = -11;
-pub const MIDI_ERR_IN_USE: i32 = -20;
-pub const MIDI_ERR_OPEN: i32 = -21;
-pub const MIDI_ERR_GONE: i32 = -22;
-pub const MIDI_ERR_SYSTEM: i32 = -23;
-pub const MIDI_ERR_FULL: i32 = -24;
+/// ioquay_midi.h's error codes (the header's: crate::ioq).
+pub use crate::ioq::{
+	IOQ_ERR_BAD_ARG as MIDI_ERR_BAD_ARG, IOQ_ERR_MIDI_FULL as MIDI_ERR_FULL, IOQ_ERR_MIDI_GONE as MIDI_ERR_GONE,
+	IOQ_ERR_MIDI_IN_USE as MIDI_ERR_IN_USE, IOQ_ERR_MIDI_OPEN as MIDI_ERR_OPEN, IOQ_ERR_MIDI_SYSTEM as MIDI_ERR_SYSTEM,
+	IOQ_ERR_NOT_FOUND as MIDI_ERR_NOT_FOUND, IOQ_ERR_NOT_INITIALISED as MIDI_ERR_NOT_INITIALISED, IOQ_OK as MIDI_OK,
+};
 
 /// A short text for a ioquay MIDI error code.
 pub fn midi_error_text(code: i32) -> String {

@@ -10,8 +10,8 @@ use crate::midi::{MIDI_OK, MidiBackend, MidiDevice, MidiEvent};
 use crate::native::{StrisoAudioLib, c_str, c_string};
 use crate::source::{Kept, MidiSinks};
 
-/// ioquay_midi.h's IOQ_MIDI_API_VERSION this binding is written for.
-pub const MIDI_API_VERSION: i32 = 3;
+/// ioquay_midi.h's IOQ_MIDI_API_VERSION this binding is built against.
+pub const MIDI_API_VERSION: i32 = crate::ioq::IOQ_MIDI_API_VERSION;
 
 /// The name of this app's MIDI client (CoreMIDI, Windows MIDI Services, the ALSA sequencer).
 const CLIENT_NAME: &str = "Striso Live";
