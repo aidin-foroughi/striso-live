@@ -1,6 +1,6 @@
 //! The tuning reply (StcN) as the firmware writes it for its tunings (tests/fixtures/tunings.txt),
 //! their names from its settings layout (tests/fixtures/settings_layout.txt), the quarter-tone
-//! notation of what its keys play; the settings-key command (StcK); a firmware without N or K. The
+//! notation of what its keys play; the settings-key command (StcK); a request with no reply. The
 //! client switching the board's tunings: crates/striso-virtual's tuning tests.
 mod support;
 
@@ -110,7 +110,7 @@ fn n_reply_parser_garbage_and_silence_give_none() {
 }
 
 #[test]
-fn n_reply_parser_a_board_without_n_the_request_times_out_the_parser_returns_none() {
+fn n_reply_parser_no_reply_the_request_times_out_the_parser_returns_none() {
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());
@@ -132,7 +132,7 @@ fn settings_keys_over_usb_stck_the_command_and_its_replies() {
 }
 
 #[test]
-fn settings_keys_over_usb_stck_a_board_without_k_answers_nothing_within_the_timeout() {
+fn settings_keys_over_usb_stck_no_reply_within_the_timeout_is_timed_out() {
 	let m = ManualRuntime::new();
 	let rt = m.rt();
 	let c = StrisoClient::new(Rc::new(SilentTransport::default()), rt.clone());

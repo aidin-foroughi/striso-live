@@ -156,10 +156,8 @@ pub struct St {
 	erasing: bool,
 
 	// tuning
-	/// The tuning as the board last reported it; None before the first reply or without support.
+	/// The tuning as the board last reported it; None before its first reply.
 	pub tuning: Option<TuningInfo>,
-	/// None: not asked yet; false: the firmware gave no reply (no N command); true: it answers.
-	pub tuning_supported: Option<bool>,
 	tuning_suggested: bool,
 	tuning_busy: bool,
 
@@ -256,7 +254,6 @@ impl St {
 			module_note: None,
 			erasing: false,
 			tuning: None,
-			tuning_supported: None,
 			tuning_suggested: false,
 			tuning_busy: false,
 			last_voice_key_undo: None,

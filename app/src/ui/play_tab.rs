@@ -790,7 +790,7 @@ impl Screen {
 					reference.map_or(String::new(), |r| format!(". Fine tune: {r}"))
 				)
 			});
-			(st.tuning.clone(), st.tuning_supported == Some(true), st.pitch_ref, tip)
+			(st.tuning.clone(), st.tuning.is_some(), st.pitch_ref, tip)
 		};
 		let name = ctl.tuning_name();
 		let reference = tuning.as_ref().and_then(reference_text);
@@ -799,7 +799,7 @@ impl Screen {
 		} else if supported {
 			layout_tip.unwrap_or_default()
 		} else {
-			"This firmware does not report its tuning (no N command): labels assume 12-TET from the layout".to_string()
+			"The tuning the board plays (not read yet: labels assume 12-TET from the layout)".to_string()
 		};
 		let mut items = vec![MenuItem::heading("Pitch labels relative to")];
 		for (l, r) in [("A = 440 Hz (the board’s D)", PitchRef::Absolute), ("the key’s root", PitchRef::Root)] {

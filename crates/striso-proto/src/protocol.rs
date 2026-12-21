@@ -3,15 +3,9 @@
 //!   pconnection.c  PExReceiveByte: "Stc" + command byte; 'Q' takes 6 more bytes
 //!   main.c         ThreadSend: header 0x80 | src<<3 | (size-2), id, pack() of the 14 bit values
 //!   striso.h       source and control ids
+use regex::Regex;
 use std::fmt;
-
-/// A regex compiled once, on first use.
-macro_rules! re {
-	($name:ident, $pat:expr) => {
-		static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($pat).expect("a valid regex"));
-	};
-}
-pub(crate) use re;
+use std::sync::LazyLock;
 
 /// A capture as a number; None when it is not one (or does not fit).
 pub(crate) fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
@@ -190,7 +184,7 @@ impl Cmd {
 		command_char('s')
 	}
 
-	/// The tuning and every key's pitch (firmware with StcN; older boards answer with nothing).
+	/// The tuning and every key's pitch.
 	pub fn tuning() -> Vec<u8> {
 		command_char('N')
 	}
@@ -240,7 +234,7 @@ pub fn voice_key_command(key: i32, entry: i32) -> Result<Vec<u8>, RangeError> {
 }
 
 /// "StcK" + one byte: press a settings key (button id) as if Settings were held on the instrument.
-/// The board answers `K ok <id>` or `K err <id>`; older firmware answers with nothing.
+/// The board answers `K ok <id>` or `K err <id>`.
 pub fn settings_key_command(id: i32) -> Result<Vec<u8>, RangeError> {
 	if !(0..=127).contains(&id) {
 		return Err(RangeError(format!("bad key id {id}")));
@@ -255,7 +249,7 @@ pub struct SettingsKeyReply {
 	pub id: i32,
 }
 
-re!(K_REPLY, r"^K (ok|err) (\d+)");
+static K_REPLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^K (ok|err) (\d+)").expect("a valid regex"));
 
 pub fn parse_settings_key_reply(line: &str) -> Option<SettingsKeyReply> {
 	let m = K_REPLY.captures(line)?;
@@ -538,7 +532,7 @@ pub fn split_voice_name(name: &str) -> SplitVoiceName {
 	}
 }
 
-re!(VOICE_LINE, r"^([ *]) (\d+) (.+?)\s*$");
+static VOICE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ *]) (\d+) (.+?)\s*$").expect("a valid regex"));
 
 /// `"<'*' or ' '> <n> <name>"  (name may contain spaces and "engine:preset")`
 pub fn parse_voice_line(line: &str) -> Option<VoiceEntry> {
@@ -556,8 +550,8 @@ pub struct VoiceSelect {
 	pub name: Option<String>,
 }
 
-re!(VOICE_SEL, r"^voice (\d+) (.+?)\s*$");
-re!(NO_VOICE, r"^no voice (\d+)");
+static VOICE_SEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^voice (\d+) (.+?)\s*$").expect("a valid regex"));
+static NO_VOICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^no voice (\d+)").expect("a valid regex"));
 
 pub fn parse_voice_select(line: &str) -> Option<VoiceSelect> {
 	if let Some(m) = VOICE_SEL.captures(line) {
@@ -587,7 +581,8 @@ impl LoadReading {
 	}
 }
 
-re!(LOAD, r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)");
+static LOAD: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)").expect("a valid regex"));
 
 /// "synth blocks N avg A peak P budget B cycles"
 pub fn parse_load(line: &str) -> Option<LoadReading> {
@@ -604,7 +599,7 @@ pub struct ParamsHeader {
 	pub count: i32,
 }
 
-re!(PARAMS_HEADER, r"^params ([0-3]) (.+) (\d+)\s*$");
+static PARAMS_HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^params ([0-3]) (.+) (\d+)\s*$").expect("a valid regex"));
 
 /// `"params <target> <name> <count>"  (name may contain spaces, e.g. "modal:wine glass")`
 pub fn parse_params_header(line: &str) -> Option<ParamsHeader> {
@@ -647,10 +642,6 @@ impl Param {
 			icon: String::new(),
 		}
 	}
-
-	pub fn copy(&self) -> Self {
-		self.clone()
-	}
 }
 
 /// A parameter's words from Stcw (one line `<index> <icon> <label>|<hover>`; icon "-": none).
@@ -675,17 +666,14 @@ pub fn apply_words(params: &mut [Param], words: &[ParamWords]) {
 		return;
 	}
 	for w in words {
-		if w.index as usize >= params.len() {
-			continue;
-		}
-		let p = &mut params[w.index as usize];
+		let Some(p) = params.iter_mut().find(|p| p.index == w.index) else { continue };
 		p.icon = w.icon.clone();
 		p.label = w.label.clone();
 		p.hover = w.hover.clone();
 	}
 }
 
-re!(WORDS_HEADER, r"^words ([0-3]) (.+) (\d+)\s*$");
+static WORDS_HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^words ([0-3]) (.+) (\d+)\s*$").expect("a valid regex"));
 
 /// `"words <target> <name> <count>"` (name may contain spaces)
 pub fn parse_words_header(line: &str) -> Option<ParamsHeader> {
@@ -693,7 +681,7 @@ pub fn parse_words_header(line: &str) -> Option<ParamsHeader> {
 	Some(ParamsHeader { target: Target::from_code(num(&m[1])?)?, name: m[2].to_string(), count: num(&m[3])? })
 }
 
-re!(WORDS_LINE, r"^(\d+) (\S+) ([^|\r\n]*)\|(.*?)\s*$");
+static WORDS_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+) (\S+) ([^|\r\n]*)\|(.*?)\s*$").expect("a valid regex"));
 
 /// "index icon label|hover" (icon "-" and empty words: the board has none for it)
 pub fn parse_words_line(line: &str) -> Option<ParamWords> {
@@ -702,7 +690,9 @@ pub fn parse_words_line(line: &str) -> Option<ParamWords> {
 	Some(ParamWords::new(num(&m[1])?, icon, m[3].trim(), m[4].trim()))
 }
 
-re!(PARAM_LINE, r"^(\d+) (\S+) (\S+) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) (\d+)\s*$");
+static PARAM_LINE: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"^(\d+) (\S+) (\S+) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) (\d+)\s*$").expect("a valid regex")
+});
 
 /// "i name group minhex maxhex valuehex kind"
 pub fn parse_param_line(line: &str) -> Option<Param> {
@@ -725,7 +715,7 @@ pub struct QErr {
 	pub index: u8,
 }
 
-re!(Q_ERR, r"^Q err (\d+) (\d+)");
+static Q_ERR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Q err (\d+) (\d+)").expect("a valid regex"));
 
 pub fn parse_q_err(line: &str) -> Option<QErr> {
 	let m = Q_ERR.captures(line)?;
@@ -739,7 +729,7 @@ pub struct VersionInfo {
 	pub extra: Vec<String>,
 }
 
-re!(VERSION, r"(\S*_v[\w.\-]+)");
+static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*_v[\w.\-]+)").expect("a valid regex"));
 
 /// The first line of the V reply: `striso_control_<board>_v2.2.4 <uid> <id>`.
 pub fn parse_version(line: &str) -> VersionInfo {

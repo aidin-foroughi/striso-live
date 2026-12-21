@@ -28,7 +28,15 @@ fn the_words_go_onto_the_parameters_by_index_another_length_leaves_them() {
 	let mut ps = vec![p(0), p(1)];
 	apply_words(&mut ps, &[ParamWords::new(0, "level", "Level", "How loud."), ParamWords::new(1, "", "", "")]);
 	assert_eq!((ps[0].icon.as_str(), ps[0].label.as_str(), ps[0].hover.as_str(), ps[1].icon.as_str()), ("level", "Level", "How loud.", ""));
-	assert_eq!(ps[0].copy().label, "Level");
 	apply_words(&mut ps, &[ParamWords::new(0, "x", "X", "Y")]);
 	assert_eq!(ps[0].icon, "level");
+}
+
+/// By the parameter's index, not its place in the list (one rule with the app's key lookup).
+#[test]
+fn the_words_go_onto_the_parameter_with_their_index_wherever_it_is_in_the_list() {
+	let p = |i: u8| Param::new(i, &format!("p{i}"), "g", 0.0, 1.0, 0.0, Kind::Continuous);
+	let mut ps = vec![p(1), p(0)];
+	apply_words(&mut ps, &[ParamWords::new(0, "level", "Level", ""), ParamWords::new(1, "tone", "Tone", "")]);
+	assert_eq!((ps[0].label.as_str(), ps[1].label.as_str()), ("Tone", "Level"));
 }

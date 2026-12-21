@@ -411,7 +411,7 @@ fn tuning_virtual_reports_its_tuning_a_change_suggests_pitch_labels_once() {
 	let r = vrig(lib);
 	let ctl = r.ctl.clone();
 	r.play_virtual();
-	r.until("tuning", 5000, || ctl.st().tuning_supported == Some(true) && ctl.st().tuning.is_some());
+	r.until("tuning", 5000, || ctl.st().tuning.is_some());
 	assert!(ctl.st().tuning.as_ref().unwrap().is_plain12());
 	assert_eq!(ctl.tuning_name(), "12-TET");
 	assert!(!ctl.toasts().iter().any(|t| t.action.as_deref() == Some("Pitch labels")));
@@ -479,7 +479,7 @@ fn tuning_settings_overlay_without_a_board_does_nothing_virtual_acts_on_the_firm
 	assert!(ctl.st().settings_layout.is_empty());
 	// Virtual: the same keys act on the firmware
 	r.play_virtual();
-	r.until("tuning", 5000, || ctl.st().tuning_supported == Some(true));
+	r.until("tuning", 5000, || ctl.st().tuning.is_some());
 	assert!(ctl.can_send());
 	assert!(ctl.st().settings_layout.get(36).unwrap().title.starts_with("Tuning 1"), "the layout the board listed");
 	assert!(ctl.settings_click(36));
@@ -498,7 +498,7 @@ fn tuning_settings_overlay_switch_keys_press_the_board_dials_do_not_presets_re_r
 	let r = vrig(lib);
 	let ctl = r.ctl.clone();
 	r.play_virtual();
-	r.until("tuning", 5000, || ctl.st().tuning_supported == Some(true));
+	r.until("tuning", 5000, || ctl.st().tuning.is_some());
 	let touch = |name: &str| board_params(&r, Target::Touch).into_iter().find(|p| p.name == name).unwrap().value;
 	ctl.set_tab(AppTab::Setup);
 	ctl.set_setup_mode(SetupMode::Settings);
@@ -900,13 +900,13 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		// the board's word: a value changed on the board replaces the app's; the preset value stays
 		let back = c.get_params(Target::Voice).await.unwrap();
-		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, &back.stale);
 		assert!(!m.is_pending(Target::Voice, &p.name), "the board read it back");
 		assert_eq!(v(&m), to);
 		c.set_param(Target::Voice, p.index, p.min); // a console write the model did not make
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		let back = c.get_params(Target::Voice).await.unwrap();
-		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, &back.stale);
 		assert_eq!(v(&m), conform_value(&p, p.min));
 		assert_eq!(m.find_param(Target::Voice, &p.name).unwrap().load_value, was);
 		// an edit the board gets after a read-back's request (its write waits for the next turn):
@@ -915,13 +915,13 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		m.on_edit(Target::Voice, &p.name, to, "end", None, None, 0.0);
 		let back = c.get_params(Target::Voice).await.unwrap();
 		assert_eq!(back.stale, vec![p.index], "written after the request");
-		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, &back.stale);
 		assert_eq!(v(&m), to, "not the older answer");
 		assert!(m.is_pending(Target::Voice, &p.name));
 		rt.sleep(std::time::Duration::from_millis(60)).await;
 		let back = c.get_params(Target::Voice).await.unwrap();
 		assert!(back.stale.is_empty());
-		m.read_back_one(Target::Voice, &back.name, back.params, back.complete, &back.stale);
+		m.read_back_one(Target::Voice, &back.name, back.params, &back.stale);
 		assert_eq!(v(&m), to);
 		assert!(!m.is_pending(Target::Voice, &p.name), "the next read-back confirms it");
 		// an answer older than a write made before its request (the board applies a write at its
@@ -931,11 +931,11 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		m.on_edit(Target::Voice, &p.name, was, "begin", Some("Edit"), None, 0.0);
 		m.on_edit(Target::Voice, &p.name, was, "end", None, None, 0.0);
 		for _ in 0..2 {
-			m.read_back_one(Target::Voice, &old.name, old.params.clone(), true, &[]);
+			m.read_back_one(Target::Voice, &old.name, old.params.clone(), &[]);
 			assert_eq!(v(&m), was, "not the older answer");
 			assert!(m.is_pending(Target::Voice, &p.name));
 		}
-		m.read_back_one(Target::Voice, &old.name, old.params.clone(), true, &[]);
+		m.read_back_one(Target::Voice, &old.name, old.params.clone(), &[]);
 		assert_eq!(v(&m), to, "the board's word");
 		assert!(!m.is_pending(Target::Voice, &p.name));
 		c.disconnect().await;

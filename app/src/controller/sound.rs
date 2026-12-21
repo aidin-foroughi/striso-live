@@ -394,7 +394,7 @@ impl AppController {
 	/// released, and every 2 s while pitch or cents labels show (a cheap one-line poll).
 	fn wants_tuning_poll(&self) -> bool {
 		let st = self.st();
-		self.client().is_some() && matches!(st.names, Names::Pitch | Names::Cents) && st.tuning_supported != Some(false)
+		self.client().is_some() && matches!(st.names, Names::Pitch | Names::Cents)
 	}
 
 	pub(super) fn schedule_tuning_poll(&self) {
@@ -424,41 +424,32 @@ impl AppController {
 		);
 	}
 
-	/// Ask the board for its tuning. Old firmware answers with nothing: that is remembered for the
-	/// session and the labels fall back to 12-TET from the layout.
+	/// Ask the board for its tuning (every firmware the app takes answers StcN: a reply that does not
+	/// come is logged, the tuning kept, and the next poll asks again).
 	pub async fn refresh_tuning(&self) {
 		let Some(c) = self.client() else { return };
 		if self.st().tuning_busy {
 			return;
 		}
 		self.st_mut().tuning_busy = true;
-		let t = c.get_tuning().await.ok();
+		let t = c.get_tuning().await;
 		if self.is_client(&c) {
 			match t {
-				None => {
-					if self.st().tuning_supported.is_none() {
-						self.log("no tuning reply (StcN): labels assume 12-TET from the layout");
-					}
-					let mut st = self.st_mut();
-					st.tuning_supported = Some(false);
-					st.tuning = None;
-				}
-				Some(t) => {
-					let (name, layout_name_was, supported, suggested, names) = {
+				Err(e) => self.log_kind(&format!("tuning (StcN): {e}"), LogKind::Err),
+				Ok(t) => {
+					let (name, layout_name_was, suggested, names) = {
 						let st = self.st();
 						let name = tuning_name(&t, &st.settings_layout).name;
 						let was = st.tuning.as_ref().map(|w| tuning_name(w, &st.settings_layout).name);
-						(name, was, st.tuning_supported, st.tuning_suggested, st.names)
+						(name, was, st.tuning_suggested, st.names)
 					};
-					if supported != Some(true) {
+					if layout_name_was.is_none() {
 						self.log(&format!("tuning: {name}{}", reference_text(&t).map(|r| format!(", {r}")).unwrap_or_default()));
 					}
 					let plain = t.is_plain12();
 					let reference = reference_text(&t);
 					{
-						let mut st = self.st_mut();
-						st.tuning_supported = Some(true);
-						st.tuning = Some(t);
+						self.st_mut().tuning = Some(t);
 					}
 					if !plain && !suggested && !matches!(names, Names::Pitch | Names::Cents) {
 						self.st_mut().tuning_suggested = true;
@@ -588,13 +579,7 @@ impl AppController {
 	pub fn key_param(&self, button_id: i32) -> Option<Param> {
 		let n = self.live().layout()?.key_number_of(button_id)?;
 		let s = self.sound();
-		let list = s.list(Target::Keys);
-		if let Some(p) = list.get(n as usize)
-			&& i32::from(p.index) == n
-		{
-			return Some(p.clone());
-		}
-		list.iter().find(|p| i32::from(p.index) == n).cloned()
+		s.list(Target::Keys).iter().find(|p| i32::from(p.index) == n).cloned()
 	}
 
 	pub fn last_peak_of(&self, id: i32) -> f64 {

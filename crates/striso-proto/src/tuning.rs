@@ -115,8 +115,7 @@ pub fn tuning_key_count(header: &str) -> Option<usize> {
 }
 
 /// The reply to StcN: its header and exactly the `count` key lines it announces, key 0 first. None
-/// for anything else (a firmware without N answers nothing; a reply cut short or garbled is not a
-/// tuning).
+/// for anything else (a reply cut short or garbled is not a tuning).
 pub fn parse_tuning_reply<S: AsRef<str>>(lines: &[S]) -> Option<TuningInfo> {
 	let (head, keys) = lines.split_first()?;
 	let h = TUNING_HEADER_LINE.captures(head.as_ref().trim())?;

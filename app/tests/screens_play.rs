@@ -176,7 +176,7 @@ fn quarter_tones_and_colours() {
 	let Some(lib) = ui::need_virtual("quarter_tones_and_colours") else { return };
 	let mut s = ui::open(Some(&lib), 1600.0, 1000.0);
 	played(&mut s, &lib);
-	s.until("the tuning and the dials read", 10.0, |c| c.st().tuning_supported == Some(true) && c.st().dials.is_some());
+	s.until("the tuning and the dials read", 10.0, |c| c.st().tuning.is_some() && c.st().dials.is_some());
 	let tuning = |s: &mut ui::Shot, n: i32| {
 		s.ctl.load_tuning(n);
 		s.until("the tuning", 10.0, |c| c.st().tuning.as_ref().is_some_and(|t| t.index == n));
@@ -242,7 +242,7 @@ fn pitch_labels_never_overlap() {
 	let Some(lib) = ui::need_virtual("pitch_labels_never_overlap") else { return };
 	let mut s = ui::open(Some(&lib), 1200.0, 800.0);
 	played(&mut s, &lib);
-	s.until("the tuning read", 10.0, |c| c.st().tuning_supported == Some(true));
+	s.until("the tuning read", 10.0, |c| c.st().tuning.is_some());
 	let tunings = s.ctl.board_tunings();
 	assert!(!tunings.is_empty());
 	let ids = s.ctl.key_layout().expect("a layout").key_ids.clone();

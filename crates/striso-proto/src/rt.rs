@@ -12,7 +12,7 @@
 //! awaited by any number of futures).
 //!
 //! The runtimes:
-//! - the app's: GPUI's foreground executor and its timers (app/src/rt.rs);
+//! - the app's: GPUI's foreground executor and its timers (app/src/gpui_rt.rs);
 //! - [`ManualRuntime`]: fake time for tests: nothing really waits, [`ManualRuntime::advance`]
 //!   moves the clock and fires what is due, [`ManualRuntime::block_on`] drives a future to its end,
 //!   jumping the clock from timer to timer;
@@ -443,7 +443,7 @@ impl ManualRuntime {
 			if let Some(v) = out.borrow_mut().take() {
 				return v;
 			}
-			assert!(self.fire_next(None), "ManualRuntime::run: the future waits for something that never comes (no timer left)");
+			assert!(self.fire_next(None), "ManualRuntime::block_on: the future waits for something that never comes (no timer left)");
 		}
 	}
 
