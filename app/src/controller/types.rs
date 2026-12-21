@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use striso_proto::modules::InstallStep;
+use striso_proto::save_touch::FakeSave;
 
 use crate::firmware_library::FirmwareBuild;
 use crate::store::named;
@@ -332,9 +333,8 @@ pub struct AppOptions {
 	pub no_usb: bool,
 	/// --no-audio: no Through PC / Record (the audio library is not loaded)
 	pub no_audio: bool,
-	/// --fake-save[=fail]: Save to Striso goes through every step except the drive; None, "ok" or
-	/// "fail"
-	pub fake_save: Option<String>,
+	/// --fake-save[=ok|fail]: Save to Striso goes through every step except the drive
+	pub fake_save: Option<FakeSave>,
 	pub reduced_motion: bool,
 	/// Virtual: a firmware build's striso_virtual (--virtual-lib=PATH, else STRISO_VIRTUAL_LIB or
 	/// the one found).
@@ -342,7 +342,8 @@ pub struct AppOptions {
 }
 
 impl AppOptions {
-	pub fn parse<S: AsRef<str>>(args: &[S]) -> Self {
+	/// The options of the command line; an error for a value an option doesn't take.
+	pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<Self, String> {
 		let mut o = AppOptions::default();
 		for a in args.iter().map(AsRef::as_ref) {
 			match a {
@@ -350,10 +351,10 @@ impl AppOptions {
 				"--no-usb" => o.no_usb = true,
 				"--no-audio" => o.no_audio = true,
 				"--reduced-motion" => o.reduced_motion = true,
-				"--fake-save" => o.fake_save = Some("ok".into()),
+				"--fake-save" => o.fake_save = Some(FakeSave::Ok),
 				_ => {
 					if let Some(v) = a.strip_prefix("--fake-save=") {
-						o.fake_save = Some(v.into());
+						o.fake_save = Some(FakeSave::parse(v).ok_or_else(|| format!("{a}: --fake-save takes ok or fail"))?);
 					}
 					if let Some(v) = a.strip_prefix("--virtual-lib=") {
 						o.virtual_lib = Some(PathBuf::from(v));
@@ -361,6 +362,6 @@ impl AppOptions {
 				}
 			}
 		}
-		o
+		Ok(o)
 	}
 }

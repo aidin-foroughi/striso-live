@@ -202,7 +202,7 @@ resets; Alt+click locks against Mutate.
 | `--virtual` | start Virtual |
 | `--virtual-lib=<path>` | the firmware build Virtual runs: a `striso_virtual.dll` / `.dylib` / `.so` built from any firmware branch (default: the one chosen in Setup, `$STRISO_VIRTUAL_LIB`, the newest in the firmware folder, or `../striso-control-firmware/build/host-virtual/virtual/`) |
 | `--no-usb` | never touch USB |
-| `--fake-save[=fail]` | Save to Striso runs every step except the drive |
+| `--fake-save[=ok\|fail]` | Save to Striso runs every step except the drive |
 | `--hidden` | no window at all: the controller alone (smoke runs; no display needed, no Dock icon) |
 | `--offscreen` | the window, out of sight and not focused (`tool/window_alive.ps1`) |
 | `--smoke=<s>` | log a line and quit after s seconds |

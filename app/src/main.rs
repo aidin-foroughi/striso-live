@@ -3,7 +3,7 @@
 // Command line:
 //   --virtual            start Virtual (the build chosen)
 //   --no-usb             never touch USB (smoke tests, screenshots)
-//   --fake-save[=fail]   Save to Striso goes through every step except the drive
+//   --fake-save[=ok|fail] Save to Striso goes through every step except the drive
 //   --no-audio           no Through PC / Record (the audio library is not loaded)
 //   --virtual-lib=PATH   Virtual's striso_virtual (else STRISO_VIRTUAL_LIB, or the build chosen)
 //   --smoke=<s>          log a smoke line and quit after s seconds (as closing the window does)
@@ -63,7 +63,13 @@ fn main() {
 	let t0 = Instant::now();
 	attach_console();
 	let args: Vec<String> = std::env::args().skip(1).collect();
-	let mut options = AppOptions::parse(&args);
+	let mut options = match AppOptions::parse(&args) {
+		Ok(o) => o,
+		Err(e) => {
+			eprintln!("StrisoLive: {e}");
+			std::process::exit(2);
+		}
+	};
 	let hidden = args.iter().any(|a| a == "--hidden");
 	let offscreen = args.iter().any(|a| a == "--offscreen");
 	let smoke: Option<f64> = args.iter().find_map(|a| a.strip_prefix("--smoke=")).and_then(|s| s.parse().ok());

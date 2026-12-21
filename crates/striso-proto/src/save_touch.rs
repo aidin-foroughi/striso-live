@@ -161,12 +161,30 @@ fn write_to_drive(root: &str, config: &[u8]) -> std::io::Result<()> {
 /// A step of the save, for the user.
 pub type SaveProgress = Box<dyn Fn(&str)>;
 
+/// A save that touches no drive (the app's --fake-save): every other step, then it ends as asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FakeSave {
+	Ok,
+	Fail,
+}
+
+impl FakeSave {
+	/// "ok" or "fail"; None for anything else.
+	pub fn parse(v: &str) -> Option<Self> {
+		match v {
+			"ok" => Some(FakeSave::Ok),
+			"fail" => Some(FakeSave::Fail),
+			_ => None,
+		}
+	}
+}
+
 /// [`save_touch`]'s options, with their defaults.
 pub struct SaveTouchOptions {
 	pub backup_dir: String,
 	pub progress: Option<SaveProgress>,
-	/// None, "ok" or "fail": no drive is touched.
-	pub fake: Option<String>,
+	/// Some: no drive is touched.
+	pub fake: Option<FakeSave>,
 	pub roots: Option<Box<dyn Fn() -> Vec<String>>>,
 	pub drive_timeout: Duration,
 	pub reboot_timeout: Duration,
@@ -237,9 +255,9 @@ async fn save_steps(rt: &Rt, config: &[u8], o: &SaveTouchOptions, backup_path: &
 	let bp = rt.blocking(move || write_backup(&dir, &current)).await.map_err(io)?;
 	*backup_path = Some(bp.to_string_lossy().into_owned());
 	say("Writing the new settings\u{2026}");
-	if let Some(fake) = &o.fake {
+	if let Some(fake) = o.fake {
 		rt.sleep(Duration::from_millis(600)).await;
-		if fake == "fail" {
+		if fake == FakeSave::Fail {
 			return Err(ConfigError::new("fake save failure (--fake-save=fail)"));
 		}
 	} else {

@@ -783,8 +783,8 @@ impl AppController {
 			self.log(&format!("saving voice keys: {}", key_edits.join("; ")));
 		}
 		self.set_save_status("Putting the Striso into update mode…", "");
-		let fake = self.options.fake_save.clone();
-		self.log(&format!("saving touch settings{}", fake.as_ref().map(|f| format!(" (fake save: {f})")).unwrap_or_default()));
+		let fake = self.options.fake_save;
+		self.log(&format!("saving touch settings{}", fake.map(|f| format!(" (fake save: {f:?})")).unwrap_or_default()));
 		// the board reboots into its bootloader (a board gone meanwhile: nothing to save to)
 		if !self.session.begin_reboot(RebootWhy::Save, fake.is_none().then(Cmd::bootloader)).await {
 			self.st_mut().saving = false;

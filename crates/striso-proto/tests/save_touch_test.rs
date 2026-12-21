@@ -238,12 +238,12 @@ fn save_to_a_drive_fake_save_every_step_but_the_drive_fail_says_so() {
 	let real = RealRuntime::new();
 	let no_drive = || -> Box<dyn Fn() -> Vec<String>> { Box::new(|| panic!("no drive is looked for")) };
 	let mut o = SaveTouchOptions::new(tmp.backups());
-	o.fake = Some("ok".into());
+	o.fake = Some(FakeSave::Ok);
 	o.roots = Some(no_drive());
 	let ok = real.block_on(save_touch(&real.rt(), &config, o));
 	assert!(ok.ok, "{}", ok.message);
 	let mut o = SaveTouchOptions::new(tmp.backups());
-	o.fake = Some("fail".into());
+	o.fake = Some(FakeSave::Fail);
 	o.roots = Some(no_drive());
 	let fail = real.block_on(save_touch(&real.rt(), &config, o));
 	assert!(!fail.ok);
