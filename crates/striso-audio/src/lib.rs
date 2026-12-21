@@ -10,6 +10,8 @@
 //!   auto_buffer.rs  Auto buffering: the output's period and the board's ring target
 //!   midi.rs, midi_native.rs, midi_inputs.rs   MIDI inputs into Virtual (ioquay's MIDI)
 //!   board_link.rs   the board's side of Through PC (its USB audio counters, its ring target)
+//!   source.rs       what the native threads call (the output's source, the MIDI inputs' sinks),
+//!                   kept while they may call it
 pub mod auto_buffer;
 pub mod backend;
 pub mod board_link;
@@ -18,6 +20,7 @@ pub mod midi;
 pub mod midi_inputs;
 pub mod midi_native;
 pub mod native;
+pub mod source;
 pub mod through_pc;
 
 pub use auto_buffer::*;
@@ -31,4 +34,5 @@ pub use native::{
 	BACKEND_NULL, BACKEND_SYSTEM, MarkKind, NativeAudioBackend, ProbeAudio, ProbeMark, StrisoAudioLib, StrisoAudioTesting,
 	striso_audio_candidates,
 };
+pub use source::{MidiSinks, OutputSource};
 pub use through_pc::*;

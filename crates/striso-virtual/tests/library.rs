@@ -147,3 +147,25 @@ fn probe_tells_the_api_and_firmware_without_keeping_it() {
 	let e = StrisoVirtualLib::probe(&tmp.file("nothing.dll")).expect_err("refused");
 	assert_eq!(e.kind, LoadFailureKind::NotFound);
 }
+
+/// A board disposed while a native caller holds it (the output's callback, the MIDI inputs): its
+/// handles answer as a disposed board at once, and the holder's calls still have a board until the
+/// hold goes (it is destroyed then).
+#[test]
+fn a_board_disposed_while_held_stays_for_the_holder_until_it_lets_go() {
+	need_library!();
+	let b = VirtualBoard::boot().expect("a board");
+	b.start_realtime(0);
+	let h = b.hold().expect("a hold on a live board");
+	b.dispose();
+	assert!(b.disposed() && b.hold().is_none(), "the handles: disposed at once");
+	assert!(b.render(16).is_err());
+	type SourceFn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut f32, i32, i32) -> i32;
+	// SAFETY: sv_audio_source with its board, which the hold keeps
+	let f: SourceFn = unsafe { std::mem::transmute(h.audio_source()) };
+	let mut out = vec![0f32; 2 * 256];
+	// SAFETY: out has room for 256 stereo frames
+	let n = unsafe { f(h.board(), out.as_mut_ptr(), 256, 48000) };
+	assert!(n >= 0, "the held board still answers its source ({n})");
+	drop(h);
+}

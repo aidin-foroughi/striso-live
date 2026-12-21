@@ -15,23 +15,19 @@ use regex::Regex;
 use striso_proto::client::StrisoClient;
 use striso_proto::playable::PlayableBoard;
 use striso_proto::rt::Rt;
-use striso_virtual::{BoardOptions, LoadFailure, LoadFailureKind, StrisoVirtualLib, VirtualBoard, VirtualBoardTransport, VirtualPlayer};
+use striso_virtual::{
+	BoardHold, BoardOptions, LoadFailure, LoadFailureKind, StrisoVirtualLib, VirtualBoard, VirtualBoardTransport, VirtualPlayer,
+};
 
 use crate::session::board::{Board, BoardCapabilities, close_client};
 use crate::session::machine::Mode;
 use crate::session::session::{VirtualError, VirtualRuntime};
 
-/// What SoundRouting needs of the instrument: its sound for the output (the board runs on its own
-/// thread from its start: striso_virtual's real time, which the output paces while it plays it).
+/// What SoundRouting needs of the instrument: its board held for the output's callback and the
+/// MIDI inputs (the board runs on its own thread from its start: striso_virtual's real time, which
+/// the output paces while it plays it). None once it has stopped.
 pub trait VirtualSound {
-	/// sv_audio_source and its board, as addresses for sa_set_source.
-	fn source_fn(&self) -> usize;
-	fn source_user(&self) -> usize;
-	/// sv_midi_write and its board, as addresses for the MIDI sink.
-	fn midi_fn(&self) -> usize;
-	fn midi_user(&self) -> usize;
-	/// sv_ump_write and its board, as addresses for the UMP sink (MIDI 2.0 inputs).
-	fn ump_fn(&self) -> usize;
+	fn hold(&self) -> Option<BoardHold>;
 }
 
 pub struct VirtualInstrument {
@@ -50,20 +46,8 @@ impl VirtualInstrument {
 }
 
 impl VirtualSound for VirtualInstrument {
-	fn source_fn(&self) -> usize {
-		self.board.lib().audio_source() as usize
-	}
-	fn source_user(&self) -> usize {
-		self.board.handle() as usize
-	}
-	fn midi_fn(&self) -> usize {
-		self.board.lib().midi_sink() as usize
-	}
-	fn midi_user(&self) -> usize {
-		self.board.handle() as usize
-	}
-	fn ump_fn(&self) -> usize {
-		self.board.lib().ump_sink() as usize
+	fn hold(&self) -> Option<BoardHold> {
+		self.board.hold()
 	}
 }
 
@@ -342,7 +326,7 @@ impl VirtualStrisoRuntime {
 
 	fn stop_now(&self) {
 		let Some(inst) = self.inner.borrow_mut().instrument.take() else { return };
-		self.changed(); // SoundRouting detaches the source (it waits for the callback to leave it)
+		self.changed(); // SoundRouting detaches the source and the sinks, and lets go of their hold
 		self.keep_flash(Some(&inst));
 		inst.player.dispose();
 		inst.board.dispose();

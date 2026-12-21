@@ -1,12 +1,13 @@
 //! striso_audio (native/striso_audio) loaded at run time. Thin: every function returns at once
 //! (the library's own control thread opens the devices), so the calls run on the caller's thread.
 //! Names follow striso_audio.h.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::backend::{AudioBackend, AudioConfig, AudioDevice, AudioEvent, AudioStatus, AudioTransport, DevState, RecState};
+use crate::source::{Kept, OutputSource};
 
 const API_VERSION: i32 = 4;
 
@@ -421,11 +422,13 @@ pub struct NativeAudioBackend {
 	l: Rc<StrisoAudioLib>,
 	pub backend: i32,
 	inited: Cell<bool>,
+	/// the sources given to sa_set_source, while the output may call them
+	source: RefCell<Kept<dyn OutputSource>>,
 }
 
 impl NativeAudioBackend {
 	pub fn new(l: Rc<StrisoAudioLib>, backend: i32) -> Self {
-		Self { l, backend, inited: Cell::new(false) }
+		Self { l, backend, inited: Cell::new(false), source: RefCell::default() }
 	}
 
 	/// The library next to the app, or the reason it did not load.
@@ -638,6 +641,8 @@ impl AudioBackend for NativeAudioBackend {
 		// SAFETY: a plain C call
 		unsafe { (self.l.shutdown)() };
 		self.inited.set(false);
+		// the output's thread has ended: the source is detached at once (sa_shutdown leaves it set)
+		self.set_source(None);
 	}
 
 	fn request_devices(&self) {
@@ -742,9 +747,12 @@ impl AudioBackend for NativeAudioBackend {
 		unsafe { (self.l.request_mic)() }
 	}
 
-	unsafe fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
-		// SAFETY: fn_addr is an sa_source_fn (or 0) and user its pointer, valid as long as the
-		// caller promised (the trait's Safety)
-		unsafe { (self.l.set_source)(fn_addr as *mut c_void, user as *mut c_void) }
+	fn set_source(&self, src: Option<Rc<dyn OutputSource>>) -> i32 {
+		let (f, user) = src.as_ref().map_or((0, 0), |s| s.source());
+		// SAFETY: an sa_source_fn and its pointer (OutputSource's promise) or none, kept valid (in
+		// self.source) until a later call has returned with the callback out of them
+		let r = unsafe { (self.l.set_source)(f as *mut c_void, user as *mut c_void) };
+		self.source.borrow_mut().after(src, r == 0);
+		r
 	}
 }

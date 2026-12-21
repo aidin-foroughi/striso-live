@@ -6,6 +6,11 @@
 //! lock here (the library serialises them too), so a board disposed on one thread is never used
 //! by another: after [`VirtualBoard::dispose`] the calls answer as a board off the bus would
 //! (detached, no bytes, writes refused) and the renders fail.
+//!
+//! The native threads that call the library themselves, without that lock (the audio output's
+//! callback: sv_audio_source; the MIDI driver's thread: sv_midi_write, sv_ump_write), take a
+//! [`BoardHold`]: while one lives the native board is not destroyed. A dispose ends the board for
+//! every handle at once and destroys it when the last hold goes.
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -113,31 +118,67 @@ impl std::fmt::Display for BoardError {
 
 impl std::error::Error for BoardError {}
 
-struct Handle(*mut c_void);
-
-// SAFETY: the board's pointer is only used under the lock that holds it, and striso_virtual
-// serialises every call on a board ("calls may come from any thread").
-unsafe impl Send for Handle {}
-
-struct Inner {
+/// The native board: destroyed when the handles have let go of it (a dispose, or the last handle
+/// gone) and no [`BoardHold`] holds it.
+struct Native {
 	lib: Arc<StrisoVirtualLib>,
-	b: Mutex<Handle>,
-	realtime: AtomicBool,
+	b: *mut c_void,
 	/// the temporary copy of the factory store this board runs on (deleted with it)
 	temp_store: Option<std::path::PathBuf>,
 }
 
-impl Drop for Inner {
+// SAFETY: the handles call the board only under their lock; the holds' callers are the library's
+// own thread-safe entry points (sv_audio_source, sv_midi_write, sv_ump_write: "calls may come
+// from any thread"); the board is destroyed only when no one holds it.
+unsafe impl Send for Native {}
+unsafe impl Sync for Native {}
+
+impl Drop for Native {
 	fn drop(&mut self) {
-		let h = self.b.get_mut().unwrap_or_else(|e| e.into_inner());
-		if !h.0.is_null() {
-			// SAFETY: the board is ours and no one else holds it (the last handle is going)
-			unsafe { (self.lib.f.destroy)(h.0) };
-			h.0 = std::ptr::null_mut();
-		}
+		// SAFETY: the board is ours and no one holds it any more (the last share is going)
+		unsafe { (self.lib.f.destroy)(self.b) };
 		if let Some(t) = &self.temp_store {
 			let _ = std::fs::remove_file(t);
 		}
+	}
+}
+
+struct Inner {
+	lib: Arc<StrisoVirtualLib>,
+	/// None once disposed
+	b: Mutex<Option<Arc<Native>>>,
+	realtime: AtomicBool,
+}
+
+/// The board held for a native caller of the library that calls it without the handles' lock: the
+/// audio output's callback (sv_audio_source) and the MIDI driver's thread (sv_midi_write,
+/// sv_ump_write), each with the board as its user pointer. While a hold lives the board is not
+/// destroyed ([`VirtualBoard::dispose`] destroys it when the last hold goes). From
+/// [`VirtualBoard::hold`].
+pub struct BoardHold(Arc<Native>);
+
+impl BoardHold {
+	/// The native sv_board*, valid while this hold lives.
+	pub fn board(&self) -> *mut c_void {
+		self.0.b
+	}
+
+	/// The address of sv_audio_source: an audio callback for striso_audio's sa_set_source, with
+	/// [`BoardHold::board`] as its user pointer.
+	pub fn audio_source(&self) -> *mut c_void {
+		self.0.lib.f.audio_source
+	}
+
+	/// The address of sv_midi_write (the board's USB-MIDI input): a MIDI 1.0 sink for ioquay's
+	/// ioq_midi_set_sinks, with [`BoardHold::board`] as its user pointer.
+	pub fn midi_sink(&self) -> *mut c_void {
+		self.0.lib.f.midi_sink
+	}
+
+	/// The address of sv_ump_write (the board's MIDI 2.0 input): the UMP sink for ioquay's
+	/// ioq_midi_set_sinks, with [`BoardHold::board`] as its user pointer.
+	pub fn ump_sink(&self) -> *mut c_void {
+		self.0.lib.f.ump_sink
 	}
 }
 
@@ -196,43 +237,43 @@ impl VirtualBoard {
 			}
 			return Err(BoardError::Create(lib.last_error()));
 		}
-		Ok(Self(Arc::new(Inner { lib, b: Mutex::new(Handle(b)), realtime: AtomicBool::new(false), temp_store })))
+		let native = Arc::new(Native { lib: lib.clone(), b, temp_store });
+		Ok(Self(Arc::new(Inner { lib, b: Mutex::new(Some(native)), realtime: AtomicBool::new(false) })))
 	}
 
 	pub fn lib(&self) -> &Arc<StrisoVirtualLib> {
 		&self.0.lib
 	}
 
-	fn h(&self) -> MutexGuard<'_, Handle> {
+	fn h(&self) -> MutexGuard<'_, Option<Arc<Native>>> {
 		self.0.b.lock().unwrap_or_else(|e| e.into_inner())
 	}
 
 	/// A call on the board, or `none` when it is disposed.
 	fn with<T>(&self, none: T, f: impl FnOnce(&crate::bindings::Fns, *mut c_void) -> T) -> T {
 		let h = self.h();
-		if h.0.is_null() { none } else { f(&self.0.lib.f, h.0) }
+		match h.as_ref() {
+			None => none,
+			Some(n) => f(&self.0.lib.f, n.b),
+		}
 	}
 
 	pub fn disposed(&self) -> bool {
-		self.h().0.is_null()
+		self.h().is_none()
 	}
 
-	/// The native sv_board* (for sv_audio_source's user pointer and the MIDI sinks'); null once
-	/// disposed. Whoever hands it on stops using it before [`VirtualBoard::dispose`].
-	pub fn handle(&self) -> *mut c_void {
-		self.h().0
+	/// The board held for a native caller (see [`BoardHold`]); None once disposed.
+	pub fn hold(&self) -> Option<BoardHold> {
+		self.h().as_ref().map(|n| BoardHold(n.clone()))
 	}
 
-	/// Destroys the board now (its real-time thread stopped with it). Idempotent.
+	/// Ends the board for every handle now: their calls answer as a board off the bus would. The
+	/// native board (its real-time thread with it) is destroyed now, or when the last
+	/// [`BoardHold`] goes. Idempotent.
 	pub fn dispose(&self) {
-		let mut h = self.h();
-		if h.0.is_null() {
-			return;
-		}
-		// SAFETY: the board is valid, and no call on it runs (we hold its lock)
-		unsafe { (self.0.lib.f.destroy)(h.0) };
-		h.0 = std::ptr::null_mut();
+		let n = self.h().take();
 		self.0.realtime.store(false, Ordering::Relaxed);
+		drop(n); // (outside the lock: no handle's call is on it, and none can start)
 	}
 
 	pub fn firmware_version(&self) -> String {

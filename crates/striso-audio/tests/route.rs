@@ -11,6 +11,28 @@ use striso_audio::*;
 use striso_proto::rt::{ManualRuntime, Runtime};
 use support::at;
 
+/// A source for the fake backend alone (it never calls one), its drop counted: when the engine
+/// lets go of it.
+struct Src(usize, usize, Rc<std::cell::Cell<u32>>);
+
+// SAFETY: given only to FakeAudioBackend, which never calls a source
+unsafe impl OutputSource for Src {
+	fn source(&self) -> (usize, usize) {
+		(self.0, self.1)
+	}
+}
+
+impl Drop for Src {
+	fn drop(&mut self) {
+		self.2.set(self.2.get() + 1);
+	}
+}
+
+fn src(f: usize, user: usize) -> (Rc<dyn OutputSource>, Rc<std::cell::Cell<u32>>) {
+	let gone = Rc::new(std::cell::Cell::new(0));
+	(Rc::new(Src(f, user, gone.clone())), gone)
+}
+
 fn make(m: &ManualRuntime, fake: &Rc<FakeAudioBackend>, route: AudioRoute, through: bool) -> ThroughPc {
 	let t0 = at(2026, 10, 24, 12, 0, 0);
 	let clock = m.clone();
@@ -87,15 +109,18 @@ fn source_the_output_alone_exclusive_on_windows_the_granted_mode_the_source_atta
 	assert!(pc.playing());
 	assert!(pc.message().starts_with("Playing the virtual Striso"));
 	assert!(pc.granted_line().starts_with("Output: "));
-	assert!(unsafe { pc.set_source(123, 456) });
+	let (s, gone) = src(123, 456);
+	assert!(pc.set_source(Some(s)));
 	assert_eq!(fake.s().source_fn, 123);
-	pc.clear_source();
+	assert_eq!(gone.get(), 0, "the engine keeps the source while it is attached");
+	pc.set_source(None);
 	assert_eq!(fake.s().source_fn, 0);
+	assert_eq!(gone.get(), 1, "let go of once detached");
 	pc.dispose();
 }
 
-/// The source's owner frees it once set_source returns: a callback still inside it after the
-/// library's wait (SA_ERR_BUSY) is waited for again, never taken as detached.
+/// A source is let go of only once the output callback has left it: a callback still inside it
+/// after the library's wait (SA_ERR_BUSY) is waited for again, the source kept meanwhile.
 #[test]
 fn source_a_detach_the_callback_has_not_left_yet_is_waited_for() {
 	let m = ManualRuntime::new();
@@ -103,17 +128,37 @@ fn source_a_detach_the_callback_has_not_left_yet_is_waited_for() {
 	let pc = make(&m, &fake, AudioRoute::Source, false);
 	pc.start();
 	secs(&m, 3.0);
-	assert!(unsafe { pc.set_source(123, 456) });
+	let (a, a_gone) = src(123, 456);
+	assert!(pc.set_source(Some(a)));
 	let sets = fake.s().source_sets;
 	fake.s().source_busy = 2;
-	assert!(pc.clear_source());
+	assert!(pc.set_source(None));
 	assert_eq!(fake.s().source_fn, 0);
 	assert_eq!(fake.s().source_sets - sets, 3);
+	assert_eq!(a_gone.get(), 1, "let go of after the set that found the callback out of it");
+	let (a, a_gone) = src(123, 456);
+	assert!(pc.set_source(Some(a)));
 	fake.s().source_busy = 1;
-	assert!(unsafe { pc.set_source(321, 654) }, "a swap: the new source set once the old one is left");
+	let (b, b_gone) = src(321, 654);
+	assert!(pc.set_source(Some(b)), "a swap: the new source set once the old one is left");
 	assert_eq!(fake.s().source_fn, 321);
 	assert_eq!(fake.s().source_user, 654);
+	assert_eq!((a_gone.get(), b_gone.get()), (1, 0));
 	pc.dispose();
+}
+
+/// Backend level: a detach that came back busy keeps the source (the callback may still be inside
+/// it) until a later set is out of it.
+#[test]
+fn source_kept_by_the_backend_through_a_busy_detach() {
+	let fake = FakeAudioBackend::default();
+	let (a, gone) = src(1, 2);
+	assert_eq!(fake.set_source(Some(a)), 0);
+	fake.s().source_busy = 1;
+	assert_eq!(fake.set_source(None), SA_ERR_BUSY);
+	assert_eq!(gone.get(), 0, "busy: still held");
+	assert_eq!(fake.set_source(None), 0);
+	assert_eq!(gone.get(), 1);
 }
 
 #[test]

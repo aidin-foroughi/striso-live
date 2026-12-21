@@ -5,9 +5,11 @@
 //! = true`); the actions are methods.
 use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::backend::{AudioBackend, AudioConfig, AudioDevice, AudioErr, AudioEvent, AudioStatus, DevState, Ev, Mic, RecState, SA_ERR_BUSY};
+use crate::source::{Kept, OutputSource};
 
 /// What a test sets and reads of the fake.
 pub struct FakeState {
@@ -48,6 +50,8 @@ pub struct FakeState {
 	/// The next this many sets find the output callback still in the previous source
 	/// (SA_ERR_BUSY): it is detached, the new one not set.
 	pub source_busy: i64,
+	/// the sources set, kept as the native backend keeps them
+	source: Kept<dyn OutputSource>,
 	st: AudioStatus,
 	pending: AudioConfig,
 	gen_: i64,
@@ -92,6 +96,7 @@ impl FakeAudioBackend {
 			source_user: 0,
 			source_sets: 0,
 			source_busy: 0,
+			source: Kept::default(),
 			st: AudioStatus::default(),
 			pending: AudioConfig::off(),
 			gen_: 0,
@@ -415,16 +420,17 @@ impl AudioBackend for FakeAudioBackend {
 		self.0.borrow_mut().mic_requested = true;
 	}
 
-	unsafe fn set_source(&self, fn_addr: usize, user: usize) -> i32 {
+	fn set_source(&self, src: Option<Rc<dyn OutputSource>>) -> i32 {
 		let mut s = self.0.borrow_mut();
 		s.source_sets += 1;
 		if s.source_busy > 0 {
 			s.source_busy -= 1;
 			(s.source_fn, s.source_user) = (0, 0);
+			s.source.after(src, false);
 			return SA_ERR_BUSY;
 		}
-		s.source_fn = fn_addr;
-		s.source_user = user;
+		(s.source_fn, s.source_user) = src.as_ref().map_or((0, 0), |x| x.source());
+		s.source.after(src, true);
 		0
 	}
 }

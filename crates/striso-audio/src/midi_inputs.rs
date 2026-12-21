@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use striso_proto::rt::{Rt, Signal, Subscription, Task};
 
 use crate::midi::{MIDI_ERR_IN_USE, MIDI_ERR_SYSTEM, MIDI_OK, MidiBackend, MidiDevice, MidiEvent, midi_error_text};
+use crate::source::MidiSinks;
 
 /// What an input is doing, for the picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -611,23 +612,12 @@ impl MidiInputs {
 		self.run(|c| c.select(id, on));
 	}
 
-	/// The native sinks (striso_virtual's sv_midi_write for MIDI 1.0 inputs, sv_ump_write for MIDI
-	/// 2.0 ones, and their board), by address; 0 detaches (returns once no call to the previous
-	/// ones runs).
-	///
-	/// # Safety
-	/// As [`MidiBackend::set_sinks`]: the functions and their board valid until the sinks are
-	/// cleared ([`MidiInputs::clear_sinks`]) or set again.
-	pub unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
+	/// The native sinks (a virtual board's [`striso_virtual::BoardHold`]: sv_midi_write for MIDI
+	/// 1.0 inputs, sv_ump_write for MIDI 2.0 ones); None detaches. Returns once no call to the
+	/// previous ones runs; the backend keeps the sinks while the driver may call them.
+	pub fn set_sinks(&self, sinks: Option<Rc<dyn MidiSinks>>) {
 		let b = self.core().backend.clone();
-		// SAFETY: the caller's promise
-		unsafe { b.set_sinks(midi1_fn, ump_fn, user) };
-	}
-
-	/// No sinks (returns once no call to the previous ones runs).
-	pub fn clear_sinks(&self) {
-		let b = self.core().backend.clone();
-		b.clear_sinks();
+		b.set_sinks(sinks);
 	}
 
 	/// Why there is no MIDI 2.0 on this system ('' when there is).

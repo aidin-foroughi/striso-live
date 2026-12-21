@@ -9,10 +9,14 @@
 //! the wall clock while it does not (the status then says "No sound: ...").
 //! MIDI 1.0 inputs give their bytes to sv_midi_write, MIDI 2.0 inputs their Universal MIDI Packets
 //! to sv_ump_write, both untouched, from the driver's thread.
+//! The output and the MIDI inputs get the board as a hold (striso_virtual's BoardHold): while they
+//! have it, the board is not destroyed, whatever stops it.
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use striso_audio::{AudioRoute, DevState, MidiInputs, ThroughPc, ThroughState};
+
+use striso_virtual::BoardHold;
 
 use super::machine::{Mode, SessionState};
 use super::resources::{Res, Resources};
@@ -21,6 +25,8 @@ use crate::virtual_support::VirtualSound;
 #[derive(Default)]
 struct Inner {
 	v: Option<Rc<dyn VirtualSound>>,
+	/// its board, held for the output and the MIDI inputs (None: it has stopped)
+	hold: Option<Rc<BoardHold>>,
 	/// why there is no sound (the output can't play the virtual board)
 	silent: Option<String>,
 	midi_on: bool,
@@ -93,15 +99,13 @@ impl SoundRouting {
 		};
 		if changed && let Some(m) = &self.midi {
 			if midi_wanted {
-				if let Some(v) = &v {
-					// SAFETY: the instrument's sinks and board; cleared (swap, dispose) before the
-					// instrument is let go of
-					unsafe { m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user()) };
+				if let Some(h) = self.inner.borrow().hold.clone() {
+					m.set_sinks(Some(h));
 				}
 				m.start();
 			} else {
 				m.stop();
-				m.clear_sinks();
+				m.set_sinks(None);
 			}
 		}
 		self.resources_now();
@@ -110,22 +114,29 @@ impl SoundRouting {
 	fn swap(&self, v: Option<Rc<dyn VirtualSound>>) {
 		let (old, midi_on) = {
 			let mut i = self.inner.borrow_mut();
+			i.hold = None;
 			(i.v.take(), i.midi_on)
 		};
 		if old.is_some() {
 			// the callback leaves the old board before this returns (it keeps its own clock)
-			self.audio.clear_source();
+			self.audio.set_source(None);
 			if midi_on && let Some(m) = &self.midi {
-				m.clear_sinks();
+				m.set_sinks(None);
 			}
 		}
 		self.inner.borrow_mut().silent = None;
 		let Some(v) = v else { return };
-		self.inner.borrow_mut().v = Some(v.clone());
-		// SAFETY: the instrument's source and board: the instrument stops (virtual_support's
-		// stop_now) only after this routing has let go of it (swap to None, dispose: clear_source
-		// returns once the output's callback has left it)
-		if !unsafe { self.audio.set_source(v.source_fn(), v.source_user()) } {
+		let hold = v.hold().map(Rc::new);
+		{
+			let mut i = self.inner.borrow_mut();
+			i.v = Some(v);
+			i.hold = hold.clone();
+		}
+		let Some(h) = hold else {
+			self.inner.borrow_mut().silent = Some("the virtual Striso has stopped".into());
+			return;
+		};
+		if !self.audio.set_source(Some(h.clone())) {
 			let why = if self.audio.core().backend.is_none() {
 				"audio is off in this run"
 			} else {
@@ -134,8 +145,7 @@ impl SoundRouting {
 			self.inner.borrow_mut().silent = Some(why.into());
 		}
 		if midi_on && let Some(m) = &self.midi {
-			// SAFETY: as the source's
-			unsafe { m.set_sinks(v.midi_fn(), v.ump_fn(), v.midi_user()) };
+			m.set_sinks(Some(h));
 		}
 	}
 
@@ -185,16 +195,17 @@ impl SoundRouting {
 	pub fn dispose(&self) {
 		let (had_v, midi_on) = {
 			let mut i = self.inner.borrow_mut();
+			i.hold = None;
 			let had = i.v.take().is_some();
 			let m = std::mem::replace(&mut i.midi_on, false);
 			(had, m)
 		};
 		if had_v {
-			self.audio.clear_source();
+			self.audio.set_source(None);
 		}
 		if midi_on && let Some(m) = &self.midi {
 			m.stop();
-			m.clear_sinks();
+			m.set_sinks(None);
 		}
 	}
 }

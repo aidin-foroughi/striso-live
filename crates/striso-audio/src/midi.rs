@@ -8,6 +8,9 @@
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::rc::Rc;
+
+use crate::source::{Kept, MidiSinks};
 
 /// ioquay_midi.h's error codes.
 pub const MIDI_OK: i32 = 0;
@@ -148,22 +151,11 @@ pub trait MidiBackend {
 	fn close(&self, id: &str);
 	fn close_all(&self);
 
-	/// The sinks by address, called on the MIDI driver's thread with one user (the sv_board*):
-	/// `midi1_fn` `int32_t (*)(void* user, const uint8_t* packets, int32_t n)` for MIDI 1.0 inputs
-	/// (striso_virtual's sv_midi_write), `ump_fn` `int32_t (*)(void* user, const uint32_t* words,
-	/// int32_t n)` for MIDI 2.0 inputs (sv_ump_write). 0: none. Returns only when no call to the
-	/// previous sinks is still running (ioquay's ioq_midi_set_sinks).
-	///
-	/// # Safety
-	/// Each address is such a function (or 0) and `user` a pointer it takes, valid until a later
-	/// call has returned: the driver's thread calls them until then.
-	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize);
-
-	/// No sinks: [`MidiBackend::set_sinks`] of nothing.
-	fn clear_sinks(&self) {
-		// SAFETY: 0s are no sinks
-		unsafe { self.set_sinks(0, 0, 0) }
-	}
+	/// The sinks the MIDI driver's thread calls (striso_virtual's sv_midi_write for MIDI 1.0
+	/// inputs, sv_ump_write for MIDI 2.0 ones, with their board); None: none. Returns only when no
+	/// call to the previous sinks is still running (ioquay's ioq_midi_set_sinks). The backend keeps
+	/// the sinks until a later call (or its shutdown) has returned (crate::source).
+	fn set_sinks(&self, sinks: Option<Rc<dyn MidiSinks>>);
 
 	/// Raw MIDI bytes through the parser, sink and monitor as the device with that id (an unknown
 	/// id: a virtual device). Returns the channel messages produced, or an error code.
@@ -331,6 +323,8 @@ pub struct FakeMidiState {
 	pub on_sink: Option<crate::backend::Callback<[u8]>>,
 	pub sink_fn: usize,
 	pub sink_user: usize,
+	/// the sinks set, kept as the native backend keeps them
+	sinks: Kept<dyn MidiSinks>,
 	/// Every open and close asked, in order ("open id", "close id").
 	pub calls: Vec<String>,
 	pub events_lost: i64,
@@ -462,6 +456,7 @@ impl FakeMidiBackend {
 			on_sink: None,
 			sink_fn: 0,
 			sink_user: 0,
+			sinks: Kept::default(),
 			calls: Vec::new(),
 			events_lost: 0,
 			system: Vec::new(),
@@ -577,6 +572,9 @@ impl MidiBackend for FakeMidiBackend {
 		s.events.clear();
 		s.sink_fn = 0;
 		s.sink_user = 0;
+		s.ump_sink_fn = 0;
+		s.ump_sink_user = 0;
+		s.sinks.after(None, true);
 		s.inited = false;
 		s.gen_ += 1;
 	}
@@ -654,12 +652,14 @@ impl MidiBackend for FakeMidiBackend {
 		s.refresh();
 	}
 
-	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
+	fn set_sinks(&self, sinks: Option<Rc<dyn MidiSinks>>) {
 		let mut s = self.0.borrow_mut();
+		let (midi1_fn, ump_fn, user) = sinks.as_ref().map_or((0, 0, 0), |x| x.sinks());
 		s.sink_fn = midi1_fn;
 		s.sink_user = if midi1_fn == 0 { 0 } else { user };
 		s.ump_sink_fn = ump_fn;
 		s.ump_sink_user = if ump_fn == 0 { 0 } else { user };
+		s.sinks.after(sinks, true);
 	}
 
 	fn inject(&self, id: &str, bytes: &[u8]) -> i32 {

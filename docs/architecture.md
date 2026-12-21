@@ -107,8 +107,10 @@ sense (e.g. `ready` while Idle) and says so in the log.
   it (`sa_set_source` with `sv_audio_source`: the callback only copies what was rendered, takes no
   lock and allocates nothing, and its calls pace the board); when the output does not open or
   stalls, the wall clock paces it and the status says "No sound: …".
-  Detaching the source waits until the callback has left it (`sa_set_source` returns then), so
-  the board can be destroyed right after.
+  The output and the MIDI inputs get the board as a hold (striso-virtual's `BoardHold`, given to
+  striso-audio as its `OutputSource` and `MidiSinks`): the engine keeps it until a detach has
+  returned with the callback out of it (`sa_set_source`, `ioq_midi_set_sinks`), and while it is
+  held the board is not destroyed, whoever disposes it.
 - **MIDI**: the chosen inputs are opened while Virtual is live (WinMM, Windows MIDI Services /
   CoreMIDI: ioquay's, in the `striso_audio` library). Bytes go from the driver thread through a parser to
   `sv_midi_write` (USB-MIDI packets) with nothing of the app's on the path. The firmware's own MIDI input

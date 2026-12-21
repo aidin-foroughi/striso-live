@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 striso-proto.workspace = true
+# Virtual's board, held while the output and the MIDI inputs call it (source.rs)
+striso-virtual.workspace = true
 futures.workspace = true
 libloading.workspace = true
 regex.workspace = true

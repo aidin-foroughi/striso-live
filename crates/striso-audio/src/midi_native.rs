@@ -2,11 +2,13 @@
 //! Uses the library StrisoAudioLib already loaded; a build without it (no ioq_midi_init) gives
 //! None. The tests' sinks and source (ioquay_test.h) are in the test build of the library only
 //! (striso_audio_testing): NativeMidiBackend::testing.
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::rc::Rc;
 
 use crate::midi::{MIDI_OK, MidiBackend, MidiDevice, MidiEvent};
 use crate::native::{StrisoAudioLib, c_str, c_string};
+use crate::source::{Kept, MidiSinks};
 
 /// ioquay_midi.h's IOQ_MIDI_API_VERSION this binding is written for.
 pub const MIDI_API_VERSION: i32 = 3;
@@ -56,6 +58,8 @@ pub struct NativeMidiBackend {
 	close_: unsafe extern "C" fn(Cs) -> i32,
 	close_all_: unsafe extern "C" fn(),
 	set_sinks_: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+	/// the sinks given to ioq_midi_set_sinks, while the driver's thread may call them
+	sinks: RefCell<Kept<dyn MidiSinks>>,
 	inject_: unsafe extern "C" fn(Cs, *const u8, i32) -> i32,
 	events_: unsafe extern "C" fn(*mut SaMidiEvent, i32) -> i32,
 	events_lost_: unsafe extern "C" fn() -> u32,
@@ -110,6 +114,7 @@ impl NativeMidiBackend {
 			close_: get!(lib, "ioq_midi_close"),
 			close_all_: get!(lib, "ioq_midi_close_all"),
 			set_sinks_: get!(lib, "ioq_midi_set_sinks"),
+			sinks: RefCell::default(),
 			inject_: get!(lib, "ioq_midi_inject"),
 			events_: get!(lib, "ioq_midi_events"),
 			events_lost_: get!(lib, "ioq_midi_events_lost"),
@@ -162,16 +167,27 @@ impl NativeMidiBackend {
 	}
 }
 
-impl MidiTesting {
-	/// The address of ioq_test_midi_sink: a sink that records what it gets (all or none, as a
-	/// board's receiver).
-	pub fn sink_address(&self) -> usize {
-		self.sink_
-	}
+/// [`MidiTesting::sinks`]: the library's test sinks, the library kept loaded with them.
+struct TestSinks {
+	_l: Rc<StrisoAudioLib>,
+	midi1: usize,
+	ump: usize,
+}
 
-	/// The address of ioq_test_ump_sink: records the words it gets.
-	pub fn ump_sink_address(&self) -> usize {
-		self.ump_sink_
+// SAFETY: ioq_test_midi_sink and ioq_test_ump_sink (or none), which take any user pointer (they
+// record what they get), in the library this value keeps loaded
+unsafe impl MidiSinks for TestSinks {
+	fn sinks(&self) -> (usize, usize, usize) {
+		(self.midi1, self.ump, 0)
+	}
+}
+
+impl MidiTesting {
+	/// The test sinks for [`MidiBackend::set_sinks`]: ioq_test_midi_sink (`midi1`: records the
+	/// packets it gets, all or none, as a board's receiver) and ioq_test_ump_sink (`ump`: records the
+	/// words it gets).
+	pub fn sinks(&self, midi1: bool, ump: bool) -> Rc<dyn MidiSinks> {
+		Rc::new(TestSinks { _l: self._l.clone(), midi1: if midi1 { self.sink_ } else { 0 }, ump: if ump { self.ump_sink_ } else { 0 } })
 	}
 
 	/// Takes what ioq_test_midi_sink recorded (the packets, 4 bytes each).
@@ -218,6 +234,8 @@ impl MidiBackend for NativeMidiBackend {
 	fn shutdown(&self) {
 		// SAFETY: a plain C call
 		unsafe { (self.shutdown_)() }
+		// (ioq_midi_shutdown clears the sinks under the delivery's lock: none runs now)
+		self.sinks.borrow_mut().after(None, true);
 	}
 
 	fn refresh(&self) -> i64 {
@@ -271,10 +289,13 @@ impl MidiBackend for NativeMidiBackend {
 		unsafe { (self.close_all_)() }
 	}
 
-	unsafe fn set_sinks(&self, midi1_fn: usize, ump_fn: usize, user: usize) {
-		// SAFETY: the addresses are the sinks' functions (or 0) and their user, valid as long as the
-		// caller promised (the trait's Safety)
+	fn set_sinks(&self, sinks: Option<Rc<dyn MidiSinks>>) {
+		let (midi1_fn, ump_fn, user) = sinks.as_ref().map_or((0, 0, 0), |s| s.sinks());
+		// SAFETY: the sinks' functions (or 0) and their user (MidiSinks' promise), kept valid (in
+		// self.sinks) until a later call has returned: it returns with no call to the previous
+		// ones running
 		unsafe { (self.set_sinks_)(midi1_fn as *mut c_void, ump_fn as *mut c_void, user as *mut c_void) }
+		self.sinks.borrow_mut().after(sinks, true);
 	}
 
 	fn inject(&self, id: &str, bytes: &[u8]) -> i32 {

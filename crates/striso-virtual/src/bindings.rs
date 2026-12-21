@@ -276,23 +276,6 @@ impl StrisoVirtualLib {
 		unsafe { cstr((self.f.last_error)()) }
 	}
 
-	/// The address of sv_audio_source: an audio callback for striso_audio's sa_set_source.
-	pub fn audio_source(&self) -> *mut c_void {
-		self.f.audio_source
-	}
-
-	/// The address of sv_midi_write (the board's USB-MIDI input): a sink for striso_audio's MIDI
-	/// inputs (ioquay's ioq_midi_set_sinks), the board as its user pointer.
-	pub fn midi_sink(&self) -> *mut c_void {
-		self.f.midi_sink
-	}
-
-	/// The address of sv_ump_write (the board's MIDI 2.0 input): the UMP sink for MIDI 2.0 inputs
-	/// (ioquay's ioq_midi_set_sinks), the board as its user pointer.
-	pub fn ump_sink(&self) -> *mut c_void {
-		self.f.ump_sink
-	}
-
 	/// The message of the last load that failed.
 	pub fn load_error() -> Option<String> {
 		registry().load_error.clone()

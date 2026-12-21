@@ -27,6 +27,7 @@ use crate::auto_buffer::{AutoBuffer, AutoMemory, AutoTiming, BoardBuffer, Time};
 use crate::backend::{
 	AudioBackend, AudioConfig, AudioDevice, AudioErr, AudioEvent, AudioStatus, AudioTransport, DevState, Ev, Mic, RecState, SA_ERR_BUSY,
 };
+use crate::source::OutputSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThroughState {
@@ -562,33 +563,22 @@ impl ThroughCore {
 		self.tick();
 	}
 
-	/// The native source the output plays in the source route (sa_set_source: `fn_addr` and its
-	/// `user` pointer as addresses; 0, 0 detaches). Returns once the output callback has left the
-	/// previous source, so its owner may go right after: a callback still inside it after the
-	/// library's wait is waited for again, never left running in a source its owner frees. False
-	/// when it cannot be set (no engine).
-	///
-	/// # Safety
-	/// As [`AudioBackend::set_source`]: the function and its pointer valid until the source is
-	/// cleared or set again.
-	pub unsafe fn set_source(&mut self, fn_addr: usize, user: usize) -> bool {
+	/// The native source the output plays in the source route (sa_set_source); None detaches. The
+	/// backend keeps the source while the output may call it, so its giver may let go of it at
+	/// any time. Returns once the output callback has left the previous source: a callback still
+	/// inside it after the library's wait is waited for again. False when it cannot be set (no
+	/// engine).
+	pub fn set_source(&mut self, src: Option<Rc<dyn OutputSource>>) -> bool {
 		let Some(b) = self.backend.clone() else { return false };
 		if !self.ensure_init() {
 			return false;
 		}
 		loop {
-			// SAFETY: the caller's promise
-			match unsafe { b.set_source(fn_addr, user) } {
+			match b.set_source(src.clone()) {
 				SA_ERR_BUSY => self.log("audio: the output callback is still in the previous source after 500 ms: waiting for it"),
 				r => return r == 0,
 			}
 		}
-	}
-
-	/// No source: [`ThroughCore::set_source`] of nothing.
-	pub fn clear_source(&mut self) -> bool {
-		// SAFETY: 0 and 0 are no source
-		unsafe { self.set_source(0, 0) }
 	}
 
 	fn dispose(&mut self) {
@@ -1770,17 +1760,8 @@ impl ThroughPc {
 	}
 
 	/// [`ThroughCore::set_source`].
-	///
-	/// # Safety
-	/// As [`AudioBackend::set_source`].
-	pub unsafe fn set_source(&self, fn_addr: usize, user: usize) -> bool {
-		// SAFETY: the caller's promise
-		self.run(|c| unsafe { c.set_source(fn_addr, user) })
-	}
-
-	/// [`ThroughCore::clear_source`].
-	pub fn clear_source(&self) -> bool {
-		self.run(|c| c.clear_source())
+	pub fn set_source(&self, src: Option<Rc<dyn OutputSource>>) -> bool {
+		self.run(|c| c.set_source(src))
 	}
 
 	pub fn set_through(&self, on: bool) {
