@@ -156,8 +156,7 @@ impl AppController {
 		if usb_board {
 			self.trace(&format!("voice list ({})", self.st().voices.len()), false);
 		}
-		c.start_stream();
-		self.session.resources.up(Res::STREAM, "StcS");
+		self.session.start_stream(&c);
 		None
 	}
 
@@ -255,9 +254,7 @@ impl AppController {
 			"Stcy every 250 ms",
 		);
 		if usb_board {
-			let me = self.clone();
-			let c5 = c.clone();
-			self.rt.spawn(async move { me.poll_usb_audio(c5).await }).detach();
+			self.poll_usb_audio(c.clone());
 		}
 		self.schedule_tuning_poll();
 		// the first time a board with a MIDI input plays: every MIDI input there is plays it (the
@@ -660,9 +657,9 @@ impl AppController {
 
 	/// While Through PC plays: the board's own USB audio counters every 2 s (StcU; they reset on
 	/// every call), so a dropout can be told apart: on the board, in the computer's input, in its
-	/// output. The first reply after starting only sets the baseline (it counts since whenever U
-	/// was last asked). Firmware that does not answer is not asked again in this session.
-	async fn poll_usb_audio(self: Rc<Self>, c: Rc<StrisoClient>) {
+	/// output; and the board's ring target (BoardAudioLink: a reply that did not come is flagged and
+	/// asked again). A poller of the session (Res::USB_AUDIO_POLL): it ends with the board.
+	fn poll_usb_audio(self: &Rc<Self>, c: Rc<StrisoClient>) {
 		let (c1, c2) = (c.clone(), c.clone());
 		let w = self.me.clone();
 		let w2 = self.me.clone();
@@ -687,7 +684,18 @@ impl AppController {
 				s.audio_state.ping();
 			}
 		}));
-		link.run().await;
+		let link = Rc::new(link);
+		let rt = self.rt.clone();
+		let every = link.every;
+		self.session.every(
+			Res::USB_AUDIO_POLL,
+			every,
+			move || {
+				let l = link.clone();
+				rt.spawn(async move { l.poll().await }).detach();
+			},
+			"StcU, Stct every 2 s while Through PC plays",
+		);
 	}
 
 	/// One load reading (the session's load poller, every second).

@@ -2,8 +2,9 @@
 //! (console StcU; they reset on every call), so a dropout can be told apart (on the board, in the
 //! computer's input, in its output), and the board's ring target (Stct) as ThroughPc wants it
 //! (Auto or the chosen one). The first reply after starting only sets the baseline (it counts
-//! since whenever U was last asked). A target the board did not answer is asked again at the next
-//! poll.
+//! since whenever U was last asked). A reply that did not come (counters or target) is flagged in
+//! the log once and asked again at the next poll: a board busy for a moment is not a board without
+//! the command.
 //!
 //! Shared by the app (its controller, over its StrisoClient) and the bench (crates/striso-bench,
 //! over its console), so both run the same policy.
@@ -44,7 +45,7 @@ pub struct BoardAudioLink {
 	pub audio: ThroughPc,
 	pub get_stats: GetStats,
 	pub set_target: SetTarget,
-	/// Still the same connection (false ends the loop).
+	/// Still the same connection (false: a poll does nothing more; ends `run`).
 	pub alive: Box<dyn Fn() -> bool>,
 	/// Skip this round (connecting, saving to the board).
 	pub paused: Box<dyn Fn() -> bool>,
@@ -58,6 +59,12 @@ pub struct BoardAudioLink {
 	pub target_set: Cell<Option<i64>>,
 	/// A target was not answered (logged once).
 	pub target_missed: Cell<bool>,
+	/// The counters were not answered (logged once, until they are again).
+	pub stats_missed: Cell<bool>,
+	/// The next reply is the baseline.
+	baseline: Cell<bool>,
+	/// A poll is under way (a slow reply is not asked twice).
+	polling: Cell<bool>,
 	pub rt: Rt,
 }
 
@@ -83,6 +90,9 @@ impl BoardAudioLink {
 			every: Duration::from_secs(2),
 			target_set: Cell::new(None),
 			target_missed: Cell::new(false),
+			stats_missed: Cell::new(false),
+			baseline: Cell::new(true),
+			polling: Cell::new(false),
 			rt,
 		}
 	}
@@ -113,50 +123,59 @@ impl BoardAudioLink {
 		}
 	}
 
-	/// Runs until `alive` says no or the board stops answering (3 misses).
+	/// Polls every `every` until `alive` says no (the bench; the app polls from its session's timer).
 	pub async fn run(&self) {
-		let mut misses = 0;
-		let mut baseline = true;
-		while (self.alive)() && misses < 3 {
+		while (self.alive)() {
 			self.rt.sleep(self.every).await;
-			if !(self.alive)() || (self.paused)() {
-				continue;
-			}
-			if !self.audio.playing() {
-				baseline = true;
-				continue;
-			}
-			let s = (self.get_stats)().await;
-			if !(self.alive)() {
-				return;
-			}
-			let Some(s) = s else {
-				misses += 1;
-				if misses == 3 {
-					(self.log)("the board does not report its USB audio counters (StcU): board-side dropouts are not counted");
-				}
-				continue;
-			};
-			misses = 0;
-			if baseline {
-				baseline = false;
-				let t = s.ring_target.map_or("?".to_string(), |t| t.to_string());
-				(self.log)(&format!("board USB audio: ring target {t} frames"));
-				if s.drops() > 0 {
-					(self.log)(&format!(
-						"board USB audio before this: {} underruns, {} host-skipped frames (not counted)",
-						s.underruns.unwrap_or(0),
-						s.host_skipped.unwrap_or(0)
-					));
-				}
-				self.set_target_now().await;
-				continue;
-			}
-			if let Some(f) = &self.on_stats {
-				f(&s);
-			}
-			self.audio.board_stats(board_audio_stats_of(&s));
-			self.set_target_now().await;
+			self.poll().await;
 		}
+	}
+
+	/// One round: the counters (the first after Through PC starts: the baseline), then the target.
+	pub async fn poll(&self) {
+		if !(self.alive)() || (self.paused)() || self.polling.replace(true) {
+			return;
+		}
+		self.poll_once().await;
+		self.polling.set(false);
+	}
+
+	async fn poll_once(&self) {
+		if !self.audio.playing() {
+			self.baseline.set(true);
+			return;
+		}
+		let s = (self.get_stats)().await;
+		if !(self.alive)() {
+			return;
+		}
+		let Some(s) = s else {
+			if !self.stats_missed.replace(true) {
+				(self.log)("the board did not report its USB audio counters (StcU): asked again at the next poll");
+			}
+			return;
+		};
+		if self.stats_missed.replace(false) {
+			(self.log)("the board reports its USB audio counters again");
+			self.baseline.set(true);
+		}
+		if self.baseline.replace(false) {
+			let t = s.ring_target.map_or("?".to_string(), |t| t.to_string());
+			(self.log)(&format!("board USB audio: ring target {t} frames"));
+			if s.drops() > 0 {
+				(self.log)(&format!(
+					"board USB audio before this: {} underruns, {} host-skipped frames (not counted)",
+					s.underruns.unwrap_or(0),
+					s.host_skipped.unwrap_or(0)
+				));
+			}
+			self.set_target_now().await;
+			return;
+		}
+		if let Some(f) = &self.on_stats {
+			f(&s);
+		}
+		self.audio.board_stats(board_audio_stats_of(&s));
+		self.set_target_now().await;
 	}
 }

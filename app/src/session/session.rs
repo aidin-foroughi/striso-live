@@ -834,6 +834,13 @@ impl Session {
 		self.resources.up(name, &if what.is_empty() { format!("every {} ms", d.as_millis()) } else { what.to_string() });
 	}
 
+	/// The board's stream (StcS), once the host has read the board: the session's resource, ended
+	/// with the board.
+	pub fn start_stream(&self, c: &striso_proto::client::StrisoClient) {
+		c.start_stream();
+		self.resources.up(Res::STREAM, "StcS");
+	}
+
 	pub fn stop_every(&self, name: &str) {
 		let t = self.inner.borrow_mut().timers.remove(name);
 		drop(t);
