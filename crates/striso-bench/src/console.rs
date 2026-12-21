@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, StreamExt};
 use regex::Regex;
-use striso_proto::protocol::{Cmd, select_voice_command};
+use striso_proto::protocol::{Cmd, parse_load, parse_version, parse_voice_line, parse_voice_select, select_voice_command};
 use striso_proto::rt::{Completer, Rt, Signal, Task};
 use striso_proto::transport::WRITE_TIMEOUT;
 use striso_proto::usb_audio_stats::{
@@ -42,10 +42,6 @@ static SENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"usb audio marker ?(\d+)?: (lost|not streaming|busy)").expect("regex"));
 static ECHO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"usb audio echo: held (\d+) us").expect("regex"));
-static VOICE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ *]?)\s*(\d+) (\S.*)$").expect("regex"));
-static VOICE_SELECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^voice \d+ (.+)$").expect("regex"));
-static LOAD_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)").expect("regex"));
-static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d\d-\d\d_v[\w.\-]+").expect("regex"));
 
 impl MarkerReply {
 	pub fn status_only(seq: i64, status: &str) -> Self {
@@ -219,14 +215,11 @@ impl UsbConsole {
 	pub async fn voices(&self) -> Vec<(i64, String, bool)> {
 		let out = Rc::new(RefCell::new(Vec::new()));
 		let o = out.clone();
-		let re = &*VOICE_LINE;
 		self.ask::<bool>(
 			Cmd::voices(),
 			move |l| {
-				if let Some(m) = re.captures(l)
-					&& !l.starts_with("usb audio")
-				{
-					o.borrow_mut().push((m[2].parse().unwrap_or(0), m[3].to_string(), &m[1] == "*"));
+				if let Some(v) = parse_voice_line(l) {
+					o.borrow_mut().push((i64::from(v.index), v.name, v.current));
 				}
 				None
 			},
@@ -239,20 +232,14 @@ impl UsbConsole {
 	/// Selects voice `n` (StcW, any entry): its name, or None.
 	pub async fn select_voice(&self, n: i32) -> Option<String> {
 		let c = select_voice_command(n).ok()?;
-		let re = &*VOICE_SELECTED;
-		self.ask::<String>(c, move |l| re.captures(l).map(|m| m[1].to_string()), Duration::from_millis(800)).await.reply
+		self.ask::<String>(c, |l| parse_voice_select(l).and_then(|v| v.name), Duration::from_millis(800)).await.reply
 	}
 
 	/// The synth's DSP load since the last call ('L'): (blocks, avg, peak, budget cycles).
 	pub async fn synth_load(&self) -> Option<(i64, i64, i64, i64)> {
-		let re = &*LOAD_LINE;
 		self.ask::<(i64, i64, i64, i64)>(
 			Cmd::load(),
-			move |l| {
-				let m = re.captures(l)?;
-				let g = |i: usize| m[i].parse::<i64>().ok();
-				Some((g(1)?, g(2)?, g(3)?, g(4)?))
-			},
+			|l| parse_load(l).map(|r| (r.blocks, r.avg, r.peak, r.budget)),
 			Duration::from_millis(600),
 		)
 		.await
@@ -266,10 +253,11 @@ impl BoardConsole for UsbConsole {
 	}
 
 	fn version(&self) -> LocalBoxFuture<'_, Option<String>> {
-		let re = &*VERSION;
 		// V turns the stream off and flushes the queue: fine here
 		async move {
-			self.ask::<String>(Cmd::version(), move |l| re.find(l).map(|m| m.as_str().to_string()), Duration::from_millis(600)).await.reply
+			self.ask::<String>(Cmd::version(), |l| Some(parse_version(l).fw).filter(|f| !f.is_empty()), Duration::from_millis(600))
+				.await
+				.reply
 		}
 		.boxed_local()
 	}
