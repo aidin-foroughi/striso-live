@@ -276,6 +276,8 @@ struct State {
 	/// a request's body is being sent, or was cut off part way less than [`BODY_QUIET`] ago: the
 	/// next request waits
 	body_busy: bool,
+	/// who waits for `body_busy` to end (a disconnect's last writes)
+	body_quiet: Vec<oneshot::Sender<()>>,
 }
 
 pub struct StrisoClient {
@@ -439,47 +441,61 @@ impl StrisoClient {
 	/// reason), when the transport still holds what it opened (a USB interface and its service's
 	/// claim on the board) until it is closed. On an open connection the writes asked for before go
 	/// out first (the parameter values the throttle still holds among them), then the stream off
-	/// (the board keeps streaming into its queue otherwise), then the transport is closed: that part
+	/// (the board keeps streaming into its queue otherwise; after a body cut off part way, once
+	/// the board has dropped it: [`BODY_QUIET`]), then the transport is closed: that part
 	/// runs to its end on the runtime even when the caller stops waiting (a timeout), so the
 	/// transport is always closed. The commands not sent yet end Closed.
 	pub async fn disconnect(&self) {
 		if self.st.borrow().write_tx.is_none() {
 			return;
 		}
+		// the last writes: the held parameter values, then the stream off
+		let mut last: Vec<Vec<u8>> = Vec::new();
 		if self.st.borrow().open {
 			let held: Vec<ParamWrite> = std::mem::take(&mut self.st.borrow_mut().dirty).into_iter().map(|(_, w)| w).collect();
-			for bytes in pack_set_params(&held) {
-				self.write_detached(bytes);
-			}
+			last.extend(pack_set_params(&held));
 			self.st.borrow_mut().streaming = false;
-			self.write_detached(Cmd::stream_off());
+			last.push(Cmd::stream_off());
 		}
-		// the writer's queue, taken: a second call finds nothing to let go of
-		let (tx, was_open) = {
+		// the writer's queue, taken: a second call finds nothing to let go of. A body being sent
+		// is cut off (its request ends below): the last writes wait until the board has dropped
+		// what it had of it (BODY_QUIET), or it would read them as the payload
+		let (tx, was_open, quiet) = {
 			let mut st = self.st.borrow_mut();
 			let Some(tx) = st.write_tx.take() else { return };
 			let was_open = std::mem::replace(&mut st.open, false);
 			st.draining = was_open;
-			(tx, was_open)
-		};
-		self.fail_pending();
-		let mark = {
-			let mut st = self.st.borrow_mut();
 			st.flush_timer = None;
 			st.watchdog = None;
-			let (done, rx) = oneshot::channel();
-			let sent = tx.unbounded_send(WriteJob { write: None, done }).is_ok();
-			if sent {
-				st.in_flight += 1;
-			}
-			sent.then_some(rx)
+			let quiet = st.body_busy.then(|| {
+				let (t, r) = oneshot::channel();
+				st.body_quiet.push(t);
+				r
+			});
+			(tx, was_open, quiet)
 		};
-		drop(tx);
+		self.fail_pending();
 		let (me, transport) = (self.me.clone(), self.transport.clone());
 		let (closed_tx, closed_rx) = oneshot::channel::<()>();
 		self.rt
 			.spawn(async move {
-				// every write asked for before is done
+				if let Some(q) = quiet {
+					let _ = q.await;
+				}
+				// the last writes, then a mark: every write asked for before is done
+				let job = |write: Option<(Vec<u8>, Duration)>| {
+					let (done, rx) = oneshot::channel();
+					let sent = tx.unbounded_send(WriteJob { write, done }).is_ok();
+					if sent && let Some(c) = me.upgrade() {
+						c.st.borrow_mut().in_flight += 1;
+					}
+					sent.then_some(rx)
+				};
+				for b in last {
+					job(Some((b, WRITE_TIMEOUT)));
+				}
+				let mark = job(None);
+				drop(tx);
 				if let Some(m) = mark {
 					let _ = m.await;
 				}
@@ -754,7 +770,14 @@ impl StrisoClient {
 					rt.sleep(BODY_QUIET).await;
 				}
 				if let Some(c) = me.upgrade() {
-					c.st.borrow_mut().body_busy = false;
+					let waiting = {
+						let mut st = c.st.borrow_mut();
+						st.body_busy = false;
+						std::mem::take(&mut st.body_quiet)
+					};
+					for w in waiting {
+						let _ = w.send(());
+					}
 					c.pump();
 				}
 			})

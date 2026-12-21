@@ -772,6 +772,30 @@ fn an_install_that_times_out_part_way_leaves_the_console_quiet_before_the_next_c
 	assert!(next - last_piece >= BODY_QUIET, "the next command {:?} after the last piece", next - last_piece);
 }
 
+/// A disconnect (an unplug of Virtual, a mode switch) during an install cuts the package off: the
+/// stream off goes once the board has dropped what it had, or the board would read it as package
+/// bytes and keep streaming.
+#[test]
+fn a_disconnect_during_an_install_sends_the_stream_off_after_the_console_was_quiet() {
+	let m = ManualRuntime::new();
+	let rt = m.rt();
+	let b = InstallBoard::new(rt.clone(), None);
+	let c = StrisoClient::new(b.clone(), rt.clone());
+	let c2 = c.clone();
+	m.block_on(async move {
+		c.connect().await.unwrap();
+		let install = rt.spawn(async move { c2.install_module(&package(70000), INSTALL_STALL, None).await });
+		rt.sleep(Duration::from_millis(9)).await; // a few pieces sent
+		c.disconnect().await;
+		assert_eq!(install.await.map(|_| ()), Err(ClientError::Closed));
+	});
+	let w = b.writes.borrow();
+	let off = w.iter().position(|(_, x)| *x == Cmd::stream_off()).expect("the stream off");
+	let last_piece = w[..off].iter().rev().find(|(_, x)| !x.starts_with(b"Stc")).expect("a piece before it").0;
+	assert!(w[off].0 - last_piece >= BODY_QUIET, "the stream off {:?} after the last piece", w[off].0 - last_piece);
+	assert!(b.pkg.borrow().len() < 70000, "cut off part way");
+}
+
 /// After the board's "m err timeout" it reads what comes as commands: the rest of the package must
 /// not follow, and nothing else goes until the board has dropped what it had (the console quiet).
 #[test]
