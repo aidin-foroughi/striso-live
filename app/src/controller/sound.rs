@@ -794,7 +794,7 @@ impl AppController {
 		let fake = self.options.fake_save.clone();
 		self.log(&format!("saving touch settings{}", fake.as_ref().map(|f| format!(" (fake save: {f})")).unwrap_or_default()));
 		// the board reboots into its bootloader (a board gone meanwhile: nothing to save to)
-		if !self.session.begin_reboot("save", fake.is_none().then(Cmd::bootloader)).await {
+		if !self.session.begin_reboot(RebootWhy::Save, fake.is_none().then(Cmd::bootloader)).await {
 			self.st_mut().saving = false;
 			self.log_kind("save: the board went away before it could be saved to", LogKind::Err);
 			self.set_save_status("Not saved: the Striso went away", "err");

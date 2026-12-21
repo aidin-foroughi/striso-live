@@ -49,12 +49,32 @@ impl IdleWhy {
 	}
 }
 
+/// Why the board goes away on purpose (and comes back by itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RebootWhy {
+	/// Save: the Striso restarts into its bootloader, the settings are written to its drive.
+	Save,
+	/// A board on this computer (Virtual) restarted by itself.
+	Reset,
+}
+
+impl RebootWhy {
+	pub fn name(self) -> &'static str {
+		match self {
+			RebootWhy::Save => "save",
+			RebootWhy::Reset => "reset",
+		}
+	}
+}
+
 /// What failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FailKind {
 	Busy,
 	NoDriver,
 	NotFound,
+	/// Saved, but the Striso did not come back on USB in time.
+	NotBack,
 	NeedsUpdate,
 	Library,
 	NoUsb,
@@ -67,6 +87,7 @@ impl FailKind {
 			FailKind::Busy => "busy",
 			FailKind::NoDriver => "noDriver",
 			FailKind::NotFound => "notFound",
+			FailKind::NotBack => "notBack",
 			FailKind::NeedsUpdate => "needsUpdate",
 			FailKind::Library => "library",
 			FailKind::NoUsb => "noUsb",
@@ -99,7 +120,7 @@ pub enum SessionState {
 	/// The board goes away on purpose (Save, a reset) and comes back by itself.
 	Rebooting {
 		mode: Mode,
-		why: String,
+		why: RebootWhy,
 	},
 	Failed {
 		mode: Mode,
@@ -179,7 +200,7 @@ impl fmt::Display for SessionState {
 			SessionState::Waiting { mode, why, .. } => write!(f, "Waiting({}, {why})", mode.name()),
 			SessionState::Connecting { mode, step, .. } => write!(f, "Connecting({}, {step})", mode.name()),
 			SessionState::Live { mode } => write!(f, "Live({})", mode.name()),
-			SessionState::Rebooting { mode, why } => write!(f, "Rebooting({}, {why})", mode.name()),
+			SessionState::Rebooting { mode, why } => write!(f, "Rebooting({}, {})", mode.name(), why.name()),
 			SessionState::Failed { mode, kind, message } => write!(f, "Failed({}, {}: {message})", mode.name(), kind.name()),
 		}
 	}
@@ -208,7 +229,7 @@ pub enum SessionEvent {
 		unplugged: bool,
 		note: Option<String>,
 	},
-	Reboot(String),
+	Reboot(RebootWhy),
 	/// The user's Disconnect (or a mode switch, or quitting).
 	Disconnect(IdleWhy),
 }
@@ -314,7 +335,7 @@ impl SessionMachine {
 			}
 			// expected: the board restarts
 			(S::Rebooting { .. }, E::Lost { .. }) => Some(s.clone()),
-			(S::Live { mode } | S::Connecting { mode, .. }, E::Reboot(why)) => Some(S::Rebooting { mode: *mode, why: why.clone() }),
+			(S::Live { mode } | S::Connecting { mode, .. }, E::Reboot(why)) => Some(S::Rebooting { mode: *mode, why: *why }),
 			(_, E::Disconnect(why)) => Some(S::idle(*why)),
 			_ => None,
 		}

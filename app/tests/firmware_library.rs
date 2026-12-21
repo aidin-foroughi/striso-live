@@ -324,3 +324,42 @@ fn engines_are_copied_into_the_library_from_a_package_or_a_zip() {
 	assert!(!is_engine_source(&zip_of(tmp.path(), "windows-x64", API, None, true)));
 	assert!(install_engine(&tmp.path().join("nothing.awvapkg"), &lib).is_err());
 }
+
+/// A new build that can't take the place of the one there (moved aside first) puts that one back:
+/// the folder holds the build it held, and nothing else is listed.
+#[test]
+fn a_build_that_cant_take_its_place_puts_the_old_one_back() {
+	let tmp = tempfile::tempdir().unwrap();
+	let fw = tmp.path().join("firmware");
+	let dest = folder(&fw, "v1", Some(&base()), None);
+	let dest = dest.parent().unwrap().to_path_buf();
+	let new = fw.join(STAGING).join("v1");
+	std::fs::create_dir_all(&new).unwrap();
+	std::fs::write(new.join(virtual_lib_name()), "new bytes").unwrap();
+	let old = fw.join(STAGING).join("v1.old");
+	let refuse_new = |a: &Path, b: &Path| if a == new.as_path() { Err(std::io::Error::other("refused")) } else { std::fs::rename(a, b) };
+	assert!(replace_dir(&new, &dest, &old, &refuse_new).is_err());
+	assert_eq!(std::fs::read_to_string(dest.join(virtual_lib_name())).unwrap(), "bytes", "the build that was there");
+	let names: Vec<String> = find_firmware_builds(Some(&fw)).iter().map(|b| b.name.clone()).collect();
+	assert_eq!(names, ["v1"]);
+}
+
+/// Windows: the build Virtual has loaded can't be replaced; the install fails and leaves no second
+/// entry beside it (what it unpacked is in STAGING, never listed).
+#[cfg(windows)]
+#[test]
+fn windows_a_loaded_build_installed_again_fails_and_lists_once() {
+	use std::os::windows::fs::OpenOptionsExt;
+	let tmp = tempfile::tempdir().unwrap();
+	let fw = tmp.path().join("firmware");
+	let xattr = |_: &str, _: &[&str]| (0, String::new());
+	let zip = zip_with(tmp.path(), "v1", &[]);
+	let lib = install_firmware(&zip, &fw, API, Some("windows-x64"), Some(&xattr)).unwrap();
+	// held as a loaded library is: no sharing
+	let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&lib).unwrap();
+	assert!(install_firmware(&zip, &fw, API, Some("windows-x64"), Some(&xattr)).is_err());
+	drop(held);
+	let names: Vec<String> = find_firmware_builds(Some(&fw)).iter().map(|b| b.name.clone()).collect();
+	assert_eq!(names, ["v1"]);
+	assert!(install_firmware(&zip, &fw, API, Some("windows-x64"), Some(&xattr)).is_ok(), "installed once it is let go");
+}

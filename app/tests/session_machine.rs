@@ -35,8 +35,8 @@ fn failed(k: FailKind, msg: &str) -> SessionState {
 	SessionState::Failed { mode: Mode::Striso, kind: k, message: msg.into() }
 }
 
-fn rebooting(m: Mode, why: &str) -> SessionState {
-	SessionState::Rebooting { mode: m, why: why.into() }
+fn rebooting(m: Mode, why: RebootWhy) -> SessionState {
+	SessionState::Rebooting { mode: m, why }
 }
 
 fn wait_ev(why: &str) -> SessionEvent {
@@ -51,8 +51,16 @@ fn fail(k: FailKind, m: &str) -> SessionEvent {
 	SessionEvent::Fail(FailEv::new(k, m))
 }
 
-const ALL_KINDS: [FailKind; 7] =
-	[FailKind::Busy, FailKind::NoDriver, FailKind::NotFound, FailKind::NeedsUpdate, FailKind::Library, FailKind::NoUsb, FailKind::Other];
+const ALL_KINDS: [FailKind; 8] = [
+	FailKind::Busy,
+	FailKind::NoDriver,
+	FailKind::NotFound,
+	FailKind::NotBack,
+	FailKind::NeedsUpdate,
+	FailKind::Library,
+	FailKind::NoUsb,
+	FailKind::Other,
+];
 
 #[test]
 fn connect_idle_failed_and_waiting_connect_in_either_mode() {
@@ -84,7 +92,7 @@ fn connect_connecting_or_live_refuses_another_connect() {
 #[test]
 fn connect_ready_makes_it_live_ready_anywhere_else_is_refused() {
 	assert_eq!(go(&connecting(Mode::Virtual, "x", false), SessionEvent::Ready), live(Mode::Virtual));
-	for s in [idle(), live(Mode::Striso), rebooting(Mode::Striso, "save"), waiting("w")] {
+	for s in [idle(), live(Mode::Striso), rebooting(Mode::Striso, RebootWhy::Save), waiting("w")] {
 		assert!(refused(&s, SessionEvent::Ready), "{s}");
 	}
 }
@@ -113,7 +121,7 @@ fn errors_needs_a_firmware_update_then_a_connect_again_works() {
 #[test]
 fn errors_a_fail_while_live_and_while_rebooting() {
 	assert!(go(&live(Mode::Striso), fail(FailKind::Other, "x")).is_failed());
-	assert!(go(&rebooting(Mode::Striso, "save"), fail(FailKind::NotFound, "gone")).is_failed());
+	assert!(go(&rebooting(Mode::Striso, RebootWhy::Save), fail(FailKind::NotFound, "gone")).is_failed());
 }
 
 #[test]
@@ -147,8 +155,8 @@ fn lost_unplugged_while_a_reconnect_waits_is_idle() {
 
 #[test]
 fn lost_a_reboot_expects_lost_then_comes_back_through_connecting() {
-	let s = go(&live(Mode::Striso), SessionEvent::Reboot("save".into()));
-	assert_eq!(s, rebooting(Mode::Striso, "save"));
+	let s = go(&live(Mode::Striso), SessionEvent::Reboot(RebootWhy::Save));
+	assert_eq!(s, rebooting(Mode::Striso, RebootWhy::Save));
 	assert_eq!(go(&s, lost()), s);
 	let s = go(&s, SessionEvent::connect(Mode::Striso));
 	assert!(matches!(s, SessionState::Connecting { quiet: true, .. }));
@@ -157,12 +165,12 @@ fn lost_a_reboot_expects_lost_then_comes_back_through_connecting() {
 
 #[test]
 fn lost_a_reboot_comes_back_only_in_its_own_mode() {
-	assert!(refused(&rebooting(Mode::Striso, "save"), SessionEvent::connect(Mode::Virtual)));
+	assert!(refused(&rebooting(Mode::Striso, RebootWhy::Save), SessionEvent::connect(Mode::Virtual)));
 }
 
 #[test]
 fn lost_reboot_while_idle_is_refused() {
-	assert!(refused(&idle(), SessionEvent::Reboot("save".into())));
+	assert!(refused(&idle(), SessionEvent::Reboot(RebootWhy::Save)));
 }
 
 #[test]
@@ -186,7 +194,7 @@ fn waiting_disconnect_from_every_state_ends_in_idle_with_its_reason() {
 		connecting(Mode::Striso, "x", false),
 		live(Mode::Striso),
 		live(Mode::Virtual),
-		rebooting(Mode::Virtual, "save"),
+		rebooting(Mode::Virtual, RebootWhy::Save),
 		failed(FailKind::Busy, "x"),
 	] {
 		assert_eq!(go(&s, SessionEvent::Disconnect(IdleWhy::User)), SessionState::idle(IdleWhy::User), "{s}");

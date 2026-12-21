@@ -55,7 +55,7 @@ use crate::params_model::{Effects, MutateScope, ParamsModel};
 use crate::session::board::BoardCapabilities;
 use crate::session::session::{RECONNECT_DELAY, Session, UsbBackend, UsbIntent};
 use crate::session::sound_routing::SoundRouting;
-use crate::session::{FailKind, IdleWhy, Mode, SessionState};
+use crate::session::{FailKind, IdleWhy, Mode, RebootWhy, SessionState};
 use crate::store::Store;
 use crate::virtual_support::{VirtualRuntimeHandle, VirtualStrisoRuntime};
 use live_core::app_home::app_support_dir;
@@ -868,7 +868,7 @@ impl AppController {
 				if self.st().lists_loading { "Connected · reading parameters" } else { "Connected" }.into()
 			}
 			SessionState::Live { .. } => self.virtual_rt.label(),
-			SessionState::Rebooting { mode: Mode::Virtual, why } if why == "reset" => "Virtual restarts…".into(),
+			SessionState::Rebooting { mode: Mode::Virtual, why: RebootWhy::Reset } => "Virtual restarts…".into(),
 			SessionState::Rebooting { .. } => "Saving to the Striso…".into(),
 			SessionState::Failed { .. } => self.problem().map(|p| p.title).unwrap_or_else(|| "Not connected".into()),
 		}
@@ -955,7 +955,7 @@ impl AppController {
 			}
 			SessionState::Connecting { mode: Mode::Striso, .. } => Invite::busy("Connecting to your Striso…"),
 			SessionState::Connecting { .. } => Invite::busy("Starting Virtual…"),
-			SessionState::Rebooting { mode: Mode::Virtual, why } if why == "reset" => Invite::busy("Virtual restarts…"),
+			SessionState::Rebooting { mode: Mode::Virtual, why: RebootWhy::Reset } => Invite::busy("Virtual restarts…"),
 			SessionState::Rebooting { .. } => Invite::busy("Saving to the Striso…"),
 			_ => return None,
 		})
@@ -968,20 +968,17 @@ impl AppController {
 		use striso_virtual::LoadFailureKind as K;
 		Some(match kind {
 			FailKind::NoUsb => Problem::new("USB is off in this run", "The app was started with --no-usb.", &[Fix::PlayVirtual]),
+			FailKind::NotBack => Problem::new(
+				"The Striso did not come back",
+				"Saved. Plug it in again, or connect it.",
+				&[Fix::ConnectStriso, Fix::PlayVirtual],
+			),
 			FailKind::NotFound => {
-				if message.starts_with("Saved") {
-					Problem::new(
-						"The Striso did not come back",
-						"Saved. Plug it in again, or connect it.",
-						&[Fix::ConnectStriso, Fix::PlayVirtual],
-					)
-				} else {
-					Problem::new("No Striso on USB", "Plug it in and switch it on; it connects by itself.", &[Fix::PlayVirtual])
-				}
+				Problem::new("No Striso on USB", "Plug it in and switch it on; it connects by itself.", &[Fix::PlayVirtual])
 			}
 			FailKind::Busy => Problem::new(
 				"Your Striso is busy",
-				"Another program holds it: the striso tool, the web app, a flash tool. Close it, then connect.",
+				"Another program holds it: the striso tool, a flash tool. Close it, then connect.",
 				&[Fix::ConnectStriso, Fix::PlayVirtual],
 			),
 			FailKind::NoDriver => Problem::new(

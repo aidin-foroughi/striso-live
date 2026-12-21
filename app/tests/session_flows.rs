@@ -10,15 +10,17 @@ use futures::channel::mpsc;
 use futures::future::LocalBoxFuture;
 use striso_live::session::board::{Board, BoardCapabilities, close_client};
 use striso_live::session::session::{Probe, Session, SessionHost, UsbBackend, VirtualError, VirtualRuntime};
-use striso_live::session::{FailEv, FailKind, IdleWhy, Mode, SessionState};
+use striso_live::session::{FailEv, FailKind, IdleWhy, Mode, RebootWhy, SessionState};
 use striso_live::store::Store;
 use striso_proto::client::StrisoClient;
 use striso_proto::rt::{Completer, ManualRuntime, Rt};
-use striso_proto::{Transport, UsbError};
+use striso_proto::{Transport, UsbError, UsbErrorCode};
 
 /// A console that takes every write and answers nothing; `unplug` ends it.
 #[derive(Default)]
 struct Quiet {
+	/// its open's refusal (another program holds the console)
+	refuse: Option<UsbErrorCode>,
 	tx: RefCell<Option<mpsc::UnboundedSender<Vec<u8>>>>,
 	rx: RefCell<Option<mpsc::UnboundedReceiver<Vec<u8>>>>,
 	lost: Completer<UsbError>,
@@ -26,8 +28,12 @@ struct Quiet {
 
 impl Quiet {
 	fn new() -> Rc<Self> {
+		Self::refusing(None)
+	}
+
+	fn refusing(refuse: Option<UsbErrorCode>) -> Rc<Self> {
 		let (tx, rx) = mpsc::unbounded();
-		Rc::new(Self { tx: RefCell::new(Some(tx)), rx: RefCell::new(Some(rx)), lost: Completer::new() })
+		Rc::new(Self { refuse, tx: RefCell::new(Some(tx)), rx: RefCell::new(Some(rx)), lost: Completer::new() })
 	}
 }
 
@@ -42,7 +48,11 @@ impl Transport for Quiet {
 		self.lost.wait()
 	}
 	fn open(&self) -> LocalBoxFuture<'static, Result<(), UsbError>> {
-		async { Ok(()) }.boxed_local()
+		let r = match self.refuse {
+			Some(code) => Err(UsbError::new(code, "the console is held by another program")),
+			None => Ok(()),
+		};
+		async move { r }.boxed_local()
 	}
 	fn write(&self, _: Vec<u8>, _: Duration) -> LocalBoxFuture<'static, Result<(), UsbError>> {
 		async { Ok(()) }.boxed_local()
@@ -133,9 +143,10 @@ impl VirtualRuntime for VirtualOf {
 	}
 }
 
-/// USB with a Striso there or not; its console answers nothing.
+/// USB with a Striso there or not; its console answers nothing, or refuses to open (`refuse`).
 struct FakeUsb {
 	present: Cell<bool>,
+	refuse: Cell<Option<UsbErrorCode>>,
 }
 
 impl UsbBackend for FakeUsb {
@@ -144,7 +155,7 @@ impl UsbBackend for FakeUsb {
 		async move { Ok(Probe { present: p, at: String::new() }) }.boxed_local()
 	}
 	fn transport(&self) -> Rc<dyn Transport> {
-		Quiet::new()
+		Quiet::refusing(self.refuse.get())
 	}
 	fn dispose(&self) -> LocalBoxFuture<'static, ()> {
 		async {}.boxed_local()
@@ -185,7 +196,7 @@ impl Rig {
 		let rt = m.rt();
 		let host = Rc::new(Host::default());
 		let v = FakeVirtual::new(&rt);
-		let usb = Rc::new(FakeUsb { present: Cell::new(false) });
+		let usb = Rc::new(FakeUsb { present: Cell::new(false), refuse: Cell::new(None) });
 		let h: Weak<dyn SessionHost> = Rc::downgrade(&(host.clone() as Rc<dyn SessionHost>));
 		let s = Session::new(
 			rt,
@@ -293,7 +304,7 @@ fn a_striso_plugged_in_after_virtual_failed_connects() {
 fn a_reboot_without_a_live_board_is_refused_and_changes_nothing() {
 	let r = Rig::new();
 	let s = r.s.clone();
-	let sent = r.m.block_on(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await });
+	let sent = r.m.block_on(async move { s.begin_reboot(RebootWhy::Save, Some(b"StcB".to_vec())).await });
 	assert!(!sent);
 	assert!(matches!(r.state(), SessionState::Idle { .. }), "{:?}", r.state());
 	r.spawn_connect(Mode::Virtual);
@@ -302,5 +313,39 @@ fn a_reboot_without_a_live_board_is_refused_and_changes_nothing() {
 	b.t.lost.complete(UsbError::unplugged());
 	r.m.advance_ms(1);
 	let s = r.s.clone();
-	assert!(!r.m.block_on(async move { s.begin_reboot("save", Some(b"StcB".to_vec())).await }), "its console closed");
+	assert!(!r.m.block_on(async move { s.begin_reboot(RebootWhy::Save, Some(b"StcB".to_vec())).await }), "its console closed");
+}
+
+/// Saved, and the Striso is back on USB but another program holds its console: the save fails with
+/// that (busy: close the other program), not with "did not come back".
+#[test]
+fn a_striso_back_from_a_save_but_held_by_another_program_fails_busy() {
+	let r = Rig::new();
+	r.usb.present.set(true);
+	r.spawn_connect(Mode::Striso);
+	r.m.advance_ms(500);
+	assert_eq!(r.state(), SessionState::Live { mode: Mode::Striso });
+	let s = r.s.clone();
+	assert!(r.m.block_on(async move { s.begin_reboot(RebootWhy::Save, None).await }));
+	r.usb.refuse.set(Some(UsbErrorCode::Busy));
+	let s = r.s.clone();
+	r.m.rt().spawn(async move { s.come_back().await }).detach();
+	r.m.advance_ms(45_000);
+	assert!(matches!(r.state(), SessionState::Failed { mode: Mode::Striso, kind: FailKind::Busy, .. }), "{:?}", r.state());
+}
+
+/// Saved, and the Striso never came back: that failure, with its own kind.
+#[test]
+fn a_striso_not_back_from_a_save_fails_not_back() {
+	let r = Rig::new();
+	r.usb.present.set(true);
+	r.spawn_connect(Mode::Striso);
+	r.m.advance_ms(500);
+	let s = r.s.clone();
+	assert!(r.m.block_on(async move { s.begin_reboot(RebootWhy::Save, None).await }));
+	r.usb.present.set(false);
+	let s = r.s.clone();
+	r.m.rt().spawn(async move { s.come_back().await }).detach();
+	r.m.advance_ms(45_000);
+	assert!(matches!(r.state(), SessionState::Failed { mode: Mode::Striso, kind: FailKind::NotBack, .. }), "{:?}", r.state());
 }

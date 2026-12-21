@@ -49,13 +49,14 @@ impl FirmwareBuild {
 	}
 }
 
-/// The builds in `dir` (one per folder), newest name first.
+/// The builds in `dir` (one per folder; not the installs' [`STAGING`] or any other hidden one),
+/// newest name first.
 pub fn find_firmware_builds(dir: Option<&Path>) -> Vec<FirmwareBuild> {
 	let Some(dir) = dir else { return Vec::new() };
 	let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
 	let mut out: Vec<FirmwareBuild> = rd
 		.flatten()
-		.filter(|e| e.path().is_dir())
+		.filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
 		.map(|e| e.path().join(virtual_lib_name()))
 		.filter(|f| f.is_file())
 		.map(|f| build_of(&f))
@@ -208,20 +209,35 @@ pub fn read_zip(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
 	Ok(out)
 }
 
-/// `new` (a folder) becomes `dest`: a `dest` there is moved aside first and deleted after, so a
-/// folder that can't move (Windows: a library loaded from it) stays whole and the install fails;
-/// macOS and Linux keep a loaded library's file until it is unloaded.
-fn replace_dir(new: &Path, dest: &Path) -> std::io::Result<()> {
+/// The firmware folder's folder where an install unpacks a build and puts the one it replaces
+/// aside: hidden (a version never names a hidden folder: [`safe_folder`]), so never listed.
+pub const STAGING: &str = ".staging";
+
+/// How a folder is renamed (`std::fs::rename`; tests give one that fails).
+pub type RenameFn<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// `new` (a folder in [`STAGING`]) becomes `dest`: a `dest` there is moved aside into `old` first,
+/// so a folder that can't move (Windows: a library loaded from it) stays whole and the install
+/// fails; when `new` can't take its place, `old` goes back. Once `new` is in place the install is
+/// done: `old` is deleted, and when it can't be (macOS and Linux keep a loaded library's file
+/// until it is unloaded; Windows refuses) it stays in STAGING for the next install to clear.
+pub fn replace_dir(new: &Path, dest: &Path, old: &Path, rename: RenameFn) -> std::io::Result<()> {
 	if !dest.exists() {
-		return std::fs::rename(new, dest);
+		return rename(new, dest);
 	}
-	let old = PathBuf::from(format!("{}.old", dest.display()));
 	if old.exists() {
-		std::fs::remove_dir_all(&old)?;
+		std::fs::remove_dir_all(old)?;
 	}
-	std::fs::rename(dest, &old)?;
-	std::fs::rename(new, dest)?;
-	std::fs::remove_dir_all(&old)
+	rename(dest, old)?;
+	if let Err(e) = rename(new, dest) {
+		// the build that was there goes back (when even that fails, the error says where it is)
+		return match rename(old, dest) {
+			Ok(()) => Err(e),
+			Err(back) => Err(std::io::Error::other(format!("{e}; the build that was there is left in {} ({back})", old.display()))),
+		};
+	}
+	let _ = std::fs::remove_dir_all(old); // (see above: kept for the next install)
+	Ok(())
 }
 
 fn file_name(p: &Path) -> String {
@@ -284,10 +300,13 @@ pub fn install_firmware(
 		dest = dir.join(safe_folder(&m.version)?);
 		// (safe_folder makes one name of it: what is replaced or deleted is in the firmware folder)
 		assert_eq!(dest.parent(), Some(dir.as_path()), "a build's folder is in the firmware folder");
-		let tmp = PathBuf::from(format!("{}.incoming", dest.display()));
-		if tmp.exists() {
-			std::fs::remove_dir_all(&tmp).map_err(io)?;
+		// what an earlier install left (see replace_dir) goes first
+		let staging = dir.join(STAGING);
+		if staging.exists() {
+			std::fs::remove_dir_all(&staging).map_err(io)?;
 		}
+		let folder = file_name(&dest);
+		let (tmp, old) = (staging.join(&folder), staging.join(format!("{folder}.old")));
 		std::fs::create_dir_all(&tmp).map_err(io)?;
 		for (name, b) in &files {
 			let Some(rel) = name.strip_prefix(top) else { continue };
@@ -300,7 +319,11 @@ pub fn install_firmware(
 			}
 			std::fs::write(&out, b).map_err(io)?;
 		}
-		replace_dir(&tmp, &dest).map_err(io)?;
+		let r = replace_dir(&tmp, &dest, &old, &|a, b| std::fs::rename(a, b));
+		if r.is_err() {
+			let _ = std::fs::remove_dir_all(&tmp); // (what was unpacked: STAGING is cleared by the next install anyway)
+		}
+		r.map_err(io)?;
 		lib = dest.join(&m.library);
 	} else {
 		if !source.to_string_lossy().ends_with(virtual_lib_name()) {

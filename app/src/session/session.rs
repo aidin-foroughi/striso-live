@@ -13,7 +13,7 @@ use striso_proto::rt::{Rt, Subscription, Task};
 use striso_proto::{Transport, UsbError, UsbErrorCode};
 
 use super::board::{Board, StrisoBoard};
-use super::machine::{FailEv, FailKind, IdleWhy, Mode, SessionEvent, SessionMachine, SessionState};
+use super::machine::{FailEv, FailKind, IdleWhy, Mode, RebootWhy, SessionEvent, SessionMachine, SessionState};
 use super::resources::{Res, Resources};
 use crate::store::{Store, named};
 
@@ -118,6 +118,8 @@ struct Inner {
 	disposed: bool,
 	/// a new one for every board
 	generation: u64,
+	/// why the last connect of a reboot did not get the board (the reboot's failure when it ends)
+	reboot_fail: Option<FailEv>,
 	closed: Option<Subscription>,
 }
 
@@ -140,7 +142,7 @@ pub struct Session {
 struct Attempt {
 	mode: Mode,
 	quiet: bool,
-	reboot: Option<String>,
+	reboot: Option<RebootWhy>,
 	generation: u64,
 }
 
@@ -441,8 +443,9 @@ impl Session {
 			Err(NotLive::Failed(_)) if !self.is_current(a.generation) => false,
 			Err(NotLive::Failed(f)) => match a.reboot {
 				// a reboot's connect that does not get the board yet stays in the reboot (the one
-				// that waits for the board tries again, or fails it)
+				// that waits for the board tries again, or fails it with this reason)
 				Some(why) => {
+					self.inner.borrow_mut().reboot_fail = Some(f);
 					self.machine.on(SessionEvent::Reboot(why));
 					false
 				}
@@ -461,7 +464,7 @@ impl Session {
 			self.inner.borrow_mut().busy_until = None;
 		}
 		let reboot = match s {
-			SessionState::Rebooting { why, .. } => Some(why.clone()),
+			SessionState::Rebooting { why, .. } => Some(*why),
 			_ => None,
 		};
 		if !self.machine.on(SessionEvent::Connect { mode, quiet }).accepted {
@@ -733,7 +736,8 @@ impl Session {
 			}
 		} else {
 			// a board on this computer restarted (a reset): it comes back by itself
-			self.machine.on(SessionEvent::Reboot("reset".into()));
+			self.inner.borrow_mut().reboot_fail = None;
+			self.machine.on(SessionEvent::Reboot(RebootWhy::Reset));
 			let me = self.me();
 			self.rt
 				.spawn(async move {
@@ -776,13 +780,14 @@ impl Session {
 	/// and lets go of the console; [`Session::come_back`] connects again.
 	/// False, and nothing done, when it can't: the session is not live, or the command can't go
 	/// (the console has closed).
-	pub async fn begin_reboot(&self, why: &str, send: Option<Vec<u8>>) -> bool {
+	pub async fn begin_reboot(&self, why: RebootWhy, send: Option<Vec<u8>>) -> bool {
 		if send.is_some() && !self.client().is_some_and(|c| c.is_open()) {
 			return false;
 		}
-		if !self.machine.on(SessionEvent::Reboot(why.into())).accepted {
+		if !self.machine.on(SessionEvent::Reboot(why)).accepted {
 			return false;
 		}
+		self.inner.borrow_mut().reboot_fail = None;
 		self.cancel_due();
 		self.inner.borrow_mut().generation += 1;
 		if let (Some(bytes), Some(c)) = (send, self.client()) {
@@ -812,7 +817,9 @@ impl Session {
 			self.rt.sleep(Duration::from_millis(1500)).await;
 		}
 		if self.state().is_rebooting() {
-			self.fail(FailEv::new(FailKind::NotFound, "Saved, but the Striso did not come back."));
+			// why its last connect did not get it (busy: another program has it), else it is not back
+			let why = self.inner.borrow_mut().reboot_fail.take();
+			self.fail(why.unwrap_or_else(|| FailEv::new(FailKind::NotBack, "Saved, but the Striso did not come back.")));
 		}
 		false
 	}
