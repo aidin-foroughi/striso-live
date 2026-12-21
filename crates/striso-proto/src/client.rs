@@ -901,9 +901,8 @@ impl StrisoClient {
 		self.request_one(Cmd::load(), t, "a load line", parse_load).await
 	}
 
-	/// The voice list (StcV's voices: Stcv), collected until quiet: the firmware ends it with no line
-	/// of its own (no count, no end line), so a list is whole only when the board went quiet after
-	/// it; one cut short by the connection's end or the timeout is an error.
+	/// The voice list (Stcv): a line a voice, then `v end`; one cut short by the connection's end
+	/// or the timeout is an error.
 	pub async fn list_voices(&self) -> Result<Vec<VoiceEntry>, ClientError> {
 		let t = ms(700);
 		let voices: Rc<RefCell<Vec<VoiceEntry>>> = Rc::default();
@@ -911,15 +910,20 @@ impl StrisoClient {
 		let r = self
 			.request(
 				Cmd::voices(),
-				Box::new(move |l| match parse_voice_line(l) {
-					Some(e) => {
-						v.borrow_mut().push(e);
-						Take::More
+				Box::new(move |l| {
+					if l.trim() == "v end" {
+						return Take::Done;
 					}
-					None => Take::No,
+					match parse_voice_line(l) {
+						Some(e) => {
+							v.borrow_mut().push(e);
+							Take::More
+						}
+						None => Take::No,
+					}
 				}),
 				t,
-				ms(90),
+				Duration::ZERO,
 			)
 			.await;
 		let list = voices.take();

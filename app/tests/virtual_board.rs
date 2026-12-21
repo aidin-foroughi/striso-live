@@ -66,7 +66,7 @@ fn the_controller_on_the_virtual_board_as_the_usb_striso() {
 	assert_eq!(ctl.mode(), Some(Mode::Striso));
 	assert!(ctl.st().version.as_ref().unwrap().line.starts_with(&b.firmware_version()));
 	assert_eq!(ctl.st().voices.len() as i32, b.state().voices);
-	assert_eq!(ctl.st().voice_name, "va:classic");
+	assert_eq!(ctl.st().voice_name, "strisy", "power on is strisy");
 
 	// voice switch
 	let voice = |n: &str| ctl.st().voices.iter().find(|v| v.name == n).map(|v| v.index).unwrap();
@@ -313,19 +313,15 @@ fn presets_on_the_real_firmware_list_text_save_as_install_load_with_the_report_d
 		assert_eq!(f.engine, v.engine);
 	}
 	assert_eq!(list.user().count(), 0);
-	// j: a factory preset's file; strisy has none
+	// j: a factory preset has no text (as on the board), strisy's nor a module's
 	let pad = voices.iter().find(|v| v.name == "va:pad").unwrap().index;
-	let (cc, fp) = (ctl.clone(), ctl.factory_preset_of(pad).unwrap());
-	let pad_text = r.run(5000, async move { cc.preset_file_text(&fp).await }).unwrap();
-	let d = describe_preset_file(&pad_text);
-	assert_eq!(d.title.as_deref(), Some("pad"));
-	assert_eq!(d.engine.as_deref(), Some("va"));
-	assert!(d.preset);
-	let strisy = ctl.factory_preset_of(voices.iter().find(|v| v.engine == "strisy").unwrap().index).unwrap().id;
-	let c2 = c.clone();
-	let s = r.run(5000, async move { c2.preset_text(strisy).await.ok() }).unwrap();
-	assert!(s.why.as_deref().unwrap().starts_with("no text "));
-	assert_eq!(AppController::preset_why(s.why.as_deref()), "this voice has no preset text");
+	let strisy = voices.iter().find(|v| v.engine == "strisy").unwrap().index;
+	for v in [pad, strisy] {
+		let (c2, id) = (c.clone(), ctl.factory_preset_of(v).unwrap().id);
+		let s = r.run(5000, async move { c2.preset_text(id).await.ok() }).unwrap();
+		assert_eq!(s.why, Some(format!("no text {id}")));
+		assert_eq!(AppController::preset_why(s.why.as_deref()), "this voice has no preset text");
+	}
 	// F kind 2: save as, with a title and a description; the board writes the preset
 	let cc = ctl.clone();
 	r.run(10000, async move { cc.select_voice(pad).await });

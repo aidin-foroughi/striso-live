@@ -1,5 +1,5 @@
-//! A Striso whose engine slots are empty (no module installed: strisy, built in, alone; the other
-//! engines' voice keys dark), on USB and as Virtual; and the board's check (`--board-smoke`) on
+//! A Striso whose engine slots are empty (no module installed: strisy, built in, alone; the voice
+//! keys default to the installed engines, so strisy's key alone), on USB and as Virtual; and the board's check (`--board-smoke`) on
 //! the virtual board as the USB Striso, with every engine and with strisy alone.
 mod support;
 
@@ -8,24 +8,24 @@ use striso_proto::protocol::Target;
 
 use striso_live::controller::Dot;
 use striso_live::session::session::UsbIntent;
-use striso_live::ui::voice_keys::voice_key_status;
 use support::*;
 
 fn rig(lib: std::path::PathBuf, usb: bool, empty_slots: bool) -> Rig {
 	Rig::new(lib, RigOptions { usb, disconnected: !usb, empty_slots, ..RigOptions::default() })
 }
 
-/// strisy alone: its voices, its effects, touch and keys, the dark keys named, no error
+/// strisy alone: its voices, its effects, touch and keys, its key alone set (none dark), no error
 fn strisy_alone(r: &Rig) {
 	let st = r.ctl.st();
 	assert!(!st.voices.is_empty() && st.voices.iter().all(|v| v.engine == "strisy"), "{:?}", st.voices);
 	assert!(st.voice_name.starts_with("strisy"), "{}", st.voice_name);
-	let dark: Vec<_> = st.voice_keys.slots.iter().filter(|k| !k.plays() && k.engine.is_some()).collect();
-	assert!(dark.len() >= 8, "the other engines' keys dark: {:?}", st.voice_keys.slots);
-	for k in &dark {
-		let t = voice_key_status(k);
-		assert!(t.contains("isn’t installed") && t.contains("dark"), "{t}");
-	}
+	let set: Vec<_> = st.voice_keys.slots.iter().filter(|k| k.engine.is_some()).collect();
+	assert!(
+		set.len() == 1 && set[0].plays() && set[0].engine.as_deref() == Some("strisy"),
+		"the voice keys default to the installed engines: strisy's alone: {:?}",
+		st.voice_keys.slots
+	);
+	assert_eq!(st.voice_keys.keys_of("strisy"), vec![18]);
 	if let Some(slots) = &st.module_slots {
 		assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 	}
@@ -38,7 +38,7 @@ fn strisy_alone(r: &Rig) {
 }
 
 #[test]
-fn the_striso_on_usb_with_empty_slots_plays_strisy_its_other_keys_dark() {
+fn the_striso_on_usb_with_empty_slots_plays_strisy_its_key_alone() {
 	let Some(lib) = need_virtual("strisy alone on USB") else { return };
 	let r = rig(lib, true, true);
 	r.start();
@@ -49,7 +49,7 @@ fn the_striso_on_usb_with_empty_slots_plays_strisy_its_other_keys_dark() {
 }
 
 #[test]
-fn virtual_with_empty_slots_plays_strisy_its_other_keys_dark() {
+fn virtual_with_empty_slots_plays_strisy_its_key_alone() {
 	let Some(lib) = need_virtual("strisy alone as Virtual") else { return };
 	let r = rig(lib, false, true);
 	r.start();

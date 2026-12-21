@@ -397,6 +397,7 @@ fn presets_on_the_striso() {
 	std::fs::create_dir_all(&dir).expect("a folder");
 	let mut s = ui::open(Some(&lib), 1600.0, 1000.0);
 	s.play_virtual(&lib);
+	s.play_voice("va:classic");
 	s.until("the board's presets", 10.0, |c| c.st().board_presets.is_some());
 	assert_eq!(
 		s.ctl.st().board_presets.as_ref().map(|l| l.presets.len()),
@@ -462,12 +463,13 @@ fn presets_on_the_striso() {
 #[allow(dead_code)]
 fn needs_app_context<T: AppContext>(_: &T) {}
 
-/// A board whose engine slots are empty (Virtual on empty slots): strisy alone in the engine row,
-/// the other engines' voice keys dark, offered after the free keys.
+/// A board whose engine slots are empty (Virtual on empty slots): strisy alone in the engine row;
+/// the voice keys default to the installed engines, so strisy's key alone, the free keys offered
+/// first.
 #[test]
-fn strisy_alone_the_other_keys_dark() {
+fn strisy_alone_the_other_keys_free() {
 	let _g = lock();
-	let Some(lib) = ui::need_virtual("strisy_alone_the_other_keys_dark") else { return };
+	let Some(lib) = ui::need_virtual("strisy_alone_the_other_keys_free") else { return };
 	let (rt, ctl, audio) = ui::controller(Some(&lib));
 	ctl.virtual_rt.factory.set(false);
 	let mut s = ui::open_on(rt, ctl, audio, 1600.0, 1000.0);
@@ -480,7 +482,8 @@ fn strisy_alone_the_other_keys_dark() {
 	let vk = s.ctl.st().voice_keys.clone();
 	let order: Vec<(bool, bool)> = keys_to_offer(&vk).iter().map(|k| (k.engine.is_none(), k.plays())).collect();
 	let free = order.iter().take_while(|(none, _)| *none).count();
-	assert!(free > 0 && order[free..].iter().any(|(_, plays)| !plays), "the free keys, then the dark ones: {order:?}");
+	assert!(free > 0 && order[free..] == [(false, true)], "the free keys, then strisy's: {order:?}");
+	assert_eq!(vk.keys_of("strisy"), vec![18], "strisy on its default key");
 	s.pump(200);
 	let img = s.image();
 	ui::sane("strisy-alone", &img);

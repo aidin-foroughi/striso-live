@@ -655,6 +655,15 @@ fn voice_keys_an_engine_in_place_of_another_with_undo() {
 	r.finish();
 }
 
+/// Power on is strisy, which has no voice parameters: va:classic, whose are continuous.
+fn play_va(r: &Rig) {
+	let ctl = &r.ctl;
+	let i = ctl.st().voices.iter().find(|v| v.name == "va:classic").expect("va:classic").index;
+	let c = ctl.clone();
+	r.run(10000, async move { c.select_voice(i).await });
+	r.until("va:classic's parameters", 10000, || ctl.st().voice_name == "va:classic" && !ctl.params(Target::Voice).is_empty());
+}
+
 // --- widget_test -------------------------------------------------------------------------------------
 
 #[test]
@@ -674,9 +683,11 @@ fn panels_virtual_fills_voices_now_playing_and_the_lists() {
 	let cur = ctl.virtual_rt.instrument().unwrap().board.state().voice;
 	let current = ctl.st().voices.iter().find(|v| v.index == cur).cloned().unwrap();
 	assert_eq!(ctl.st().voice_name, current.name);
-	assert_eq!(Some(ctl.now_preset()), current.preset);
+	assert_eq!((current.engine.as_str(), current.preset.as_deref()), ("strisy", None), "power on is strisy, which has no presets");
+	assert_eq!(ctl.now_preset(), "Strisy", "a voice without presets: its engine");
 	let engines: std::collections::BTreeSet<String> = ctl.st().voices.iter().map(|v| v.engine.clone()).collect();
 	assert_eq!(engines, ctl.engines().into_iter().map(|e| e.engine).collect(), "an engine button per engine the board lists");
+	play_va(&r);
 	assert!(!ctl.main_knobs().is_empty());
 	let p0 = board_params(&r, Target::Voice);
 	let p1 = board_params(&r, Target::Fx);
@@ -824,6 +835,7 @@ fn panels_stage_the_shortcuts_and_a_b() {
 	ctl.set_shortcuts(true);
 	assert!(ctl.st().shortcuts_open);
 	ctl.set_shortcuts(false);
+	play_va(&r);
 	// A/B: the preset as loaded, then the edits; the board plays each
 	let p = ctl.params(Target::Voice).into_iter().find(|q| q.kind == Kind::Continuous).unwrap();
 	ctl.on_edit(Target::Voice, &p.name, p.min + (p.max - p.min) * 0.9, "begin", Some("x"), None);
@@ -873,6 +885,9 @@ fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 		}
 		let c = StrisoClient::new(Rc::new(VirtualBoardTransport::new(board.clone(), rt.clone())), rt.clone());
 		c.connect().await.unwrap();
+		// (power on is strisy, which has no voice parameters: va:classic, whose are continuous)
+		let va = c.list_voices().await.unwrap().into_iter().find(|v| v.name == "va:classic").expect("va:classic").index;
+		assert!(c.select_voice(va).await.expect("a reply").ok);
 		let mut m = ParamsModel::new(Random::new(1));
 		m.client = Some(c.clone());
 		let r = c.get_params(Target::Voice).await.unwrap();
@@ -956,6 +971,7 @@ fn an_edit_just_before_another_voice_is_chosen_is_kept_for_its_voice() {
 	let r = vrig(lib);
 	let ctl = r.ctl.clone();
 	r.play_virtual();
+	play_va(&r);
 	let voice = ctl.st().voice_name.clone();
 	let p = ctl.params(Target::Voice).into_iter().find(|p| p.kind == Kind::Continuous).unwrap();
 	let to = conform_value(&p, p.min + 0.7 * (p.max - p.min));

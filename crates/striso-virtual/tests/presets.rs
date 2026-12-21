@@ -81,7 +81,6 @@ fn install_a_file_from_elsewhere_loads_by_name_with_what_was_clamped_and_skipped
 		assert_eq!(c.install_preset(&[]).await.expect("a reply").why.as_deref(), Some("empty"));
 		assert_eq!(c.save_preset_as(&"x".repeat(64), "").await.expect("a reply").why.as_deref(), Some("fields"));
 		assert_eq!(c.preset_text(32768).await.expect("a reply").why.as_deref(), Some("no text 32768"), "strisy has no presets");
-		let factory = c.preset_text(33025).await.expect("a reply").text.expect("a text");
-		assert_eq!(describe_preset_file(&factory).title.as_deref(), Some("pad"), "a factory preset's text");
+		assert_eq!(c.preset_text(33025).await.expect("a reply").why.as_deref(), Some("no text 33025"), "a factory preset has no text");
 	});
 }

@@ -176,7 +176,7 @@ pub async fn boot(rt: &Rt, module_store: Option<String>) -> Booted {
 	boot_with(rt, BoardOptions { module_store, ..Default::default() }).await
 }
 
-/// A board whose engine slots are empty: strisy alone, the other engines' keys dark.
+/// A board whose engine slots are empty: strisy alone, on its voice key alone.
 pub async fn boot_empty(rt: &Rt) -> Booted {
 	boot_with(rt, BoardOptions { empty_slots: true, ..Default::default() }).await
 }

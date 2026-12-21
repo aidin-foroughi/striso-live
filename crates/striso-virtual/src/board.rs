@@ -211,6 +211,7 @@ impl VirtualBoard {
 			bank2: std::ptr::null(),
 			bank2_len: 0,
 			module_store: store.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+			octave_down_held: 0,
 		};
 		// SAFETY: the options and what they point to live for the call (sv_create copies them)
 		let b = unsafe { (lib.f.create)(&opts) };

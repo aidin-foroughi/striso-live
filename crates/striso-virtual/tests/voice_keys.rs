@@ -52,9 +52,9 @@ fn voice_keys_on_the_virtual_board_put_on_a_key_clear_it_its_factory_engine_refu
 }
 
 /// A board whose engine slots are empty (no module installed): strisy, built in, is its one engine;
-/// every voice key of another engine is dark (a key without an engine) and has no entries.
+/// the voice keys default to the installed engines, so strisy's key alone; the others are free.
 #[test]
-fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
+fn strisy_alone_on_empty_slots_its_voices_and_its_key_alone() {
 	let _g = support::serial();
 	need_library!();
 	run(|rt| async move {
@@ -64,12 +64,11 @@ fn strisy_alone_on_empty_slots_its_voices_and_the_dark_keys() {
 		assert!(!voices.is_empty(), "strisy's voices");
 		assert!(voices.iter().all(|v| v.engine == "strisy"), "{voices:?}");
 		let vk = c.get_voice_keys().await.expect("the voice keys");
-		// a factory key whose engine isn't installed is a key without one (the firmware's
-		// voice_key_find: "empty", its engine still named), not "missing"
-		let dark: Vec<_> = vk.slots.iter().filter(|k| !k.plays() && k.engine.is_some()).collect();
-		assert!(dark.len() >= 8, "the other engines' keys are dark: {:?}", vk.slots);
-		assert!(dark.iter().all(|k| k.empty() && k.engine.as_deref() != Some("strisy")), "{dark:?}");
-		assert!(vk.slots.iter().any(|k| k.plays() && k.engine.as_deref() == Some("strisy")), "strisy's key plays");
+		// the voice keys default to the installed engines in order: strisy's key (18) alone, the
+		// others free (none dark)
+		let set: Vec<_> = vk.slots.iter().filter(|k| k.engine.is_some()).collect();
+		assert!(set.len() == 1 && set[0].key == 18 && set[0].plays() && set[0].engine.as_deref() == Some("strisy"), "{:?}", vk.slots);
+		assert!(vk.slots.iter().filter(|k| k.engine.is_none()).all(|k| k.empty()), "{:?}", vk.slots);
 		if let Ok(slots) = c.list_module_slots().await.map(|m| m.slots) {
 			assert!(slots.iter().all(|m| m.id.is_none()), "every slot empty: {slots:?}");
 		}

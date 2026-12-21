@@ -350,6 +350,18 @@ impl Shot {
 			c.dot() == striso_live::controller::Dot::Virtual && !c.st().lists_loading && !c.params(Target::Keys).is_empty()
 		});
 	}
+
+	/// The voice `name` chosen, its parameters read (power on is strisy, which has no voice
+	/// parameters and no presets).
+	pub fn play_voice(&mut self, name: &str) {
+		let n = self.ctl.st().voices.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name}")).index;
+		let c = self.ctl.clone();
+		self.rt.block_on(async move { c.select_voice(n).await });
+		let name = name.to_string();
+		self.until("the voice plays, its parameters read", 10.0, move |c| {
+			c.st().voice_name == name && !c.st().lists_loading && !c.params(Target::Voice).is_empty()
+		});
+	}
 }
 
 /// How long [`Shot::pump`] waits for the app to settle before it fails the test.

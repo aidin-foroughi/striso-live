@@ -73,7 +73,8 @@ StcW, so with an older firmware voice changes don't go through. There is no fall
 - **Presets on the Striso.** Under the engine's presets, ON THE STRISO lists your own presets on
   the board.
   - **Save as…** takes a title and a description, and the board writes the preset.
-  - **Share…** saves any preset as a `.json` file, factory ones included.
+  - **Share…** saves one of your presets as a `.json` file (the board keeps no text for a factory
+    preset).
   - **Install…** sends a preset file to the board as it is; you can also drop files on the window.
   - **Load** plays it. A preset made for another version of the engine loads with the board's
     report of what it clamped and skipped.

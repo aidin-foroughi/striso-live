@@ -211,13 +211,16 @@ impl UsbConsole {
 		}
 	}
 
-	/// The voices ('v'): (index, name, current).
+	/// The voices ('v', until `v end`): (index, name, current).
 	pub async fn voices(&self) -> Vec<(i64, String, bool)> {
 		let out = Rc::new(RefCell::new(Vec::new()));
 		let o = out.clone();
 		self.ask::<bool>(
 			Cmd::voices(),
 			move |l| {
+				if l.trim() == "v end" {
+					return Some(true);
+				}
 				if let Some(v) = parse_voice_line(l) {
 					o.borrow_mut().push((i64::from(v.index), v.name, v.current));
 				}

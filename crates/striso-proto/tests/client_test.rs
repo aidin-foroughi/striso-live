@@ -65,6 +65,8 @@ struct ScriptedBoard {
 	d: i32,
 	ignore_first_s: bool,
 	s_count: Cell<i32>,
+	/// the voice list's end line held back (a list the connection's end cuts short)
+	no_voices_end: Cell<bool>,
 	k: Rc<Cell<i32>>,
 	streaming: Rc<Cell<bool>>,
 	timer: RefCell<Option<Task<()>>>,
@@ -81,6 +83,7 @@ impl ScriptedBoard {
 			d,
 			ignore_first_s,
 			s_count: Cell::new(0),
+			no_voices_end: Cell::new(false),
 			k: Rc::default(),
 			streaming: Rc::default(),
 			timer: RefCell::new(None),
@@ -136,7 +139,11 @@ impl Transport for ScriptedBoard {
 				self.streaming.set(false);
 				reply("striso_control_strisoboard_v2.2.4 X Y\r\n");
 			}
-			b'v' => reply("* 0 va:classic\r\n  1 va:pad\r\n"),
+			b'v' => reply(if self.no_voices_end.get() {
+				"* 0 va:classic\r\n  1 va:pad\r\n"
+			} else {
+				"* 0 va:classic\r\n  1 va:pad\r\nv end\r\n"
+			}),
 			b'p' => reply("params 0 va:classic 1\r\n0 gain level 3f000000 40a00000 40133333 0\r\n"),
 			b'f' => reply("params 1 fx 0\r\n"),
 			b'L' => reply(LOAD),
@@ -454,9 +461,8 @@ fn without_a_board_a_second_connect_is_an_error() {
 	});
 }
 
-/// One rule for every reply: one cut short is an error, whatever part of it came. The voice list
-/// has no end line of its own (it ends when the board goes quiet): two voices and then the
-/// connection's end is not a list of two.
+/// One rule for every reply: one cut short is an error, whatever part of it came. Two voices and
+/// then the connection's end, before `v end`, is not a list of two.
 #[test]
 fn board_byte_pattern_a_voice_list_cut_short_by_the_connections_end_is_an_error() {
 	let m = ManualRuntime::new();
@@ -468,9 +474,10 @@ fn board_byte_pattern_a_voice_list_cut_short_by_the_connections_end_is_an_error(
 		let c = StrisoClient::new(b2.clone(), rt.clone());
 		c.connect().await.unwrap();
 		assert_eq!(c.list_voices().await.map(|v| v.len()), Ok(2), "a whole list");
+		b2.no_voices_end.set(true);
 		let c2 = c.clone();
 		let list = rt.spawn(async move { c2.list_voices().await });
-		rt.sleep(Duration::from_millis(30)).await; // its lines came; it waits for the quiet
+		rt.sleep(Duration::from_millis(30)).await; // its lines came; it waits for `v end`
 		b2.lost.complete(UsbError::unplugged());
 		assert_eq!(list.await, Err(ClientError::Closed));
 	});

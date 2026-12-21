@@ -82,7 +82,7 @@ fn connect_the_version_the_voice_list_every_parameter_list() {
 		assert_eq!(voices.len() as i32, b.state().voices);
 		assert_eq!(voices[0].name, "strisy");
 		let current: Vec<_> = voices.iter().filter(|x| x.current).map(|x| x.name.as_str()).collect();
-		assert_eq!(current, vec!["va:classic"]);
+		assert_eq!(current, vec!["strisy"], "power on is strisy");
 		for t in [Target::Voice, Target::Fx, Target::Touch, Target::Keys] {
 			let p = c.get_params(t).await.expect("a list");
 			assert_eq!(p.params.len() as i32, p.count);
@@ -120,6 +120,9 @@ fn live_parameters_a_write_lands_an_undo_restores_it_exactly() {
 	run(|rt| async move {
 		let s = boot(&rt, None).await;
 		let c = &s.c;
+		// (power on is strisy: an engine with continuous parameters first)
+		let va = c.list_voices().await.unwrap().into_iter().find(|v| v.name == "va:classic").expect("va:classic").index;
+		assert!(c.select_voice(va).await.expect("a reply").ok);
 		let before = c.get_params(Target::Voice).await.unwrap().params;
 		let p = before.iter().find(|x| x.kind == Kind::Continuous && x.max > x.min).expect("a continuous parameter").clone();
 		let target = conform_value(&p, p.min + 0.25 * (p.max - p.min));

@@ -109,23 +109,22 @@ impl Screen {
 		Some(col.child(save).child(install).into_any_element())
 	}
 
-	/// Load, Share…, Delete for one of the board's presets (a factory one: Load and Share…).
+	/// Load, Share…, Delete for one of the board's presets (a factory one: Load alone; the board
+	/// has no text for it).
 	pub fn board_preset_menu(&self, p: &BoardPreset) -> Vec<MenuItem> {
 		let (a, b, d) = (p.clone(), p.clone(), p.clone());
-		let mut items = vec![
-			MenuItem::item(
-				"Load",
-				act(move |s, _, cx| {
-					let p = a.clone();
-					s.run(move |c| async move {
-						c.open_board_preset(&p).await;
-					});
-					cx.notify();
-				}),
-			),
-			MenuItem::item("Share…", act(move |s, _, cx| s.share_preset_file(&b, cx))),
-		];
+		let mut items = vec![MenuItem::item(
+			"Load",
+			act(move |s, _, cx| {
+				let p = a.clone();
+				s.run(move |c| async move {
+					c.open_board_preset(&p).await;
+				});
+				cx.notify();
+			}),
+		)];
 		if !p.factory() {
+			items.push(MenuItem::item("Share…", act(move |s, _, cx| s.share_preset_file(&b, cx))));
 			let mut del = MenuItem::item("Delete", act(move |s, _, _| s.confirm_delete_preset(&d)));
 			del.trailing = String::new();
 			items.push(del.key("preset-menu-delete"));

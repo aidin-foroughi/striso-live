@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// The C API this crate speaks (`SV_API_VERSION`).
-pub const SV_API_VERSION: i32 = 2;
+pub const SV_API_VERSION: i32 = 3;
 
 // sv_usb_state
 pub const SV_USB_DETACHED: i32 = 0;
@@ -51,6 +51,8 @@ pub(crate) struct SvOptions {
 	/// The engine-module slots' file (Stci/Stco/Stcz: the board's bank-2 slots); null: a temporary
 	/// one, deleted with the board.
 	pub module_store: *const c_char,
+	/// Boot with the octave-down key held: the safe boot, no engine module loaded.
+	pub octave_down_held: i32,
 }
 
 #[repr(C)]
@@ -490,7 +492,21 @@ mod layout {
 				$(v.push(format!("offsetof {}.{} {}", $c, stringify!($f), offset_of!($t, $f)));)*
 			};
 		}
-		s!(SvOptions, "sv_options", size, flash, flash_len, drive_dir, port_key_held, serial, boot_ms, bank2, bank2_len, module_store);
+		s!(
+			SvOptions,
+			"sv_options",
+			size,
+			flash,
+			flash_len,
+			drive_dir,
+			port_key_held,
+			serial,
+			boot_ms,
+			bank2,
+			bank2_len,
+			module_store,
+			octave_down_held
+		);
 		s!(SvLeds, "sv_leds", rgb, pwm, updown, led1);
 		s!(
 			SvState, "sv_state", size, usb, voice, voices, streaming, midi_mode, resets, blocks, to_block, underruns, volume, controls,

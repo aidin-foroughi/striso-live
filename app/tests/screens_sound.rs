@@ -25,6 +25,7 @@ fn sound_screenshots() {
 	for (w, h, name) in [(1600.0, 1000.0, "sound"), (1000.0, 700.0, "sound_narrow")] {
 		let mut s = ui::open(Some(&lib), w, h);
 		s.play_virtual(&lib);
+		s.play_voice("va:classic");
 		s.ctl.save_current("Warm classic");
 		s.ctl.set_tab(AppTab::Sound);
 		s.ctl.set_morph_open(true);
@@ -45,6 +46,7 @@ fn a_knob_turned_by_drag_wheel_keys_reset_and_lock() {
 	let Some(lib) = ui::need_virtual("knobs") else { return };
 	let mut s = ui::open(Some(&lib), 1600.0, 1000.0);
 	s.play_virtual(&lib);
+	s.play_voice("va:classic");
 	s.ctl.set_tab(AppTab::Sound);
 	s.pump(300);
 	let p = first_continuous(&s, Target::Voice);
@@ -123,6 +125,7 @@ fn the_morph_pad_captures_corners_and_blends() {
 	let Some(lib) = ui::need_virtual("morph") else { return };
 	let mut s = ui::open(Some(&lib), 1600.0, 1000.0);
 	s.play_virtual(&lib);
+	s.play_voice("va:classic");
 	s.ctl.set_tab(AppTab::Sound);
 	s.pump(200);
 	s.click_on("morph-toggle");
