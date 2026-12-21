@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ElementId, PathPromptOptions, Window, div, px};
-use striso_proto::modules::{InstallStep, ModuleSlot, SlotState};
+use striso_proto::modules::{INSTALL_RISK, InstallStep, ModuleSlot, SlotState};
 
 use super::chrome::Dialog;
 use super::controls::{BtnKind, micro, tip};
 use super::icons::Icon;
 use super::{Act, Screen};
-use crate::engine_library::PACKAGE_EXT;
+use crate::engine_library::{EnginePackage, PACKAGE_EXT};
 use crate::theme::{self, c, text};
 
 /// `s` with its first letter upper case ("the Striso" -> "The Striso")
@@ -87,11 +87,19 @@ impl Screen {
 					false,
 					&format!("Sends the package to {target}; its firmware checks it and keeps it in a free slot"),
 					(!busy).then(|| -> Act {
-						Rc::new(move |s, _, _| {
+						Rc::new(move |s, w, cx| {
 							let path = path.clone();
-							s.run(move |c| async move {
-								c.put_engine(&path, true).await;
-							});
+							s.confirm_install(
+								&format!("Put {} on {target}?", EnginePackage::new(&path).name()),
+								Rc::new(move |s, _, _| {
+									let path = path.clone();
+									s.run(move |c| async move {
+										c.put_engine(&path, true).await;
+									});
+								}),
+								w,
+								cx,
+							);
 						})
 					}),
 					window,
@@ -120,7 +128,9 @@ impl Screen {
 			} else {
 				format!("An engine package (.{PACKAGE_EXT}), or a zip of them, into the library and onto the board that plays")
 			},
-			(!busy && !no_dir).then(|| -> Act { Rc::new(|s, _, cx| s.add_engine(cx)) }),
+			(!busy && !no_dir).then(|| -> Act {
+				Rc::new(|s, w, cx| s.confirm_install("Add an engine to the Striso?", Rc::new(|s, _, cx| s.add_engine(cx)), w, cx))
+			}),
 			window,
 			cx,
 		);
@@ -192,6 +202,32 @@ impl Screen {
 			));
 		}
 		r.into_any_element()
+	}
+
+	/// The install policy (striso-proto's modules): before a write to a real board's flash, what it
+	/// can lose ([`INSTALL_RISK`]), confirmed; Virtual's slots are a file, so `then` at once.
+	fn confirm_install(&mut self, title: &str, then: Act, window: &mut Window, cx: &mut Context<Self>) {
+		if !self.ctl.caps().is_some_and(|c| c.usb) {
+			return then(self, window, cx);
+		}
+		self.open_dialog(Dialog {
+			id: "dlg-install".into(),
+			title: title.to_string(),
+			body: Rc::new(|_, _, _| text(div(), theme::BODY, theme::TEXT2).child(INSTALL_RISK).into_any_element()),
+			actions: vec![
+				("Cancel".into(), false, Some(Rc::new(|s: &mut Screen, _: &mut Window, _: &mut Context<Screen>| s.close_dialog()))),
+				(
+					"Install".into(),
+					true,
+					Some(Rc::new(move |s: &mut Screen, w: &mut Window, cx: &mut Context<Screen>| {
+						s.close_dialog();
+						then(s, w, cx);
+					})),
+				),
+			],
+			width: 440.0,
+			on_close: None,
+		});
 	}
 
 	fn confirm_erase(&mut self, slot: i32, what: &str) {

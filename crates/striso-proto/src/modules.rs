@@ -23,6 +23,7 @@
 //!                                      slot <k> <id> <version> <abi> <bytes> ok | disabled: <reason>
 //!                                      slot end
 //!   Stcz <digit>                       m erased <k>, or m err <reason>
+use crate::client::ClientError;
 use regex::Regex;
 use std::fmt;
 use std::sync::LazyLock;
@@ -36,24 +37,39 @@ use crate::protocol::{RangeError, num};
 /// power loss or an unplug during the erase can lose them. They are reinstalled from their packages.
 pub const INSTALL_RISK: &str = "An install erases the slot's flash sector, which holds two other slots: they are written back from RAM, but if the board loses power or is unplugged meanwhile they may be lost (install them again from their packages). Presets, settings and calibration are never written.";
 
-/// What happens after a stopped install (`why`: the board's reason; `slot`: the one it went to, and
-/// `was`: what that held before), for the person who installs.
-pub fn install_recovery(why: &str, slot: Option<i32>, was: Option<&ModuleSlot>) -> String {
-	let lost = match (slot, was) {
-		(Some(k), Some(w)) if matches!(w.state, SlotState::Ok | SlotState::Disabled) => format!(
-			" Slot {k} held {} {}: if the stop came after its erase (program failed, read-back crc, erase failed), that module is gone and the slot lists as 'partial'.",
+/// The firmware's reason (`m err erase failed`) for an erase that did not finish: the sector's
+/// other two slots were staged and may not all be back.
+pub const ERASE_FAILED: &str = "erase failed";
+
+/// What happens after a stopped install, for the person who installs: `e`, how it stopped;
+/// `writing`, the slot the board had begun to write (`m write <slot>`: its sector is erased and its
+/// two neighbours programmed back from RAM), None when it stopped before; `was`, what that slot
+/// held before. Before `m write` nothing was written. After it, an erase that failed or a
+/// connection that ended (an unplug is a power loss) may have lost the neighbours.
+pub fn install_recovery(e: &ClientError, writing: Option<i32>, was: Option<&ModuleSlot>) -> String {
+	let Some(k) = writing else {
+		return "Nothing was written: every slot keeps its module. Fix the cause and install again.".to_string();
+	};
+	let lost = match was {
+		Some(w) if matches!(w.state, SlotState::Ok | SlotState::Disabled) => format!(
+			" Slot {k} held {} {}: that module is gone, and the slot lists as 'partial' or 'empty'.",
 			w.id.as_deref().unwrap_or("-"),
 			w.version.as_deref().unwrap_or("-")
 		),
 		_ => String::new(),
 	};
-	let sector = if why.contains("erase failed") {
-		" Its sector's other two slots are programmed back from RAM after an erase; one that couldn't be is retired and lists as 'partial'."
+	let neighbours_at_risk = match e {
+		ClientError::Closed | ClientError::TimedOut => true,
+		ClientError::Refused(why) => why == ERASE_FAILED,
+		ClientError::Malformed(_) | ClientError::Range(_) => false,
+	};
+	let sector = if neighbours_at_risk {
+		" The two other slots of its sector were staged in RAM to be programmed back after the erase, and the install stopped meanwhile: one that couldn't be staged lists as 'empty', one not programmed back whole as 'partial'; reinstall those from their packages."
 	} else {
-		""
+		" The two other slots of its sector were programmed back and keep their modules."
 	};
 	format!(
-		"Nothing else was written.{lost}{sector} A slot whose install stopped lists as 'partial' (or 'disabled: ...') and is never run; the other slots keep their modules. Fix the cause and install again: it replaces a slot that holds the same engine and fills partial ones first."
+		"Slot {k} was being written.{lost}{sector} A slot whose install stopped is never run. Fix the cause and install again: it replaces a slot that holds the same engine and fills partial and empty ones first."
 	)
 }
 

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use striso_proto::client::{INSTALL_STALL, ProgressHandler};
-use striso_proto::modules::{INSTALL_RISK, InstallStep, install_recovery};
+use striso_proto::modules::{InstallStep, install_recovery};
 use striso_virtual::{LoadFailure, LoadFailureKind, SV_API_VERSION, StrisoVirtualLib};
 
 use super::*;
@@ -62,8 +62,15 @@ impl AppController {
 	/// Looks at the disk again, away from this thread: the firmware folder's builds (and the one in
 	/// use when it is elsewhere), each new or changed library probed once (its C API and firmware
 	/// version, not kept loaded), and the engine library. Run at the start, when the build menu or
-	/// Setup opens, and after an install or an erase; what draws reads what it found.
+	/// Setup opens, and after an install or an erase; what draws reads what it found. Scans run
+	/// at once may end in any order: the last one started is what is kept (its probes are facts
+	/// about their files, kept from any).
 	pub async fn refresh_library(&self) {
+		let scan = {
+			let mut st = self.st_mut();
+			st.library_scan += 1;
+			st.library_scan
+		};
 		let (fw_dir, engine_dir) = (self.firmware_dir.clone(), self.engine_dir.clone());
 		let cur = self.virtual_rt.lib_path();
 		// the build loaded now is the runtime's to describe (build_list), not probed
@@ -88,9 +95,11 @@ impl AppController {
 			.await;
 		{
 			let mut st = self.st_mut();
-			st.builds = builds;
-			st.engines = engines;
 			st.probes.extend(probes);
+			if st.library_scan == scan {
+				st.builds = builds;
+				st.engines = engines;
+			}
 		}
 		self.notify();
 	}
@@ -305,21 +314,26 @@ impl AppController {
 		}
 		let name = EnginePackage::new(package).name();
 		let target = self.slot_target();
+		// busy from here, before the read's await: a second put or an erase waits for this one
+		self.st_mut().module_upload = Some(ModuleUpload { name: name.clone(), step: InstallStep::Received { bytes: 0, total: 0 } });
+		self.notify();
 		let file = package.to_path_buf();
 		let bytes = match self.rt.blocking(move || std::fs::read(file)).await {
 			Ok(b) => b,
 			Err(e) => {
+				self.st_mut().module_upload = None;
 				self.module_say(&format!("{name} could not be read: {e}"), true);
 				self.notify();
 				return false;
 			}
 		};
 		// the install policy (striso-proto's modules): a real board's flash is written, so what it
-		// can lose is said before; Virtual's slots are a file
+		// can lose was confirmed before (the screen's put and add ask, with INSTALL_RISK); Virtual's
+		// slots are a file
 		let flash = self.caps().is_some_and(|c| c.usb);
 		{
 			let mut st = self.st_mut();
-			st.module_note = flash.then(|| ModuleNote { text: INSTALL_RISK.to_string(), error: false });
+			st.module_note = None;
 			st.module_upload = Some(ModuleUpload { name: name.clone(), step: InstallStep::Received { bytes: 0, total: bytes.len() } });
 		}
 		self.notify();
@@ -332,15 +346,22 @@ impl AppController {
 				c.notify();
 			}
 		});
+		// what the slots held before: the recovery names what a stopped write took
+		let before = self.st().module_slots.clone();
 		let r = c.install_module(&bytes, INSTALL_STALL, Some(progress)).await;
-		self.st_mut().module_upload = None;
+		// the slot the board had begun to write (`m write`), if it got that far
+		let writing = match self.st_mut().module_upload.take().map(|u| u.step) {
+			Some(InstallStep::Writing { slot }) => Some(slot),
+			_ => None,
+		};
 		if self.is_client(&c) {
 			self.read_slots(&c).await;
 		}
 		let d = match r {
 			Ok(r) => r.done,
 			Err(e) => {
-				let recovery = if flash { format!(" {}", install_recovery(&e.to_string(), None, None)) } else { String::new() };
+				let was = writing.and_then(|k| before.as_ref()?.iter().find(|s| s.slot == k).cloned());
+				let recovery = if flash { format!(" {}", install_recovery(&e, writing, was.as_ref())) } else { String::new() };
 				self.module_say(&format!("{name} is not on {target}: {e}.{recovery}"), true);
 				self.notify();
 				return false;
@@ -427,8 +448,14 @@ impl AppController {
 		if self.rt.blocking(move || is_engine_source(&src)).await {
 			return self.install_and_add_engine(source).await;
 		}
+		// one install at a time: each clears what earlier ones left in the folder's STAGING
+		if std::mem::replace(&mut self.st_mut().installing_build, true) {
+			self.toast("A build is being installed: install this one once it is done", "warn");
+			return false;
+		}
 		let src = source.to_path_buf();
 		let installed = self.rt.blocking(move || install_firmware(&src, &dir, SV_API_VERSION as i64, None, None)).await;
+		self.st_mut().installing_build = false;
 		let lib = match installed {
 			Ok(l) => l,
 			Err(e) => {

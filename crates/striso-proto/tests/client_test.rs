@@ -244,11 +244,20 @@ fn the_recovery_names_the_module_a_stopped_reinstall_took() {
 		version: id.map(|_| "6e18fbb".to_string()),
 		..ModuleSlot::new(k, if id.is_some() { SlotState::Ok } else { SlotState::Empty })
 	};
-	let r = install_recovery("m err read-back crc", Some(1), Some(&held(1, Some("modal"))));
-	assert!(r.contains("Slot 1 held modal 6e18fbb") && r.contains("is gone"), "{r}");
-	let r = install_recovery("m err crc", Some(4), Some(&held(4, None)));
-	assert!(!r.contains("held") && !r.contains("programmed back"), "{r}");
-	assert!(install_recovery("m err erase failed", None, None).contains("programmed back"));
+	let r = install_recovery(&ClientError::Refused("read-back crc".into()), Some(1), Some(&held(1, Some("modal"))));
+	assert!(r.contains("Slot 1 held modal 6e18fbb") && r.contains("is gone") && r.contains("keep their modules"), "{r}");
+	let r = install_recovery(&ClientError::Refused("crc".into()), Some(4), Some(&held(4, None)));
+	assert!(!r.contains("held") && !r.contains("staged"), "{r}");
+	let r = install_recovery(&ClientError::Refused(ERASE_FAILED.into()), Some(4), None);
+	assert!(r.contains("couldn't be staged lists as 'empty'"), "{r}");
+	// an unplug after `m write` is a power loss: the neighbours may be lost
+	for e in [ClientError::Closed, ClientError::TimedOut] {
+		let r = install_recovery(&e, Some(7), Some(&held(7, Some("bowed"))));
+		assert!(r.contains("Slot 7 held bowed") && r.contains("staged in RAM"), "{r}");
+	}
+	// before `m write`, nothing was written
+	let r = install_recovery(&ClientError::Closed, None, None);
+	assert!(r.starts_with("Nothing was written") && !r.contains("staged"), "{r}");
 	assert!(INSTALL_RISK.contains("never written"));
 }
 
