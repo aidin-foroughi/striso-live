@@ -12,12 +12,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use chrono::Local;
 use futures::FutureExt;
 use serde_json::{Map, Value, json};
 use striso_audio::{
 	AudioBackend, AudioConfig, AudioDevice, AudioPrefs, AudioStatus, AudioTransport, AutoBuffer, AutoMemory, BoardAudioLink, DevState,
-	DropSide, NativeAudioBackend, ThroughPc, ThroughPcOptions, ThroughState, gain_of,
+	DropSide, NativeAudioBackend, ThroughPc, ThroughPcOptions, ThroughState, Time, gain_of,
 };
 use striso_proto::rt::{Rt, Task};
 use striso_proto::usb_audio_stats::UsbAudioStats;
@@ -483,7 +482,7 @@ pub async fn run_out(env: &BenchEnv, modes: &[bool], periods: &[i64], seconds: f
 					if excl { "exclusive" } else { "shared" }
 				);
 				let mem = env.prefs.auto_memory.get(&key).copied().unwrap_or(AutoMemory::NONE);
-				ab.step(Local::now(), &key, &mem, false, 0, 0.0, 0, if excl { dev.as_ref().map_or(0, |d| d.dev_min) } else { 0 });
+				ab.step(Time::now(), &key, &mem, false, 0, 0.0, 0, if excl { dev.as_ref().map_or(0, |d| d.dev_min) } else { 0 });
 				p = ab.current;
 			}
 			if !a.status().silence_guard {
@@ -833,7 +832,7 @@ pub async fn run_through(
 		.dropouts
 		.iter()
 		.take(100)
-		.map(|d| json!({"at": d.at.format(TIME_FORMAT).to_string(), "side": side_name(d.side), "why": d.why}))
+		.map(|d| json!({"at": d.at.wall().format(TIME_FORMAT).to_string(), "side": side_name(d.side), "why": d.why}))
 		.collect();
 	drop(core);
 	running.set(false);

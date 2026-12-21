@@ -7,7 +7,8 @@ use std::process::Command;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use chrono::{Local, TimeDelta, TimeZone};
+use chrono::{Local, TimeZone};
+use std::time::Duration;
 use striso_audio::{AudioPrefs, AutoTiming, FakeAudioBackend, ThroughPc, ThroughPcOptions, Time};
 
 /// The repository's root (crates/striso-audio/../..).
@@ -96,8 +97,9 @@ pub fn scratch(name: &str) -> PathBuf {
 	d
 }
 
+/// A fake clock's start: that wall time (now on the monotonic clock).
 pub fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> Time {
-	Local.with_ymd_and_hms(y, mo, d, h, mi, s).single().expect("a local time")
+	Time::starting_at(Local.with_ymd_and_hms(y, mo, d, h, mi, s).single().expect("a local time"))
 }
 
 /// Through PC on the fake backend and a fake clock.
@@ -157,7 +159,7 @@ impl Rig {
 	}
 
 	fn step(&self) {
-		self.now.set(self.now.get() + TimeDelta::milliseconds(50));
+		self.now.set(self.now.get() + Duration::from_millis(50));
 	}
 
 	/// Plays for `seconds`: 50 ms ticks, the input at `level` (0: quiet) moving the fake's clock.

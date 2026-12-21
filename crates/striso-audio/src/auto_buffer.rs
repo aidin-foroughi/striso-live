@@ -7,11 +7,95 @@
 //! (except backing off after a dropout, which waits at most a few seconds), and never tightens
 //! below a size that dropped out on this device, nor below the device's own minimum (a smaller
 //! request that gives the same device buffer).
-use chrono::{Local, TimeDelta, TimeZone};
+use std::time::{Duration, Instant};
+
+use chrono::{Local, TimeZone};
 use serde_json::{Map, Value, json};
 
-/// A point in time (the wall clock, local: the logs and file names are local).
-pub type Time = chrono::DateTime<Local>;
+/// The wall clock, local: what the logs and file names show, and what is kept across runs.
+pub type Wall = chrono::DateTime<Local>;
+
+/// A point in time: on the monotonic clock, which every interval is measured on (a step of the
+/// wall clock, e.g. NTP, never makes one negative or long), with the wall clock's reading at the
+/// same moment, for what is shown or kept across runs. A clock advances both together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Time {
+	mono: Instant,
+	wall: Wall,
+}
+
+impl Time {
+	/// Now, on both clocks.
+	pub fn now() -> Self {
+		Self { mono: Instant::now(), wall: Local::now() }
+	}
+
+	/// A clock that starts at `wall` (now on the monotonic clock): tests' fake clocks.
+	pub fn starting_at(wall: Wall) -> Self {
+		Self { mono: Instant::now(), wall }
+	}
+
+	/// The wall clock's reading (display, and what is kept across runs).
+	pub fn wall(&self) -> Wall {
+		self.wall
+	}
+
+	/// `d` before this, or None when that is before the monotonic clock's start.
+	pub fn checked_sub(&self, d: Duration) -> Option<Self> {
+		let wall = self.wall - chrono::TimeDelta::from_std(d).ok()?;
+		Some(Self { mono: self.mono.checked_sub(d)?, wall })
+	}
+}
+
+impl PartialOrd for Time {
+	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for Time {
+	/// By the monotonic clock.
+	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+		self.mono.cmp(&other.mono)
+	}
+}
+
+/// The time from `earlier` to this one, on the monotonic clock (zero when `earlier` is later).
+impl std::ops::Sub for Time {
+	type Output = Duration;
+	fn sub(self, earlier: Time) -> Duration {
+		self.mono.saturating_duration_since(earlier.mono)
+	}
+}
+
+impl std::ops::Add<Duration> for Time {
+	type Output = Time;
+	fn add(self, d: Duration) -> Time {
+		Time { mono: self.mono + d, wall: self.wall + chrono::TimeDelta::from_std(d).expect("a duration of this program's run") }
+	}
+}
+
+impl std::ops::AddAssign<Duration> for Time {
+	fn add_assign(&mut self, d: Duration) {
+		*self = *self + d;
+	}
+}
+
+fn secs(s: u64) -> Duration {
+	Duration::from_secs(s)
+}
+fn mins(m: u64) -> Duration {
+	Duration::from_secs(60 * m)
+}
+fn days(d: u64) -> Duration {
+	Duration::from_secs(86_400 * d)
+}
+
+/// How long ago `at` was on the wall clock (a failure kept across runs), at `now`; None when the
+/// wall clock says it is still to come (it was set back): not yet old.
+fn wall_age(now: Time, at: Wall) -> Option<Duration> {
+	(now.wall - at).to_std().ok()
+}
 
 /// What Auto learned about one output (in one share mode).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,7 +104,7 @@ pub struct AutoMemory {
 	pub stable: Option<i64>,
 	/// The largest period that dropped out: Auto stays above it (until `failed_at` is old).
 	pub failed: Option<i64>,
-	pub failed_at: Option<Time>,
+	pub failed_at: Option<Wall>,
 	/// The device gives no smaller buffer below this period (its minimum): no point going lower.
 	pub floor: Option<i64>,
 }
@@ -63,30 +147,30 @@ impl std::fmt::Display for AutoMemory {
 #[derive(Clone, Copy, Debug)]
 pub struct AutoTiming {
 	/// Clean playing at one size before trying the next smaller one.
-	pub tighten: TimeDelta,
+	pub tighten: Duration,
 	/// Clean playing before a size is remembered as stable for the device.
-	pub remember: TimeDelta,
+	pub remember: Duration,
 	/// Ignored after (re)opening: priming.
-	pub grace: TimeDelta,
+	pub grace: Duration,
 	/// The input below this level counts as quiet (a change then is not heard).
 	pub quiet_level: f64,
-	pub quiet_for: TimeDelta,
+	pub quiet_for: Duration,
 	/// Backing off waits for a quiet moment at most this long.
-	pub backoff_wait: TimeDelta,
+	pub backoff_wait: Duration,
 	/// A size that dropped out is tried again after this long.
-	pub retry_failed: TimeDelta,
+	pub retry_failed: Duration,
 }
 
 impl Default for AutoTiming {
 	fn default() -> Self {
 		Self {
-			tighten: TimeDelta::seconds(20),
-			remember: TimeDelta::seconds(60),
-			grace: TimeDelta::seconds(2),
+			tighten: secs(20),
+			remember: secs(60),
+			grace: secs(2),
 			quiet_level: 0.003, // -50 dBFS
-			quiet_for: TimeDelta::milliseconds(800),
-			backoff_wait: TimeDelta::seconds(3),
-			retry_failed: TimeDelta::days(7),
+			quiet_for: Duration::from_millis(800),
+			backoff_wait: secs(3),
+			retry_failed: days(7),
 		}
 	}
 }
@@ -111,9 +195,9 @@ impl AutoStep {
 /// it needs no quiet moment; it is not saved on the board, so the app sets it on every connection.
 #[derive(Clone, Debug)]
 pub struct BoardBuffer {
-	pub tighten: TimeDelta,
-	pub remember: TimeDelta,
-	pub retry_failed: TimeDelta,
+	pub tighten: Duration,
+	pub remember: Duration,
+	pub retry_failed: Duration,
 	pub current: i64,
 	started: bool,
 	since: Option<Time>,
@@ -121,7 +205,7 @@ pub struct BoardBuffer {
 
 impl Default for BoardBuffer {
 	fn default() -> Self {
-		Self::new(TimeDelta::seconds(30), TimeDelta::minutes(2), TimeDelta::days(7))
+		Self::new(secs(30), mins(2), days(7))
 	}
 }
 
@@ -132,7 +216,7 @@ impl BoardBuffer {
 	pub const START: i64 = 96;
 	pub const MEMORY_KEY: &str = "striso board";
 
-	pub fn new(tighten: TimeDelta, remember: TimeDelta, retry_failed: TimeDelta) -> Self {
+	pub fn new(tighten: Duration, remember: Duration, retry_failed: Duration) -> Self {
 		Self { tighten, remember, retry_failed, current: Self::START, started: false, since: None }
 	}
 
@@ -144,7 +228,7 @@ impl BoardBuffer {
 		match m.failed {
 			None => true,
 			Some(f) if size > f => true,
-			Some(_) => m.failed_at.is_some_and(|at| now - at >= self.retry_failed),
+			Some(_) => m.failed_at.and_then(|at| wall_age(now, at)).is_some_and(|age| age >= self.retry_failed),
 		}
 	}
 
@@ -169,7 +253,7 @@ impl BoardBuffer {
 		}
 		let since = *self.since.get_or_insert(now);
 		if underruns > 0 {
-			let mut m = AutoMemory { failed: Some(mem.failed.unwrap_or(0).max(self.current)), failed_at: Some(now), ..*mem };
+			let mut m = AutoMemory { failed: Some(mem.failed.unwrap_or(0).max(self.current)), failed_at: Some(now.wall()), ..*mem };
 			if mem.stable.is_some_and(|s| s <= self.current) {
 				m.stable = None;
 			}
@@ -200,7 +284,7 @@ impl BoardBuffer {
 			let from = self.current;
 			self.current = Self::LADDER[i - 1];
 			self.since = Some(now);
-			let note = format!("board buffer: {} s without an underrun at {from} frames: {}", clean.num_seconds(), self.current);
+			let note = format!("board buffer: {} s without an underrun at {from} frames: {}", clean.as_secs(), self.current);
 			return AutoStep { period: self.current, remember, note: Some(note) };
 		}
 		AutoStep { period: self.current, remember, note: None }
@@ -269,10 +353,10 @@ impl AutoBuffer {
 	}
 
 	/// Clean playing at the current size so far.
-	pub fn clean_for(&self, now: Time) -> TimeDelta {
+	pub fn clean_for(&self, now: Time) -> Duration {
 		match self.since {
 			Some(s) if self.graced => now - s,
-			_ => TimeDelta::zero(),
+			_ => Duration::ZERO,
 		}
 	}
 
@@ -304,7 +388,7 @@ impl AutoBuffer {
 		match m.failed {
 			None => true,
 			Some(f) if size > f => true,
-			Some(_) => m.failed_at.is_some_and(|at| now - at >= self.timing.retry_failed),
+			Some(_) => m.failed_at.and_then(|at| wall_age(now, at)).is_some_and(|age| age >= self.timing.retry_failed),
 		}
 	}
 
@@ -402,7 +486,7 @@ impl AutoBuffer {
 			let n = dropouts - self.drop_base;
 			self.drop_base = dropouts;
 			self.since = Some(now);
-			let mut m = AutoMemory { failed: Some(mem.failed.unwrap_or(0).max(self.current)), failed_at: Some(now), ..*mem };
+			let mut m = AutoMemory { failed: Some(mem.failed.unwrap_or(0).max(self.current)), failed_at: Some(now.wall()), ..*mem };
 			if mem.stable.is_some_and(|s| s <= self.current) {
 				m.stable = None;
 			}
@@ -459,8 +543,7 @@ impl AutoBuffer {
 				self.pending_at = Some(now);
 				self.tightened_from = Some(self.current);
 				self.buffer_before = Some(device_buffer);
-				let note =
-					format!("auto: {} s clean at {} frames: trying {lower} at the next quiet moment", clean.num_seconds(), self.current);
+				let note = format!("auto: {} s clean at {} frames: trying {lower} at the next quiet moment", clean.as_secs(), self.current);
 				return AutoStep { period: self.current, remember, note: Some(note) };
 			}
 		}

@@ -10,7 +10,6 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use chrono::TimeDelta;
 use striso_audio::*;
 
 /// One test at a time: the library is one per process (sa_init is global).
@@ -138,10 +137,10 @@ fn auto_on_the_null_backend_opens_at_the_remembered_size_backs_off_on_the_librar
 	let b = Rc::new(NativeAudioBackend::try_load(Some(&lib), BACKEND_NULL).expect("the library"));
 	let input = AudioPrefs { through: true, input: Some("NULL Capture Device".into()), ..AudioPrefs::default() };
 	let timing = AutoTiming {
-		tighten: TimeDelta::seconds(3600),
-		remember: TimeDelta::seconds(3600),
-		grace: TimeDelta::milliseconds(300),
-		backoff_wait: TimeDelta::milliseconds(200),
+		tighten: Duration::from_secs(3600),
+		remember: Duration::from_secs(3600),
+		grace: Duration::from_millis(300),
+		backoff_wait: Duration::from_millis(200),
 		..AutoTiming::default()
 	};
 	let open = |prefs: AudioPrefs, logs: Rc<RefCell<Vec<String>>>, saved: Rc<RefCell<Option<AudioPrefs>>>| {

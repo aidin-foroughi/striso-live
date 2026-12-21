@@ -5,7 +5,7 @@ mod support;
 
 use std::collections::{BTreeSet, HashMap};
 
-use chrono::TimeDelta;
+use std::time::Duration;
 use striso_audio::*;
 use support::{Rig, RigOptions, at};
 
@@ -27,7 +27,7 @@ impl Policy {
 	fn go_with(&mut self, seconds: f64, playing: bool, loud: bool, buffer: i64) {
 		let mut t = 0.0;
 		while t < seconds * 1000.0 {
-			self.now += TimeDelta::milliseconds(50);
+			self.now += Duration::from_millis(50);
 			let b = if buffer > 0 { buffer } else { self.a.current };
 			let s = self.a.step(self.now, "dock|exclusive", &self.mem, playing, self.drops, if loud { 0.3 } else { 0.0 }, b, 0);
 			if let Some(r) = s.remember {
@@ -117,7 +117,7 @@ fn policy_tightening_waits_for_a_quiet_input_a_change_reopens_the_devices() {
 #[test]
 fn policy_remembered_per_output_starts_at_the_stable_size_stays_above_what_failed() {
 	let mut p = Policy::new();
-	p.mem = AutoMemory { stable: Some(128), failed: Some(64), failed_at: Some(at(2026, 10, 22, 0, 0, 0)), floor: None };
+	p.mem = AutoMemory { stable: Some(128), failed: Some(64), failed_at: Some(at(2026, 10, 22, 0, 0, 0).wall()), floor: None };
 	p.go(0.05);
 	assert_eq!(p.a.current, 128);
 	p.go(60.0);
@@ -130,7 +130,7 @@ fn policy_remembered_per_output_starts_at_the_stable_size_stays_above_what_faile
 #[test]
 fn policy_a_failed_size_is_tried_again_after_a_week() {
 	let mut p = Policy::new();
-	p.mem = AutoMemory { stable: Some(128), failed: Some(64), failed_at: Some(at(2026, 10, 1, 0, 0, 0)), floor: None };
+	p.mem = AutoMemory { stable: Some(128), failed: Some(64), failed_at: Some(at(2026, 10, 1, 0, 0, 0).wall()), floor: None };
 	p.go(0.05);
 	p.go(23.0);
 	assert_eq!(p.a.current, 64);
@@ -157,7 +157,7 @@ fn policy_the_device_minimum_from_the_system_sizes_below_it_are_not_tried() {
 	let mut p = Policy::new();
 	p.go(0.05);
 	for _ in 0..120 * 20 {
-		p.now += TimeDelta::milliseconds(50);
+		p.now += Duration::from_millis(50);
 		let buffer = if p.a.current < 144 { 144 } else { p.a.current };
 		let s = p.a.step(p.now, "dock|exclusive", &p.mem, true, 0, 0.0, buffer, 144);
 		if let Some(r) = s.remember {
@@ -370,4 +370,26 @@ fn through_pc_the_breakdown_adds_up() {
 	assert!((b.total() - (b.input + b.ring + b.output + b.usb)).abs() < 1e-9);
 	assert!((b.output - 128.0 / 48.0).abs() < 1e-6);
 	assert!((b.usb - ((96.0 - 24.0) / 48.0 + 1.23)).abs() < 1e-9, "no board numbers yet: its 2 ms default target, the fetch and the bus");
+}
+
+/// The intervals are on the monotonic clock: the wall clock set back an hour while the board plays
+/// cleanly (an NTP step, a time zone fix) neither stops the tightening nor makes a window negative.
+/// (On the wall clock, 30 s of clean playing measured -59.5 min, and the buffer stayed where it was.)
+#[test]
+fn a_wall_clock_set_back_does_not_stop_the_board_buffer_tightening() {
+	let mut b = BoardBuffer::default();
+	let mem = AutoMemory::NONE;
+	let t0 = at(2026, 10, 23, 12, 0, 0);
+	b.step(t0, &mem, true, 0);
+	b.step(t0 + Duration::from_secs(2), &mem, true, 0);
+	// the wall clock now reads an hour earlier; the monotonic one went on
+	let set_back = Time::starting_at(t0.wall() - chrono::TimeDelta::hours(1)) + Duration::from_secs(2);
+	assert!(set_back.wall() < t0.wall() && set_back > t0);
+	let mut t = set_back;
+	for _ in 0..20 {
+		t += Duration::from_secs(2);
+		b.step(t, &mem, true, 0);
+	}
+	assert!(t - t0 >= Duration::from_secs(40));
+	assert!(b.current < BoardBuffer::START, "30 s clean: one step tighter ({})", b.current);
 }

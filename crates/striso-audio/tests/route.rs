@@ -6,7 +6,6 @@ mod support;
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::TimeDelta;
 use striso_audio::*;
 use striso_proto::rt::{ManualRuntime, Runtime};
 use support::at;
@@ -41,7 +40,7 @@ fn make(m: &ManualRuntime, fake: &Rc<FakeAudioBackend>, route: AudioRoute, throu
 		prefs: AudioPrefs { through, ..AudioPrefs::default() },
 		route,
 		windows: Some(true),
-		clock: Some(Box::new(move || t0 + TimeDelta::from_std(clock.now()).expect("a time"))),
+		clock: Some(Box::new(move || t0 + clock.now())),
 		rt: Some(m.rt()),
 		..ThroughPcOptions::default()
 	})

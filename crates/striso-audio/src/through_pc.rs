@@ -19,7 +19,6 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use chrono::{Local, TimeDelta};
 use serde_json::{Map, Value, json};
 use striso_proto::rt::{Rt, Signal, Subscription, Task};
 
@@ -271,7 +270,7 @@ pub fn gain_of(db: f64) -> f64 {
 
 /// "Striso 2026-10-23 14.02.11.wav" (no colons: Windows).
 pub fn recording_name(t: Time) -> String {
-	format!("Striso {}.wav", t.format("%Y-%m-%d %H.%M.%S"))
+	format!("Striso {}.wav", t.wall().format("%Y-%m-%d %H.%M.%S"))
 }
 
 /// Tone of the status line, for its colour.
@@ -442,8 +441,8 @@ const EXCL_NO_VOLUME: i64 = -1000;
 /// The one-time warning, when exclusive output is turned on or first plays.
 pub const EXCLUSIVE_OUTPUT_NOTE: &str = "Exclusive output: Striso Live has the output to itself (other programs cannot play to it) and applies the Windows volume itself. Check the level before you play loud.";
 
-fn ms(d: i64) -> TimeDelta {
-	TimeDelta::milliseconds(d)
+fn ms(d: u64) -> Duration {
+	Duration::from_millis(d)
 }
 
 impl ThroughCore {
@@ -861,14 +860,16 @@ impl ThroughCore {
 
 	// ---------------------------------------------------------------------------------- events
 
-	/// The event's wall-clock time (the native clock against now).
+	/// The event's time: the native clock's reading of it against the native clock's now (a
+	/// time from the native side's future, or before this clock's start, is now).
 	fn ev_time(&self, now: Time, e: &AudioEvent) -> Time {
-		if self.st.now_us > 0 && e.t_us <= self.st.now_us { now - TimeDelta::microseconds(self.st.now_us - e.t_us) } else { now }
+		let ago = u64::try_from(self.st.now_us - e.t_us).ok().filter(|_| self.st.now_us > 0);
+		ago.and_then(|us| now.checked_sub(Duration::from_micros(us))).unwrap_or(now)
 	}
 
 	/// "14:02:11.250"
 	pub fn clock(t: Time) -> String {
-		t.format("%H:%M:%S%.3f").to_string()
+		t.wall().format("%H:%M:%S%.3f").to_string()
 	}
 
 	fn events_tick(&mut self, t: Time) {
@@ -910,8 +911,7 @@ impl ThroughCore {
 	}
 
 	fn prune_dropouts(&mut self, t: Time) {
-		let cut = t - TimeDelta::minutes(10);
-		self.dropouts.retain(|d| d.at >= cut);
+		self.dropouts.retain(|d| t - d.at <= Duration::from_secs(600));
 	}
 
 	/// The board's counters since the last poll (the app polls StcU every 2 s while this plays).
@@ -978,10 +978,10 @@ impl ThroughCore {
 
 	/// Dropouts in the last minute, by side (every side listed).
 	pub fn dropouts_last_minute(&self) -> HashMap<DropSide, i64> {
-		let t = self.now() - TimeDelta::minutes(1);
+		let t = self.now();
 		let mut out: HashMap<DropSide, i64> = [DropSide::Board, DropSide::Input, DropSide::Output].into_iter().map(|s| (s, 0)).collect();
 		for d in &self.dropouts {
-			if d.at >= t {
+			if t - d.at <= Duration::from_secs(60) {
 				*out.entry(d.side).or_insert(0) += 1;
 			}
 		}
@@ -993,7 +993,7 @@ impl ThroughCore {
 		if !self.playing() {
 			return;
 		}
-		if self.summary_at.is_some_and(|s| t - s < TimeDelta::minutes(1)) {
+		if self.summary_at.is_some_and(|s| t - s < Duration::from_secs(60)) {
 			return;
 		}
 		if self.summary_at.is_some() {
@@ -1027,7 +1027,7 @@ impl ThroughCore {
 	pub fn breakdown(&self) -> Breakdown {
 		let b = self.board.as_ref();
 		let measured =
-			b.is_some_and(|b| b.ring_filtered.is_some()) && self.board_at.is_some_and(|at| self.now() - at < TimeDelta::seconds(10));
+			b.is_some_and(|b| b.ring_filtered.is_some()) && self.board_at.is_some_and(|at| self.now() - at < Duration::from_secs(10));
 		// a sample waits in the board's ring about its level before a packet less half a packet,
 		// then the packet waits for the next fetch (1 ms) and crosses the bus (0.23 ms):
 		// doc/usb_audio.md
@@ -1072,7 +1072,7 @@ impl ThroughCore {
 		self.want_resend = false;
 	}
 
-	fn since(at: Option<Time>, t: Time, d: TimeDelta) -> bool {
+	fn since(at: Option<Time>, t: Time, d: Duration) -> bool {
 		at.is_none_or(|a| t - a > d)
 	}
 
@@ -1580,7 +1580,7 @@ impl ThroughPc {
 			state: if o.backend.is_none() { ThroughState::Unavailable } else { ThroughState::Off },
 			backend: o.backend,
 			board_on_usb: o.board_on_usb.unwrap_or_else(|| Box::new(|| false)),
-			now_fn: o.clock.unwrap_or_else(|| Box::new(Local::now)),
+			now_fn: o.clock.unwrap_or_else(|| Box::new(Time::now)),
 			recordings_dir: o.recordings_dir,
 			tick_every: o.tick_every,
 			windows,
