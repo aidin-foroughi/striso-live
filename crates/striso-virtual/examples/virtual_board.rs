@@ -11,8 +11,9 @@ use striso_proto::{RealRuntime, StrisoClient};
 use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport};
 
 fn main() {
-	// The board, from the firmware library STRISO_VIRTUAL_LIB names (or the default search).
-	let board = VirtualBoard::new(BoardOptions::default()).unwrap_or_else(|e| panic!("no virtual board: {e}"));
+	// The board, on the firmware library STRISO_VIRTUAL_LIB names.
+	let lib = std::env::var("STRISO_VIRTUAL_LIB").unwrap_or_else(|_| panic!("set STRISO_VIRTUAL_LIB to a striso_virtual library"));
+	let board = VirtualBoard::new(&lib, BoardOptions::default()).unwrap_or_else(|e| panic!("no virtual board: {e}"));
 	println!("firmware {}", board.firmware_version());
 
 	// A client on its console, as for a USB board: it runs on its own runtime, on this thread.

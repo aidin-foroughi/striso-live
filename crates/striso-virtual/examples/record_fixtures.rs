@@ -7,13 +7,13 @@
 //!
 //!   STRISO_VIRTUAL_LIB=.../striso_virtual.dll cargo run -p striso-virtual --example record_fixtures [out dir]
 //!
-//! (or STRISO_FW_DIR=<firmware checkout>). The board runs in virtual time: a command is written,
+//! The board runs in virtual time: a command is written,
 //! a second of board time passes, what the console sent is its reply.
 use std::fmt::Write as _;
 
 use striso_proto::dials::dial_set_command;
 use striso_proto::protocol::{Cmd, command_char, settings_key_command};
-use striso_virtual::VirtualBoard;
+use striso_virtual::{BoardOptions, VirtualBoard};
 
 type Res<T> = Result<T, String>;
 
@@ -117,7 +117,11 @@ fn record(b: &VirtualBoard, out: &str) -> Res<()> {
 
 fn main() {
 	let out = std::env::args().nth(1).unwrap_or_else(|| format!("{}/../striso-proto/tests/fixtures", env!("CARGO_MANIFEST_DIR")));
-	let b = match VirtualBoard::boot() {
+	let Ok(lib) = std::env::var("STRISO_VIRTUAL_LIB") else {
+		eprintln!("record_fixtures: set STRISO_VIRTUAL_LIB to a striso_virtual library");
+		std::process::exit(2);
+	};
+	let b = match VirtualBoard::new(&lib, BoardOptions::default()) {
 		Ok(b) => b,
 		Err(e) => {
 			eprintln!("record_fixtures: {e}");

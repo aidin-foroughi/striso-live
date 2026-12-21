@@ -214,7 +214,7 @@ impl VirtualStrisoRuntime {
 		i.build_title = title;
 		let path = path?;
 		let p = path.to_string_lossy().into_owned();
-		match StrisoVirtualLib::load(Some(&p)) {
+		match StrisoVirtualLib::load(&p) {
 			Ok(l) => i.lib = Some(l),
 			Err(e) => i.failure = Some(e),
 		}

@@ -47,8 +47,7 @@ pub fn start_board(lib: &std::path::Path) -> VirtualBoard {
 /// A virtual board on its own clock; `empty_slots`: none of its engine modules installed (strisy
 /// alone, the other engines' keys dark).
 pub fn start_board_with(lib: &std::path::Path, empty_slots: bool) -> VirtualBoard {
-	let b = VirtualBoard::new(BoardOptions { lib_path: Some(lib.to_string_lossy().into_owned()), empty_slots, ..BoardOptions::default() })
-		.expect("a virtual board");
+	let b = VirtualBoard::new(&lib.to_string_lossy(), BoardOptions { empty_slots, ..BoardOptions::default() }).expect("a virtual board");
 	b.start_realtime(0);
 	b
 }

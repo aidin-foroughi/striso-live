@@ -14,7 +14,7 @@ fn rms(x: &[f32]) -> f64 {
 }
 
 fn board() -> VirtualBoard {
-	VirtualBoard::boot().expect("a board")
+	VirtualBoard::new(&support::library(), striso_virtual::BoardOptions::default()).expect("a board")
 }
 
 #[test]

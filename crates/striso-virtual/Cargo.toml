@@ -13,3 +13,5 @@ libloading.workspace = true
 
 [dev-dependencies]
 futures.workspace = true
+# the layout test compiles the library's own striso_virtual.h (src/bindings.rs)
+cc = "1"

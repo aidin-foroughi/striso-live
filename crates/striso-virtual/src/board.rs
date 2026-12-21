@@ -72,8 +72,6 @@ pub struct BoardOptions {
 	pub serial: u32,
 	/// Virtual time the boot runs for (power on); 0 or less: none.
 	pub boot_ms: i32,
-	/// The library (default: [`StrisoVirtualLib::load`]'s search).
-	pub lib_path: Option<String>,
 	/// The file that keeps the engine-module slots (sv_options.module_store); None: a temporary
 	/// copy of the build's factory store (the board's install: every awva engine a module,
 	/// crate::factory), deleted with the board; a build without one: a temporary empty store.
@@ -85,16 +83,7 @@ pub struct BoardOptions {
 
 impl Default for BoardOptions {
 	fn default() -> Self {
-		Self {
-			flash: None,
-			drive_dir: None,
-			port_key_held: false,
-			serial: 1,
-			boot_ms: 1000,
-			lib_path: None,
-			module_store: None,
-			empty_slots: false,
-		}
+		Self { flash: None, drive_dir: None, port_key_held: false, serial: 1, boot_ms: 1000, module_store: None, empty_slots: false }
 	}
 }
 
@@ -187,18 +176,12 @@ impl BoardHold {
 pub struct VirtualBoard(Arc<Inner>);
 
 impl VirtualBoard {
-	/// Boots a board (power on, `boot_ms` of virtual time).
-	pub fn new(o: BoardOptions) -> Result<Self, BoardError> {
-		let lib = StrisoVirtualLib::load(o.lib_path.as_deref()).map_err(BoardError::Load)?;
-		Self::on(lib, o)
+	/// Boots a board (power on, `boot_ms` of virtual time) on the library at `lib`.
+	pub fn new(lib: &str, o: BoardOptions) -> Result<Self, BoardError> {
+		Self::on(StrisoVirtualLib::load(lib).map_err(BoardError::Load)?, o)
 	}
 
-	/// A board with every default ([`BoardOptions::default`]).
-	pub fn boot() -> Result<Self, BoardError> {
-		Self::new(BoardOptions::default())
-	}
-
-	/// Boots a board on a library already loaded (`o.lib_path` is not looked at).
+	/// Boots a board on a library already loaded.
 	pub fn on(lib: Arc<StrisoVirtualLib>, o: BoardOptions) -> Result<Self, BoardError> {
 		let drive = o.drive_dir.as_deref().and_then(c_path);
 		// no store given: a copy of the factory store (the board's install), for this board

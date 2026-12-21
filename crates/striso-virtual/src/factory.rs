@@ -14,18 +14,15 @@ pub fn arch() -> &'static str {
 	}
 }
 
-/// The factory store beside the library `lib` for this machine, if the build has one.
+/// The factory store beside the library `lib` for this machine: the one its manifest.json's
+/// `factory_store` names for this architecture, else none (no names are guessed: a build without a
+/// manifest, or without this architecture's store, has none).
 pub fn factory_store(lib: &Path) -> Option<PathBuf> {
 	let dir = lib.parent()?;
-	if let Ok(t) = std::fs::read_to_string(dir.join("manifest.json"))
-		&& let Ok(m) = serde_json::from_str::<serde_json::Value>(&t)
-		&& let Some(f) = m.get("factory_store").and_then(|s| s.get(arch())).and_then(|f| f.as_str())
-	{
-		let p = dir.join(f);
-		return p.is_file().then_some(p);
-	}
-	// a build without a manifest (a development build): the stores' names
-	[format!("factory.store.{}", arch()), "factory.store".to_string()].into_iter().map(|f| dir.join(f)).find(|p| p.is_file())
+	let t = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+	let m = serde_json::from_str::<serde_json::Value>(&t).ok()?;
+	let p = dir.join(m.get("factory_store")?.get(arch())?.as_str()?);
+	p.is_file().then_some(p)
 }
 
 /// A copy of the factory store beside `lib` at `to` (made when `to` is not there yet; an
@@ -115,14 +112,16 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_manifest_names_the_store_else_the_file_names_do() {
+	fn the_manifest_names_the_store_for_this_architecture_and_nothing_is_guessed() {
 		let d = std::env::temp_dir().join(format!("sv-factory-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&d);
 		std::fs::create_dir_all(&d).unwrap();
 		let lib = d.join("striso_virtual.dll");
 		assert_eq!(factory_store(&lib), None);
 		std::fs::write(d.join("factory.store"), b"x").unwrap();
-		assert_eq!(factory_store(&lib), Some(d.join("factory.store")));
+		assert_eq!(factory_store(&lib), None, "no manifest: no store, whatever the files are called");
+		std::fs::write(d.join("manifest.json"), "{\"factory_store\": {\"another-arch\": \"factory.store\"}}").unwrap();
+		assert_eq!(factory_store(&lib), None, "none for this architecture");
 		std::fs::write(d.join("other.store"), b"y").unwrap();
 		std::fs::write(d.join("manifest.json"), format!("{{\"factory_store\": {{\"{}\": \"other.store\"}}}}", arch())).unwrap();
 		assert_eq!(factory_store(&lib), Some(d.join("other.store")));

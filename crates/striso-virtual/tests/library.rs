@@ -13,7 +13,7 @@ use striso_virtual::{BoardOptions, LoadFailureKind, SV_API_VERSION, StrisoVirtua
 use support::TempDir;
 
 fn found() -> Option<String> {
-	StrisoVirtualLib::load(None).ok().map(|l| l.path().to_string())
+	support::library_path().and_then(|p| StrisoVirtualLib::load(&p).ok()).map(|l| l.path().to_string())
 }
 
 /// The library copied into `<tmp>/<name>/`.
@@ -29,7 +29,7 @@ fn copy(tmp: &TempDir, lib: &str, name: &str) -> String {
 fn boot_once(path: &str) -> String {
 	let real = RealRuntime::new();
 	let rt = real.rt();
-	let b = VirtualBoard::new(BoardOptions { lib_path: Some(path.into()), ..Default::default() }).expect("a board");
+	let b = VirtualBoard::new(path, BoardOptions::default()).expect("a board");
 	b.start_realtime(0);
 	let t = VirtualBoardTransport::new(b.clone(), rt.clone());
 	let got = real.block_on(async {
@@ -55,7 +55,7 @@ fn load_boot_unload_twice_in_one_process_each_load_a_fresh_instance() {
 	let tmp = TempDir::new("sv_lib");
 	let p = copy(&tmp, &found().expect("the library"), "a");
 	for _ in 0..2 {
-		let l = StrisoVirtualLib::load(Some(&p)).expect("loads");
+		let l = StrisoVirtualLib::load(&p).expect("loads");
 		assert!(StrisoVirtualLib::is_loaded(&p));
 		assert!(boot_once(&p).contains(&l.firmware_version()));
 		drop(l);
@@ -71,8 +71,8 @@ fn two_builds_side_by_side_then_switched() {
 	let tmp = TempDir::new("sv_lib");
 	let lib = found().expect("the library");
 	let (a, b) = (copy(&tmp, &lib, "build-a"), copy(&tmp, &lib, "build-b"));
-	let la = StrisoVirtualLib::load(Some(&a)).expect("a loads");
-	let lb = StrisoVirtualLib::load(Some(&b)).expect("b loads");
+	let la = StrisoVirtualLib::load(&a).expect("a loads");
+	let lb = StrisoVirtualLib::load(&b).expect("b loads");
 	assert_ne!(la.path(), lb.path());
 	assert!(boot_once(&a).contains(&la.firmware_version()));
 	assert!(boot_once(&b).contains(&lb.firmware_version()));
@@ -88,17 +88,17 @@ fn a_missing_file_a_file_that_is_no_library_another_library_clear_errors() {
 	let _g = support::serial();
 	need_library!();
 	let tmp = TempDir::new("sv_lib");
-	let e = StrisoVirtualLib::load(Some(&tmp.file("nothing.dll"))).expect_err("refused");
+	let e = StrisoVirtualLib::load(&tmp.file("nothing.dll")).expect_err("refused");
 	assert!(e.message.contains("not found"), "{e}");
 	assert_eq!(e.kind, LoadFailureKind::NotFound);
 	let junk = tmp.file("junk.dll");
 	std::fs::write(&junk, "not a library").expect("written");
-	let e = StrisoVirtualLib::load(Some(&junk)).expect_err("refused");
+	let e = StrisoVirtualLib::load(&junk).expect_err("refused");
 	assert!(e.message.contains("could not be loaded"), "{e}");
 	if let Ok(audio) = std::env::var("STRISO_AUDIO_LIB")
 		&& std::path::Path::new(&audio).is_file()
 	{
-		let e = StrisoVirtualLib::load(Some(&audio)).expect_err("refused");
+		let e = StrisoVirtualLib::load(&audio).expect_err("refused");
 		assert!(e.message.contains("not a striso_virtual library"), "{e}");
 		assert_eq!(e.kind, LoadFailureKind::NotLibrary);
 	}
@@ -112,7 +112,7 @@ fn a_library_of_c_api_1_is_refused_with_what_to_do() {
 		eprintln!("skipped: no STRISO_VIRTUAL_API1_LIB");
 		return;
 	};
-	let e = StrisoVirtualLib::load(Some(&old)).expect_err("refused");
+	let e = StrisoVirtualLib::load(&old).expect_err("refused");
 	assert!(e.message.contains("its C API is version 1, this app speaks version 2: use a firmware build for this app"), "{e}");
 	assert_eq!((e.kind, e.api), (LoadFailureKind::ApiMismatch, Some(1)));
 }
@@ -155,7 +155,7 @@ fn probe_tells_the_api_and_firmware_without_keeping_it() {
 fn a_board_disposed_while_held_stays_for_the_holder_until_it_lets_go() {
 	let _g = support::serial();
 	need_library!();
-	let b = VirtualBoard::boot().expect("a board");
+	let b = VirtualBoard::new(&support::library(), BoardOptions::default()).expect("a board");
 	b.start_realtime(0);
 	let h = b.hold().expect("a hold on a live board");
 	b.dispose();

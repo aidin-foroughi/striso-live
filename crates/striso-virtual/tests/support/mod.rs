@@ -1,7 +1,7 @@
 //! A virtual board running by itself with striso_proto's client on its console, for the client's
-//! tests: what the firmware answers is what they expect. They skip (say so and pass) when the
-//! library is not there (found through $STRISO_VIRTUAL_LIB, $STRISO_FW_DIR or
-//! ../striso-control-firmware).
+//! tests: what the firmware answers is what they expect. The library is $STRISO_VIRTUAL_LIB (a
+//! firmware build's striso_virtual: ci/virtual.sh's, or a firmware checkout's
+//! build/host-virtual/virtual/); they skip (say so and pass) when it is not set.
 //!
 //! The tests of one file share the libraries of one process (a library unloaded in one would be
 //! gone for the others): each takes [`serial`] first, so they run one at a time.
@@ -20,11 +20,22 @@ pub fn serial() -> MutexGuard<'static, ()> {
 	M.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// $STRISO_VIRTUAL_LIB, when set.
+pub fn library_path() -> Option<String> {
+	std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty())
+}
+
+/// The library's path (after [`need_library!`]).
+pub fn library() -> String {
+	library_path().expect("STRISO_VIRTUAL_LIB")
+}
+
 /// Why the tests skip: the library is not there (None: it is).
 pub fn library_missing() -> Option<String> {
-	match StrisoVirtualLib::load(None) {
+	let Some(p) = library_path() else { return Some("STRISO_VIRTUAL_LIB is not set".into()) };
+	match StrisoVirtualLib::load(&p) {
 		Ok(_) => None,
-		Err(e) => Some(format!("striso_virtual not built: {e}")),
+		Err(e) => Some(format!("striso_virtual at STRISO_VIRTUAL_LIB does not load: {e}")),
 	}
 }
 
@@ -169,7 +180,7 @@ pub async fn boot_empty(rt: &Rt) -> Booted {
 }
 
 pub async fn boot_with(rt: &Rt, o: BoardOptions) -> Booted {
-	let b = VirtualBoard::new(o).expect("a board");
+	let b = VirtualBoard::new(&library(), o).expect("a board");
 	b.start_realtime(0);
 	let c = connect(rt, &b).await;
 	Booted { b, c }

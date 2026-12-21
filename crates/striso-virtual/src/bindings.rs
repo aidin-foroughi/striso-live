@@ -2,9 +2,10 @@
 //! Every call is short (the library serialises them per board); with real time on, a library
 //! thread runs the board and the calls only queue bytes and read state.
 //!
-//! The app ships no firmware: a build is a library file chosen at run time ([`StrisoVirtualLib::load`]
-//! with an explicit path), or the first of [`striso_virtual_candidates`]. A library is kept loaded,
-//! once per path, until [`StrisoVirtualLib::unload`] and the last board on it are gone.
+//! The app ships no firmware: a build is a library file chosen at run time and loaded by its path
+//! ([`StrisoVirtualLib::load`]; the app's own resolver picks it, the tests take $STRISO_VIRTUAL_LIB).
+//! A library is kept loaded, once per path, until [`StrisoVirtualLib::unload`] and the last board
+//! on it are gone.
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
@@ -132,42 +133,6 @@ pub fn library_name() -> &'static str {
 	}
 }
 
-/// Where striso_virtual may be (the app ships none: it picks a build from its firmware folder, or
-/// these): `explicit`, $STRISO_VIRTUAL_LIB, a firmware checkout's host build ($STRISO_FW_DIR or
-/// ../striso-control-firmware from the current directory and its parents: build/host-virtual/virtual
-/// or build/host/virtual).
-pub fn striso_virtual_candidates(explicit: Option<&str>) -> Vec<String> {
-	let name = library_name();
-	let mut out = Vec::new();
-	if let Some(e) = explicit {
-		out.push(e.to_string());
-	}
-	if let Ok(env) = std::env::var("STRISO_VIRTUAL_LIB")
-		&& !env.is_empty()
-	{
-		out.push(env);
-	}
-	let mut fws: Vec<String> = Vec::new();
-	if let Ok(fw) = std::env::var("STRISO_FW_DIR")
-		&& !fw.is_empty()
-	{
-		fws.push(fw);
-	}
-	if let Ok(cwd) = std::env::current_dir() {
-		let mut d: Option<&Path> = Some(&cwd);
-		while let Some(p) = d {
-			fws.push(format!("{}/../striso-control-firmware", p.display()));
-			d = p.parent();
-		}
-	}
-	for fw in &fws {
-		for preset in ["host-virtual", "host-virtual-universal", "host"] {
-			out.push(format!("{fw}/build/{preset}/virtual/{name}"));
-		}
-	}
-	out
-}
-
 /// Why a build's library could not be used (each kind has its own fix in the app).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LoadFailureKind {
@@ -233,7 +198,6 @@ impl fmt::Debug for StrisoVirtualLib {
 #[derive(Default)]
 struct Registry {
 	by_path: HashMap<String, Arc<StrisoVirtualLib>>,
-	cached: Option<Arc<StrisoVirtualLib>>,
 	load_error: Option<String>,
 }
 
@@ -281,70 +245,23 @@ impl StrisoVirtualLib {
 		registry().load_error.clone()
 	}
 
-	/// The library. With `explicit`, that file only (a candidate firmware build's striso_virtual; a
-	/// [`LoadFailure`] says what is wrong with it); else the first one found, once per process.
-	pub fn load(explicit: Option<&str>) -> Result<Arc<StrisoVirtualLib>, LoadFailure> {
-		if let Some(e) = explicit {
-			let abs = absolute(e);
-			if let Some(have) = registry().by_path.get(&abs) {
-				return Ok(have.clone());
-			}
-			let lib = open(&abs)?;
-			let api = api_of(&lib, &abs)?;
-			if let Some(why) = Self::api_mismatch(api) {
-				let mut f = LoadFailure::new(LoadFailureKind::ApiMismatch, &abs, why);
-				f.api = Some(api);
-				return Err(f);
-			}
-			let l = Arc::new(Self::from_library(lib, &abs)?);
-			registry().by_path.insert(abs, l.clone());
-			return Ok(l);
+	/// The library at `path` (a firmware build's striso_virtual; a [`LoadFailure`] says what is
+	/// wrong with it), loaded once per path.
+	pub fn load(path: &str) -> Result<Arc<StrisoVirtualLib>, LoadFailure> {
+		let abs = absolute(path);
+		if let Some(have) = registry().by_path.get(&abs) {
+			return Ok(have.clone());
 		}
-		if let Some(c) = registry().cached.clone() {
-			return Ok(c);
+		let lib = open(&abs)?;
+		let api = api_of(&lib, &abs)?;
+		if let Some(why) = Self::api_mismatch(api) {
+			let mut f = LoadFailure::new(LoadFailureKind::ApiMismatch, &abs, why);
+			f.api = Some(api);
+			return Err(f);
 		}
-		let mut tried = Vec::new();
-		for p in striso_virtual_candidates(None) {
-			if !Path::new(&p).is_file() {
-				tried.push(format!("{p} (missing)"));
-				continue;
-			}
-			let abs = absolute(&p);
-			// SAFETY: loading a library runs its initialisers; a striso_virtual build's are the
-			// firmware's static constructors (no side effects outside the library)
-			let lib = match unsafe { libloading::Library::new(&abs) } {
-				Ok(l) => l,
-				Err(e) => {
-					tried.push(format!("{p} ({e})"));
-					continue;
-				}
-			};
-			let api = match api_of(&lib, &abs) {
-				Ok(a) => a,
-				Err(e) => {
-					tried.push(format!("{p} ({e})"));
-					continue;
-				}
-			};
-			if api != SV_API_VERSION {
-				tried.push(format!("{p} (API {api}, need {SV_API_VERSION})"));
-				continue;
-			}
-			match Self::from_library(lib, &abs) {
-				Ok(l) => {
-					let l = Arc::new(l);
-					registry().cached = Some(l.clone());
-					return Ok(l);
-				}
-				Err(e) => tried.push(format!("{p} ({e})")),
-			}
-		}
-		Err(LoadFailure::new(LoadFailureKind::NotFound, "", format!("striso_virtual not found: {}", tried.join("; "))))
-	}
-
-	/// [`StrisoVirtualLib::load`], or None.
-	pub fn try_load(explicit: Option<&str>) -> Option<Arc<StrisoVirtualLib>> {
-		Self::load(explicit).ok()
+		let l = Arc::new(Self::from_library(lib, &abs)?);
+		registry().by_path.insert(abs, l.clone());
+		Ok(l)
 	}
 
 	/// What a build at `path` is, without keeping it loaded: its C API and the firmware version it
@@ -354,7 +271,7 @@ impl StrisoVirtualLib {
 		let abs = absolute(path);
 		let have = {
 			let r = registry();
-			r.by_path.get(&abs).cloned().or_else(|| r.cached.clone().filter(|c| c.path == abs))
+			r.by_path.get(&abs).cloned()
 		};
 		if let Some(h) = have {
 			return Ok((h.api_version(), h.firmware_version()));
@@ -417,16 +334,13 @@ impl StrisoVirtualLib {
 		let abs = absolute(path);
 		let mut r = registry();
 		r.by_path.remove(&abs);
-		if r.cached.as_ref().is_some_and(|c| c.path == abs) {
-			r.cached = None;
-		}
 	}
 
 	/// The library at `path` is loaded (held by this process's registry).
 	pub fn is_loaded(path: &str) -> bool {
 		let abs = absolute(path);
 		let r = registry();
-		r.by_path.contains_key(&abs) || r.cached.as_ref().is_some_and(|c| c.path == abs)
+		r.by_path.contains_key(&abs)
 	}
 
 	fn from_library(lib: libloading::Library, abs: &str) -> Result<Self, LoadFailure> {
@@ -554,4 +468,131 @@ pub(crate) unsafe fn cstr(p: *const c_char) -> String {
 /// A path for C (`None` for a path with a NUL inside).
 pub(crate) fn c_path(p: &str) -> Option<std::ffi::CString> {
 	std::ffi::CString::new(PathBuf::from(p).display().to_string()).ok()
+}
+
+/// The structs and constants above mirror striso_virtual.h by hand: this test holds them to the
+/// header that comes with the library under test (its zip's `header`, beside it), compiled by this
+/// machine's C compiler: every struct's size, every field's offset, every constant. It skips
+/// without $STRISO_VIRTUAL_LIB (the virtual jobs set it); a library without its header fails it.
+#[cfg(test)]
+mod layout {
+	use std::mem::{offset_of, size_of};
+	use std::path::{Path, PathBuf};
+
+	use super::*;
+
+	/// What the Rust side says, as the C program prints it.
+	fn ours() -> Vec<String> {
+		let mut v = Vec::new();
+		macro_rules! s {
+			($t:ty, $c:literal, $($f:ident),*) => {
+				v.push(format!("sizeof {} {}", $c, size_of::<$t>()));
+				$(v.push(format!("offsetof {}.{} {}", $c, stringify!($f), offset_of!($t, $f)));)*
+			};
+		}
+		s!(SvOptions, "sv_options", size, flash, flash_len, drive_dir, port_key_held, serial, boot_ms, bank2, bank2_len, module_store);
+		s!(SvLeds, "sv_leds", rgb, pwm, updown, led1);
+		s!(
+			SvState, "sv_state", size, usb, voice, voices, streaming, midi_mode, resets, blocks, to_block, underruns, volume, controls,
+			globals
+		);
+		for (n, c) in [
+			("SV_API_VERSION", SV_API_VERSION as i64),
+			("SV_USB_DETACHED", SV_USB_DETACHED as i64),
+			("SV_USB_ATTACHED", SV_USB_ATTACHED as i64),
+			("SV_USB_BOOTLOADER", SV_USB_BOOTLOADER as i64),
+			("SV_EINVAL", SV_EINVAL as i64),
+			("SV_ENODEV", SV_ENODEV as i64),
+			("SV_EBUSY", SV_EBUSY as i64),
+			("SV_ELOAD", SV_ELOAD as i64),
+			("SV_ESTATE", SV_ESTATE as i64),
+			("SV_TEST_FX_INIT", SV_TEST_FX_INIT as i64),
+			("SV_TEST_MOTION_OFF", SV_TEST_MOTION_OFF as i64),
+			("SV_LED_OFF", SV_LED_OFF as i64),
+			("SV_LED_DIM", SV_LED_DIM as i64),
+			("SV_LED_ON", SV_LED_ON as i64),
+			("SV_FLASH_SIZE", SV_FLASH_SIZE as i64),
+		] {
+			v.push(format!("const {n} {c}"));
+		}
+		v
+	}
+
+	/// The same lines from the header, by a C program (one printf a line of [`ours`]).
+	fn program(lines: &[String]) -> String {
+		let mut c = String::from("#include <stdio.h>\n#include <stddef.h>\n#include \"striso_virtual.h\"\nint main(void) {\n");
+		for l in lines {
+			let mut w = l.split(' ');
+			let (kind, what) = (w.next().unwrap(), w.next().unwrap());
+			let expr = match kind {
+				"sizeof" => format!("sizeof({what})"),
+				"offsetof" => {
+					let (t, f) = what.split_once('.').unwrap();
+					format!("offsetof({t}, {f})")
+				}
+				_ => what.to_string(),
+			};
+			c.push_str(&format!("\tprintf(\"{kind} {what} %lld\\n\", (long long)({expr}));\n"));
+		}
+		c.push_str("\treturn 0;\n}\n");
+		c
+	}
+
+	fn host() -> &'static str {
+		match (std::env::consts::OS, std::env::consts::ARCH) {
+			("windows", "x86_64") => "x86_64-pc-windows-msvc",
+			("windows", "aarch64") => "aarch64-pc-windows-msvc",
+			("macos", "aarch64") => "aarch64-apple-darwin",
+			("macos", "x86_64") => "x86_64-apple-darwin",
+			("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+			_ => "x86_64-unknown-linux-gnu",
+		}
+	}
+
+	/// The header that came with the library: its manifest's `header`, beside it.
+	fn header_of(lib: &Path) -> PathBuf {
+		let dir = lib.parent().expect("the library's folder");
+		let m: serde_json::Value = std::fs::read_to_string(dir.join("manifest.json"))
+			.ok()
+			.and_then(|t| serde_json::from_str(&t).ok())
+			.unwrap_or_else(|| panic!("{}: no manifest.json beside the library", dir.display()));
+		let h = dir.join(m["header"].as_str().expect("the manifest's header"));
+		assert!(h.is_file(), "{}: the library's header is missing", h.display());
+		h
+	}
+
+	#[test]
+	fn the_mirrored_structs_and_constants_are_the_headers() {
+		let Some(lib) = std::env::var("STRISO_VIRTUAL_LIB").ok().filter(|s| !s.is_empty()) else {
+			eprintln!("skipped: STRISO_VIRTUAL_LIB is not set");
+			return;
+		};
+		let header = header_of(Path::new(&lib));
+		let dir = std::env::temp_dir().join(format!("sv_layout_{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let want = ours();
+		std::fs::write(dir.join("layout.c"), program(&want)).unwrap();
+		let tool =
+			cc::Build::new().target(host()).host(host()).opt_level(0).cargo_metadata(false).try_get_compiler().expect("a C compiler");
+		let exe = dir.join(if cfg!(windows) { "layout.exe" } else { "layout" });
+		let inc = header.parent().unwrap();
+		let mut cmd = tool.to_command();
+		cmd.current_dir(&dir);
+		if tool.is_like_msvc() {
+			cmd.arg("/nologo").arg(format!("/I{}", inc.display())).arg("layout.c").arg(format!("/Fe{}", exe.display()));
+		} else {
+			cmd.arg("-I").arg(inc).arg("layout.c").arg("-o").arg(&exe);
+		}
+		let built = cmd.output().expect("the C compiler runs");
+		assert!(
+			built.status.success(),
+			"the layout program: {}{}",
+			String::from_utf8_lossy(&built.stdout),
+			String::from_utf8_lossy(&built.stderr)
+		);
+		let out = std::process::Command::new(&exe).output().expect("the layout program runs");
+		let _ = std::fs::remove_dir_all(&dir);
+		let got: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim().to_string()).collect();
+		assert_eq!(got, want, "striso_virtual.h ({}) against src/bindings.rs", header.display());
+	}
 }

@@ -182,11 +182,7 @@ impl striso_live::session::session::UsbBackend for VirtualUsb {
 fn through_pc_and_record_with_the_striso() {
 	let Some(lib) = ui::need_virtual("through_pc") else { return };
 	use std::rc::Rc;
-	let board = striso_virtual::VirtualBoard::new(striso_virtual::BoardOptions {
-		lib_path: Some(lib.to_string_lossy().into_owned()),
-		..Default::default()
-	})
-	.expect("a virtual board");
+	let board = striso_virtual::VirtualBoard::new(&lib.to_string_lossy(), Default::default()).expect("a virtual board");
 	board.start_realtime(0);
 	let rt = striso_proto::rt::RealRuntime::new();
 	let audio = Rc::new(striso_audio::FakeAudioBackend::new(None, None));

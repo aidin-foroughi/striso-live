@@ -12,7 +12,7 @@ pub mod transport;
 
 pub use bindings::{
 	LoadFailure, LoadFailureKind, SV_API_VERSION, SV_FLASH_SIZE, SV_LED_DIM, SV_LED_OFF, SV_LED_ON, SV_TEST_FX_INIT, SV_TEST_MOTION_OFF,
-	SV_USB_ATTACHED, SV_USB_BOOTLOADER, SV_USB_DETACHED, StrisoVirtualLib, library_name, striso_virtual_candidates,
+	SV_USB_ATTACHED, SV_USB_BOOTLOADER, SV_USB_DETACHED, StrisoVirtualLib, library_name,
 };
 pub use board::{BoardError, BoardHold, BoardOptions, VirtualBoard, VirtualLeds, VirtualState};
 pub use factory::{factory_store, seed_store};

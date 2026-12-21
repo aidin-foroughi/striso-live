@@ -27,7 +27,7 @@ use striso_virtual::{BoardOptions, VirtualBoard, VirtualBoardTransport, VirtualP
 use support::{TempDir, boot, connect, run, sleep, until10};
 
 fn realtime(o: BoardOptions) -> VirtualBoard {
-	let b = VirtualBoard::new(o).expect("a board");
+	let b = VirtualBoard::new(&support::library(), o).expect("a board");
 	b.start_realtime(0);
 	b
 }
