@@ -12,7 +12,7 @@
 # and as the USB Striso; the screens on Virtual against their goldens).
 # Needs gh signed in (GH_TOKEN on GitHub).
 # Usage: [FIRMWARE_TAG=<tag> | FIRMWARE_COMMIT=<sha> | FIRMWARE_ZIP=<path>] ci/virtual.sh
-#   FIRMWARE_COMMIT: another commit's green run than the pin's
+#   FIRMWARE_COMMIT: another commit's green run than the pin's (its full SHA)
 #   FIRMWARE_ZIP: a striso_virtual zip on this machine (a firmware commit's local CI, before it is
 #   pushed: the app checked against it first), its source fetched by its commit from
 #   FIRMWARE_SOURCE (a local firmware repository that has the commit)
@@ -38,10 +38,10 @@ rm -rf "$dir" && mkdir -p "$dir"
     if command -v sha256sum > /dev/null; then sum=(sha256sum); else need shasum; sum=(shasum -a 256); fi
     grep "  $zip\$" SHA256SUMS | "${sum[@]}" -c -
   else
+    # the commit's own runs (the full SHA), however many pushes came after it
     run="$(gh run list --repo "$FIRMWARE_REPO" --workflow firmware.yml --branch main --event push \
-      --status success --limit 100 --json databaseId,headSha \
-      --jq "[.[] | select(.headSha | startswith(\"$commit\"))][0].databaseId // empty")"
-    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main for $commit among its last 100 (ci/firmware.pin: pin a recent one)" >&2; exit 1; }
+      --status success --commit "$commit" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+    [ -n "$run" ] || { echo "ci: $FIRMWARE_REPO has no green firmware run on main for $commit (a full SHA)" >&2; exit 1; }
     echo "firmware run $run"
     gh run download "$run" --repo "$FIRMWARE_REPO" --name "virtual-$platform"
   fi
