@@ -325,7 +325,7 @@ pub struct SaveStatus {
 }
 
 /// The options of this run (the command line).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppOptions {
 	/// --virtual: start Virtual (the build chosen)
 	pub virtual_first: bool,
@@ -339,28 +339,55 @@ pub struct AppOptions {
 	/// Virtual: a firmware build's striso_virtual (--virtual-lib=PATH, else STRISO_VIRTUAL_LIB or
 	/// the one found).
 	pub virtual_lib: Option<PathBuf>,
+	/// --hidden: no window at all (also --board-smoke)
+	pub hidden: bool,
+	/// --offscreen: the real window, out of sight and not focused
+	pub offscreen: bool,
+	/// --smoke=<s>: a smoke line, then quit after s seconds
+	pub smoke: Option<f64>,
+	/// --board-smoke[=<s>]: the real board's check, at most s seconds (default 20); hidden, no
+	/// audio, USB on
+	pub board_smoke: Option<f64>,
 }
 
 impl AppOptions {
-	/// The options of the command line; an error for a value an option doesn't take.
+	/// The options of the command line; an error for an option it doesn't know or a value an option
+	/// doesn't take (a mistyped --no-audio must not open the audio devices). macOS's `-psn_*`
+	/// (a process serial number the Finder may add) is not ours and passes.
 	pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<Self, String> {
+		fn secs(a: &str, v: &str) -> Result<f64, String> {
+			v.parse::<f64>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(|| format!("{a}: takes a number of seconds"))
+		}
 		let mut o = AppOptions::default();
 		for a in args.iter().map(AsRef::as_ref) {
-			match a {
-				"--virtual" => o.virtual_first = true,
-				"--no-usb" => o.no_usb = true,
-				"--no-audio" => o.no_audio = true,
-				"--reduced-motion" => o.reduced_motion = true,
-				"--fake-save" => o.fake_save = Some(FakeSave::Ok),
-				_ => {
-					if let Some(v) = a.strip_prefix("--fake-save=") {
-						o.fake_save = Some(FakeSave::parse(v).ok_or_else(|| format!("{a}: --fake-save takes ok or fail"))?);
-					}
-					if let Some(v) = a.strip_prefix("--virtual-lib=") {
-						o.virtual_lib = Some(PathBuf::from(v));
-					}
+			let (flag, value) = match a.split_once('=') {
+				Some((f, v)) => (f, Some(v)),
+				None => (a, None),
+			};
+			match (flag, value) {
+				("--virtual", None) => o.virtual_first = true,
+				("--no-usb", None) => o.no_usb = true,
+				("--no-audio", None) => o.no_audio = true,
+				("--reduced-motion", None) => o.reduced_motion = true,
+				("--hidden", None) => o.hidden = true,
+				("--offscreen", None) => o.offscreen = true,
+				("--fake-save", None) => o.fake_save = Some(FakeSave::Ok),
+				("--fake-save", Some(v)) => {
+					o.fake_save = Some(FakeSave::parse(v).ok_or_else(|| format!("{a}: --fake-save takes ok or fail"))?)
 				}
+				("--virtual-lib", Some(v)) if !v.is_empty() => o.virtual_lib = Some(PathBuf::from(v)),
+				("--smoke", Some(v)) => o.smoke = Some(secs(a, v)?),
+				("--board-smoke", None) => o.board_smoke = Some(20.0),
+				("--board-smoke", Some(v)) => o.board_smoke = Some(secs(a, v)?),
+				_ if a.starts_with("-psn_") => {}
+				_ => return Err(format!("{a}: not an option of Striso Live")),
 			}
+		}
+		if o.board_smoke.is_some() {
+			// the board's check: never the user's audio devices, never Virtual instead of the board
+			o.hidden = true;
+			o.no_audio = true;
+			o.no_usb = false;
 		}
 		Ok(o)
 	}

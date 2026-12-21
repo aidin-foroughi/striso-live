@@ -17,6 +17,7 @@
 //                        disconnect cleanly and quit: exit 0 when it connected and answered, 1 when
 //                        not. It reads the board and changes nothing on it; the app's settings are
 //                        not touched (a store in memory), the log is the app's.
+// Anything else is refused (exit 2), as is a value an option doesn't take.
 // STRISO_LIVE_HOME: the app's folder (settings, logs, backups; default %APPDATA%\Striso Live,
 // ~/Library/Application Support/Striso Live). STRISO_LIVE_TIMING=1: the first frame's time on stderr.
 //
@@ -63,25 +64,14 @@ fn main() {
 	let t0 = Instant::now();
 	attach_console();
 	let args: Vec<String> = std::env::args().skip(1).collect();
-	let mut options = match AppOptions::parse(&args) {
+	let options = match AppOptions::parse(&args) {
 		Ok(o) => o,
 		Err(e) => {
 			eprintln!("StrisoLive: {e}");
 			std::process::exit(2);
 		}
 	};
-	let hidden = args.iter().any(|a| a == "--hidden");
-	let offscreen = args.iter().any(|a| a == "--offscreen");
-	let smoke: Option<f64> = args.iter().find_map(|a| a.strip_prefix("--smoke=")).and_then(|s| s.parse().ok());
-	let board_smoke: Option<f64> = args
-		.iter()
-		.find_map(|a| if a == "--board-smoke" { Some(20.0) } else { a.strip_prefix("--board-smoke=").and_then(|s| s.parse().ok()) });
-	let hidden = hidden || board_smoke.is_some();
-	if board_smoke.is_some() {
-		// the board's check: never the user's audio devices, never Virtual instead of the board
-		options.no_audio = true;
-		options.no_usb = false;
-	}
+	let (hidden, offscreen, smoke, board_smoke) = (options.hidden, options.offscreen, options.smoke, options.board_smoke);
 	let timing = std::env::var_os("STRISO_LIVE_TIMING").is_some();
 
 	let home = app_support_dir();
