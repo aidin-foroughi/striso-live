@@ -366,6 +366,10 @@ impl AppController {
 			st.hover = -1;
 			st.hover_control = -1;
 		}
+		if t == AppTab::Setup {
+			// the engine library, as it is now
+			self.refresh_library_soon();
+		}
 		self.store.set("tab", t.name());
 		self.notify();
 	}

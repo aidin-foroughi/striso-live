@@ -48,7 +48,8 @@ pub use self::board_ops::SettingsVoice;
 pub use self::builds::BuildProbe;
 pub use self::types::*;
 use crate::app_log::{LogKind, app_log};
-use crate::firmware_library::{build_of, find_firmware_builds};
+use crate::engine_library::EnginePackage;
+use crate::firmware_library::{FirmwareBuild, build_of, find_firmware_builds};
 use crate::harmony_tracker::HarmonyTracker;
 use crate::morph_model::MorphModel;
 use crate::params_model::{Effects, MutateScope, ParamsModel};
@@ -144,6 +145,10 @@ pub struct St {
 	/// played last): a build that did not load counts for neither.
 	pub previous_setup: Option<VirtualSetup>,
 	played_setup: Option<VirtualSetup>,
+	/// The firmware folder's builds and the engine library as the last look at the disk found them
+	/// (refresh_library: away from this thread), and what each build's probe said.
+	builds: Vec<FirmwareBuild>,
+	engines: Vec<EnginePackage>,
 	probes: BTreeMap<PathBuf, BuildProbe>,
 
 	// engine slots
@@ -248,6 +253,8 @@ impl St {
 			morph_store: serde_json::Map::new(),
 			previous_setup: None,
 			played_setup: None,
+			builds: Vec::new(),
+			engines: Vec::new(),
 			probes: BTreeMap::new(),
 			module_slots: None,
 			module_upload: None,
@@ -639,6 +646,7 @@ impl AppController {
 			self.toast(p, "err");
 		}
 		self.audio.start();
+		self.refresh_library().await;
 		self.session.start(self.options.virtual_first).await;
 	}
 

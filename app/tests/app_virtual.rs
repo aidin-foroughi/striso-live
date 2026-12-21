@@ -230,7 +230,9 @@ fn flows_start_screen_a_problem_with_its_fix_virtual_from_the_fix_stop() {
 	assert_eq!(ctl.invite().unwrap().title, "USB is off in this run", "the start screen renders the same problem");
 	assert_eq!(ctl.status(), "USB is off in this run");
 	assert!(ctl.st().banner.is_none(), "no prose banner for a session failure");
-	// the chooser's build plays
+	// the chooser's build plays (the chooser shows what the last look at the folder found)
+	let c = ctl.clone();
+	r.run(10000, async move { c.refresh_library().await });
 	let build = ctl.build_list().into_iter().find(|b| b.current).expect("the build chosen");
 	let (c, p) = (ctl.clone(), build.path().clone());
 	assert!(r.run(20000, async move { c.use_build(&p).await }));
@@ -281,6 +283,9 @@ fn flows_the_build_menu_titles_folder_names_greyed_with_why_one_that_loads_plays
 	let r = Rig::new(rel.join(virtual_lib_name()), RigOptions { store: Some(store), ..RigOptions::default() });
 	let ctl = r.ctl.clone();
 	assert_eq!(ctl.firmware_dir.as_deref(), Some(fw.as_path()));
+	assert!(ctl.build_list().is_empty(), "nothing read from the disk while drawing");
+	let c = ctl.clone();
+	r.run(10000, async move { c.refresh_library().await });
 	let list = ctl.build_list();
 	assert_eq!(list.iter().map(|b| b.title()).collect::<Vec<_>>(), ["2026-10-25_v2.2.4-308-g3e05282_all", "Sax v1", "2026-10-23_this run"]);
 	assert!(list[1].build.description().unwrap().starts_with("Soprano"));

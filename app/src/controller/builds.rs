@@ -1,5 +1,5 @@
 //! The firmware builds Virtual can run (docs/flows.md 5), and the engine slots of the board that
-//! plays (modules; research/board_engine_modules.md).
+//! plays (modules: the firmware's doc/engines.md, "Engine modules").
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use striso_virtual::{LoadFailure, LoadFailureKind, SV_API_VERSION, StrisoVirtual
 
 use super::*;
 use crate::engine_library::{EnginePackage, find_engines, install_engine, is_engine_source};
-use crate::firmware_library::{absolute, install_firmware};
+use crate::firmware_library::{FirmwareBuild, absolute, install_firmware};
 use crate::virtual_support::load_failure_reason;
 
 /// What a probe of a build's library said, with the file's stamp it was true for.
@@ -22,34 +22,101 @@ pub struct BuildProbe {
 	pub failure: Option<LoadFailure>,
 }
 
+/// What the library at `path` is: `known` again when the file has not changed since (its stamp:
+/// the modification time and the length), else a new probe. Reads the disk: never on the UI's
+/// thread.
+fn probe_build(path: &Path, known: Option<&BuildProbe>) -> BuildProbe {
+	let stamp = std::fs::metadata(path)
+		.map(|m| {
+			let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+			t ^ m.len() as i64
+		})
+		.unwrap_or(-1);
+	if let Some(have) = known
+		&& have.stamp == stamp
+	{
+		return have.clone();
+	}
+	let p = path.to_string_lossy().into_owned();
+	match StrisoVirtualLib::probe(&p) {
+		Ok((api, fw)) => BuildProbe {
+			stamp,
+			api: Some(api),
+			firmware_version: Some(fw),
+			failure: if api == SV_API_VERSION {
+				None
+			} else {
+				Some(LoadFailure { kind: LoadFailureKind::ApiMismatch, path: p.clone(), message: String::new(), api: Some(api) })
+			},
+		},
+		Err(e) => BuildProbe { stamp, api: e.api, firmware_version: None, failure: Some(e) },
+	}
+}
+
 impl AppController {
 	/// The build ⇄ goes back to.
 	pub fn previous_build(&self) -> Option<PathBuf> {
 		self.st().previous_setup.as_ref().map(|s| s.build.clone())
 	}
 
-	/// The builds in the firmware folder (and the one in use when it is elsewhere), as the menu
-	/// shows them: title, the commit it reports, whether it can load and why not. Each library is
-	/// probed once (its C API and firmware version) and not kept loaded.
-	pub fn build_list(&self) -> Vec<BuildInfo> {
-		let mut builds = find_firmware_builds(self.firmware_dir.as_deref());
+	/// Looks at the disk again, away from this thread: the firmware folder's builds (and the one in
+	/// use when it is elsewhere), each new or changed library probed once (its C API and firmware
+	/// version, not kept loaded), and the engine library. Run at the start, when the build menu or
+	/// Setup opens, and after an install or an erase; what draws reads what it found.
+	pub async fn refresh_library(&self) {
+		let (fw_dir, engine_dir) = (self.firmware_dir.clone(), self.engine_dir.clone());
 		let cur = self.virtual_rt.lib_path();
-		if let Some(c) = &cur
-			&& !builds.iter().any(|b| b.path == absolute(c))
+		// the build loaded now is the runtime's to describe (build_list), not probed
+		let loaded = if self.virtual_rt.lib().is_some() { cur.as_ref().map(|c| absolute(c)) } else { None };
+		let known = self.st().probes.clone();
+		let (builds, engines, probes) = self
+			.rt
+			.blocking(move || {
+				let mut builds = find_firmware_builds(fw_dir.as_deref());
+				if let Some(c) = &cur
+					&& !builds.iter().any(|b| b.path == absolute(c))
+				{
+					builds.push(build_of(c));
+				}
+				let probes: BTreeMap<PathBuf, BuildProbe> = builds
+					.iter()
+					.filter(|b| loaded.as_ref() != Some(&b.path))
+					.map(|b| (b.path.clone(), probe_build(&b.path, known.get(&b.path))))
+					.collect();
+				(builds, find_engines(engine_dir.as_deref()), probes)
+			})
+			.await;
 		{
-			builds.push(build_of(c));
+			let mut st = self.st_mut();
+			st.builds = builds;
+			st.engines = engines;
+			st.probes.extend(probes);
 		}
-		let board = commit_of(self.st().striso_version.as_ref().map(|v| v.fw.as_str()));
-		let cur = cur.map(|c| absolute(&c));
+		self.notify();
+	}
+
+	/// [`AppController::refresh_library`], not waited for (a menu or a tab opening).
+	pub fn refresh_library_soon(&self) {
+		let me = self.me();
+		self.rt.spawn(async move { me.refresh_library().await }).detach();
+	}
+
+	/// The builds as the menu shows them (what [`AppController::refresh_library`] found): title,
+	/// the commit it reports, whether it can load and why not. No disk is read here.
+	pub fn build_list(&self) -> Vec<BuildInfo> {
+		let st = self.st();
+		let board = commit_of(st.striso_version.as_ref().map(|v| v.fw.as_str()));
+		let cur = self.virtual_rt.lib_path().map(|c| absolute(&c));
 		let mut out = Vec::new();
-		for b in builds {
+		for b in &st.builds {
 			let current = cur.as_ref() == Some(&b.path);
 			let probe = if current && self.virtual_rt.lib().is_some() {
 				BuildProbe { stamp: 0, api: Some(SV_API_VERSION), firmware_version: self.virtual_rt.version(), failure: None }
 			} else if current && let Some(f) = self.virtual_rt.failure() {
 				BuildProbe { stamp: 0, api: f.api, firmware_version: None, failure: Some(f) }
 			} else {
-				self.probe(&b.path)
+				// (not probed yet: listed as it is until the probe says otherwise)
+				st.probes.get(&b.path).cloned().unwrap_or(BuildProbe { stamp: -1, api: None, firmware_version: None, failure: None })
 			};
 			let commit = commit_of(probe.firmware_version.as_deref());
 			out.push(BuildInfo {
@@ -57,41 +124,10 @@ impl AppController {
 				on_striso: commit.is_some() && commit == board,
 				commit,
 				reason: probe.failure.as_ref().map(load_failure_reason),
-				build: b,
+				build: b.clone(),
 			});
 		}
 		out
-	}
-
-	fn probe(&self, path: &Path) -> BuildProbe {
-		let stamp = std::fs::metadata(path)
-			.map(|m| {
-				let t =
-					m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
-				t ^ m.len() as i64
-			})
-			.unwrap_or(-1);
-		if let Some(have) = self.st().probes.get(path)
-			&& have.stamp == stamp
-		{
-			return have.clone();
-		}
-		let p = path.to_string_lossy().into_owned();
-		let r = match StrisoVirtualLib::probe(&p) {
-			Ok((api, fw)) => BuildProbe {
-				stamp,
-				api: Some(api),
-				firmware_version: Some(fw),
-				failure: if api == SV_API_VERSION {
-					None
-				} else {
-					Some(LoadFailure { kind: LoadFailureKind::ApiMismatch, path: p.clone(), message: String::new(), api: Some(api) })
-				},
-			},
-			Err(e) => BuildProbe { stamp, api: e.api, firmware_version: None, failure: Some(e) },
-		};
-		self.st_mut().probes.insert(path.to_path_buf(), r.clone());
-		r
 	}
 
 	/// The build in use (its library's path), if one is loaded.
@@ -108,8 +144,15 @@ impl AppController {
 	}
 
 	/// `voice`: the entry to go to once it plays, else `first_of`'s first voice (an engine just put
-	/// into a slot), else the same voice key.
+	/// into a slot), else the same voice key. The build list then has the build in use (one from
+	/// elsewhere too).
 	async fn play(&self, path: &Path, voice: Option<String>, first_of: Option<String>) -> bool {
+		let ok = self.play_build(path, voice, first_of).await;
+		self.refresh_library().await;
+		ok
+	}
+
+	async fn play_build(&self, path: &Path, voice: Option<String>, first_of: Option<String>) -> bool {
 		if self.st().saving {
 			return false;
 		}
@@ -186,14 +229,17 @@ impl AppController {
 		if st.played_setup.as_ref().is_some_and(|n| n.build == p.build) {
 			return None;
 		}
-		Some(format!("{}, on the same key", build_of(&p.build).title()))
+		// (a build gone from the list since: its folder's name; no disk is read while drawing)
+		let folder = || p.build.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+		let title = st.builds.iter().find(|b| b.path == absolute(&p.build)).map_or_else(folder, FirmwareBuild::title);
+		Some(format!("{title}, on the same key"))
 	}
 
 	// the engine slots of the board that plays -----------------------------------------------------
 
-	/// The packages in the library, by name.
+	/// The packages in the library, by name (what [`AppController::refresh_library`] found).
 	pub fn engine_library(&self) -> Vec<EnginePackage> {
-		find_engines(self.engine_dir.as_deref())
+		self.st().engines.clone()
 	}
 
 	/// An install or an erase is under way.
@@ -227,7 +273,8 @@ impl AppController {
 			self.toast("There is no engine folder in this run", "warn");
 			return false;
 		};
-		let paths = match install_engine(source, &dir) {
+		let src = source.to_path_buf();
+		let paths = match self.rt.blocking(move || install_engine(&src, &dir)).await {
 			Ok(p) => p,
 			Err(e) => {
 				self.toast(&format!("Not installed: {e}"), "err");
@@ -236,7 +283,7 @@ impl AppController {
 			}
 		};
 		self.log(&format!("engine library: {}", paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")));
-		self.notify();
+		self.refresh_library().await;
 		if self.client().is_none() || self.st().module_slots.is_none() {
 			return true;
 		}
@@ -258,7 +305,8 @@ impl AppController {
 		}
 		let name = EnginePackage::new(package).name();
 		let target = self.slot_target();
-		let bytes = match std::fs::read(package) {
+		let file = package.to_path_buf();
+		let bytes = match self.rt.blocking(move || std::fs::read(file)).await {
 			Ok(b) => b,
 			Err(e) => {
 				self.module_say(&format!("{name} could not be read: {e}"), true);
@@ -375,10 +423,13 @@ impl AppController {
 			self.toast("There is no firmware folder in this run", "warn");
 			return false;
 		};
-		if is_engine_source(source) {
+		let src = source.to_path_buf();
+		if self.rt.blocking(move || is_engine_source(&src)).await {
 			return self.install_and_add_engine(source).await;
 		}
-		let lib = match install_firmware(source, &dir, SV_API_VERSION as i64, None, None) {
+		let src = source.to_path_buf();
+		let installed = self.rt.blocking(move || install_firmware(&src, &dir, SV_API_VERSION as i64, None, None)).await;
+		let lib = match installed {
 			Ok(l) => l,
 			Err(e) => {
 				self.toast(&format!("Not installed: {e}"), "err");

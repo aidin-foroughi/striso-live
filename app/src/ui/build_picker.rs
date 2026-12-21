@@ -36,6 +36,10 @@ impl Screen {
 			return;
 		}
 		self.toggle_menu(&SharedString::from(anchor.to_string()));
+		if self.menu.as_deref() == Some(anchor) {
+			// what is in the firmware folder now (a build put there by hand too)
+			self.ctl.refresh_library_soon();
+		}
 	}
 
 	/// The build chooser (the anchor draws it as its child while it is the open menu): every build
