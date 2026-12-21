@@ -1,7 +1,7 @@
 //! The app's tests on the virtual Striso: the firmware's own code (striso_virtual), as Virtual or as
 //! the USB Striso. The library is $STRISO_VIRTUAL_LIB; a test without it says so and passes
-//! (skipped). Fake time for the app (rt::ManualRuntime) that never runs ahead of real time nor of
-//! the boards' own clocks, real time for the boards (their own threads): [`Rig::pass`].
+//! (skipped). Fake time for the app (rt::ManualRuntime) that never runs ahead of real time, real
+//! time for the board (its own threads): [`Rig::pass`].
 #![allow(dead_code)]
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -164,12 +164,20 @@ pub struct Rig {
 	pub store: Rc<Store>,
 	pub ctl: Rc<AppController>,
 	pub tmp: tempfile::TempDir,
-	/// one app at a time in a test process: an app switching builds lets go of a library (the
-	/// process's) another test's board may run on, as the one app the real process has never meets
+	/// [`one_app`]
 	_one: std::sync::MutexGuard<'static, ()>,
 }
 
-static ONE_APP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// One app or board of the tests at a time in a test process: an app switching builds lets go of
+/// a library (the process's) another test's board may run on, and a board of one build may not
+/// run beside a board of another (striso_virtual names each board's copy of itself by its
+/// library's own count: a second build's first board takes the name of the first build's first
+/// one, still loaded, and does not start), as the one app the real process has never meets. Every
+/// test that starts a board or an app takes it.
+pub fn one_app() -> std::sync::MutexGuard<'static, ()> {
+	static ONE_APP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+	ONE_APP.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub struct RigOptions {
 	/// a Striso on USB (the virtual board)
@@ -212,7 +220,7 @@ impl Default for RigOptions {
 
 impl Rig {
 	pub fn new(lib: PathBuf, o: RigOptions) -> Self {
-		let one = ONE_APP.lock().unwrap_or_else(|e| e.into_inner());
+		let one = one_app();
 		let m = ManualRuntime::new();
 		let rt = m.rt();
 		let tmp = tempfile::tempdir().expect("a temp dir");
@@ -252,60 +260,14 @@ impl Rig {
 		Self { m, rt, lib, board, usb, audio, midi, store, ctl, tmp, _one: one }
 	}
 
-	/// The boards running now (in real time, the firmware running: not in its bootloader), each by
-	/// its native board with its clock (ms of board time).
-	fn board_clocks(&self) -> Vec<(usize, u64)> {
-		let app = self.ctl.virtual_rt.instrument().map(|i| i.board.clone());
-		self.board
-			.iter()
-			.cloned()
-			.chain(app)
-			.filter(|b| b.realtime() && !b.in_bootloader())
-			.filter_map(|b| Some((b.hold()?.board() as usize, b.time_frames() / 48)))
-			.collect()
-	}
-
-	/// `ms` of the app's fake time (at most `step` a step), never ahead of real time nor of a
-	/// running board's own clock: the client's reply timeouts and the app's waits are on the fake
-	/// clock, and the boards answer on theirs, which a loaded machine holds back (their threads not
-	/// run). So a timeout passes only once the board has had that time to answer, however loaded
-	/// the machine. A board whose clock stands still for 10 s of real time (stopped, reset) is
-	/// followed no more in this pass.
+	/// `ms` of the app's fake time, never ahead of real time (at most `step` a step): the client's
+	/// reply timeouts are on the fake clock and the boards answer on the wall clock.
 	pub fn pass_step(&self, ms: u64, step: u64) {
-		struct Followed {
-			board: usize,
-			/// its clock and fake time when this pass first saw it
-			at: u64,
-			t: u64,
-			/// its clock last, and when that last moved
-			last: u64,
-			moved: Instant,
-		}
 		let real = Instant::now();
 		let mut t = 0u64;
-		let mut followed: Vec<Followed> = Vec::new();
-		let mut dropped: Vec<usize> = Vec::new();
 		while t < ms {
 			std::thread::sleep(Duration::from_millis((step / 4).max(1)));
-			let clocks = self.board_clocks();
-			// a board gone, or whose clock went back (a reset), is seen afresh
-			followed.retain(|f| clocks.iter().any(|&(b, c)| b == f.board && c >= f.last));
-			for &(b, c) in &clocks {
-				if dropped.contains(&b) {
-					continue;
-				}
-				match followed.iter_mut().find(|f| f.board == b) {
-					Some(f) if c > f.last => (f.last, f.moved) = (c, Instant::now()),
-					Some(f) if f.moved.elapsed() > Duration::from_secs(10) => dropped.push(b),
-					Some(_) => {}
-					None => followed.push(Followed { board: b, at: c, t, last: c, moved: Instant::now() }),
-				}
-			}
-			followed.retain(|f| !dropped.contains(&f.board));
-			let mut d = step.min(ms - t).min((real.elapsed().as_millis() as u64).saturating_sub(t));
-			for f in &followed {
-				d = d.min((f.t + (f.last - f.at)).saturating_sub(t));
-			}
+			let d = step.min(ms - t).min((real.elapsed().as_millis() as u64).saturating_sub(t));
 			if d == 0 {
 				continue;
 			}
@@ -386,13 +348,25 @@ impl Rig {
 		self.m.advance(Duration::from_secs(7));
 	}
 
-	/// Ends the session, lets the timers run out, disposes the controller.
-	pub fn finish(self) {
-		self.act(|c| async move { c.end_session().await });
-		self.pass(500);
-		self.m.advance(Duration::from_secs(10));
+	/// Ends the session, lets the timers run out, disposes the controller and the boards (as the
+	/// rig's drop does: a test that ends without it, or fails, leaves no board running).
+	pub fn finish(self) {}
+}
+
+impl Drop for Rig {
+	fn drop(&mut self) {
+		if !std::thread::panicking() {
+			self.act(|c| async move { c.end_session().await });
+			self.pass(500);
+			self.m.advance(Duration::from_secs(10));
+		}
 		self.ctl.dispose();
 		self.m.advance(Duration::from_secs(1));
+		// the app's instrument too (a controller that outlives its rig keeps it: a board of the
+		// process's first build left running takes the name a second build's first board needs)
+		if let Some(i) = self.ctl.virtual_rt.instrument() {
+			i.board.dispose();
+		}
 		if let Some(b) = &self.board {
 			b.dispose();
 		}

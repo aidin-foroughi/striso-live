@@ -857,6 +857,7 @@ fn panels_the_scale_barry_harris() {
 #[test]
 fn params_model_edits_undo_and_redo_a_b_the_board_read_back() {
 	let Some(lib) = need_virtual("params model") else { return };
+	let _one = one_app(); // (a board beside the apps' boards: see one_app)
 	let rt_ = RealRuntime::new();
 	let rt = rt_.rt();
 	let board = start_board(&lib);
