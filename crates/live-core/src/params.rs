@@ -1,7 +1,9 @@
 //! Parameter model helpers: undo history, morph interpolation, mutation, user presets (JSON) and the
 //! C export. Parameters are matched by name, so presets and morph snapshots survive firmware changes
 //! that reorder or add parameters.
+use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use serde_json::{Map, Value, json};
@@ -9,12 +11,6 @@ use serde_json::{Map, Value, json};
 use crate::num_fmt::to_fixed;
 use striso_proto::civil::Civil;
 use striso_proto::protocol::{Kind, Param, Target, conform_value};
-
-macro_rules! re {
-	($name:ident, $pat:expr) => {
-		static $name: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($pat).expect("a valid regex"));
-	};
-}
 
 /// Sound targets: 0 voice, 1 master effects.
 pub const SOUND_TARGETS: [Target; 2] = [Target::Voice, Target::Fx];
@@ -490,8 +486,8 @@ pub fn c_float(x: f64) -> String {
 	if v.is_finite() { format!("{v:?}f") } else { "0.0f".into() }
 }
 
-re!(NON_IDENT, r"[^a-z0-9]+");
-re!(EDGE_UNDERSCORES, r"^_+|_+$");
+static NON_IDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^a-z0-9]+").expect("a valid regex"));
+static EDGE_UNDERSCORES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_+|_+$").expect("a valid regex"));
 
 pub fn c_ident(name: &str) -> String {
 	let lower = name.to_lowercase();
@@ -563,7 +559,7 @@ pub fn format_value(min: f64, max: f64, kind: Kind, v: f64) -> String {
 		d = 0;
 	}
 	let s = to_fixed(v, d);
-	re!(NEG_ZERO, r"^-0(\.0*)?$");
+	static NEG_ZERO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-0(\.0*)?$").expect("a valid regex"));
 	if NEG_ZERO.is_match(&s) { s[1..].to_string() } else { s }
 }
 

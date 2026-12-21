@@ -2,7 +2,7 @@
 //! keys, the dials, the MIDI monitor, mono, the engines and the hero knobs, the board's presets,
 //! the tabs and drawers, the animation frame, the diagnostics and the console.
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use live_core::settings_overlay::led_color;
 use regex::Regex;
@@ -722,7 +722,7 @@ impl AppController {
 
 	/// The board's reason, in words (the reason itself when the app does not know it).
 	pub fn preset_why(why: Option<&str>) -> String {
-		static HIGH: OnceLock<Regex> = OnceLock::new();
+		static HIGH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^not ascii (\d+)$").expect("a valid regex"));
 		let Some(why) = why else { return "no answer".into() };
 		if let Some(e) = why.strip_prefix("engine ") {
 			return format!("its engine ({e}) is not on this Striso");
@@ -736,7 +736,7 @@ impl AppController {
 		if why.starts_with("no text") {
 			return "this voice has no preset text".into();
 		}
-		if let Some(m) = HIGH.get_or_init(|| Regex::new(r"^not ascii (\d+)$").expect("a regex")).captures(why) {
+		if let Some(m) = HIGH.captures(why) {
 			return format!("it has a character beyond plain ASCII (at byte {}): the board takes ASCII only", &m[1]);
 		}
 		match why {
@@ -899,13 +899,13 @@ impl AppController {
 	/// One command character (or 0xNN), or `W <n>`: select voice-list entry n (StcW). Bootloader,
 	/// DFU and calibration are blocked here.
 	pub async fn console_send(&self, raw: &str) {
-		static W: OnceLock<Regex> = OnceLock::new();
-		static HEX: OnceLock<Regex> = OnceLock::new();
+		static W: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^W\s*(\d+)$").expect("a valid regex"));
+		static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0x[0-9a-fA-F]{1,2}$").expect("a valid regex"));
 		let raw = raw.trim();
 		if raw.is_empty() {
 			return;
 		}
-		let w = W.get_or_init(|| Regex::new(r"^W\s*(\d+)$").expect("a regex")).captures(raw);
+		let w = W.captures(raw);
 		if w.is_some() || raw == "W" {
 			let n = w.and_then(|m| m[1].parse::<i64>().ok());
 			let Some(n) = n.filter(|n| *n <= 0xffff) else {
@@ -928,7 +928,7 @@ impl AppController {
 			}
 			return;
 		}
-		let ch: u32 = if HEX.get_or_init(|| Regex::new(r"^0x[0-9a-fA-F]{1,2}$").expect("a regex")).is_match(raw) {
+		let ch: u32 = if HEX.is_match(raw) {
 			u32::from_str_radix(&raw[2..], 16).unwrap_or(0)
 		} else {
 			raw.chars().next().map(|c| c as u32).unwrap_or(0)

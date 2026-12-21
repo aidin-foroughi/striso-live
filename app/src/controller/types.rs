@@ -2,7 +2,7 @@
 //! the start screen, the builds, the view's choices, toasts, banners, the options of this run.
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use striso_proto::modules::InstallStep;
@@ -156,9 +156,8 @@ pub const MIN_FIRMWARE: &str = "v2.2.4-338-93";
 
 /// "2026-10-25_v2.2.4-308-g3e05282_all" or "strisoboard_v2.2.4-308-g3e05282" -> "3e05282".
 pub fn commit_of(v: Option<&str>) -> Option<String> {
-	static RE: OnceLock<Regex> = OnceLock::new();
-	let re = RE.get_or_init(|| Regex::new(r"-g([0-9a-f]{7,})").expect("a regex"));
-	re.captures(v?).map(|c| c[1].to_string())
+	static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-g([0-9a-f]{7,})").expect("a valid regex"));
+	RE.captures(v?).map(|c| c[1].to_string())
 }
 
 /// Key labels: spelled names (with or without the octave), degrees, solfège, the pitch as the

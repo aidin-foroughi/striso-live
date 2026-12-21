@@ -3,11 +3,13 @@
 //! voice saved under a title), a delete, and one opened as the sound with the firmware's report
 //! of what it clamped and skipped. The app keeps no preset data: it sends files and titles and
 //! shows what the board reads back.
+use regex::Regex;
 use std::fmt;
+use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use crate::protocol::{RangeError, num, re};
+use crate::protocol::{RangeError, num};
 
 /// The commands' code letters, in one place.
 pub struct PresetCodes;
@@ -112,8 +114,8 @@ impl PresetList {
 	}
 }
 
-re!(J_LINE, r"^J (\d+) (\S+) (\S+) (.*)$");
-re!(J_END, r"^J end (\d+)$");
+static J_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^J (\d+) (\S+) (\S+) (.*)$").expect("a valid regex"));
+static J_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^J end (\d+)$").expect("a valid regex"));
 
 pub fn is_preset_list_line(l: &str) -> bool {
 	l.trim().starts_with("J ")
@@ -208,8 +210,8 @@ pub struct PresetText {
 	pub why: Option<String>,
 }
 
-re!(J_ERR, r"^j err (.+)$");
-re!(J_HEAD, r"^j (\d+) (\d+)$");
+static J_ERR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^j err (.+)$").expect("a valid regex"));
+static J_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^j (\d+) (\d+)$").expect("a valid regex"));
 
 /// Stcj's reply: the text as it was stored (the lines joined with \n, the final \n when the byte
 /// count has it), or the firmware's reason.
@@ -258,9 +260,10 @@ pub struct OpenReport {
 	pub why: Option<String>,
 }
 
-re!(O_EXACT, r"^O ok (\d+) voice (\d+) exact$");
-re!(O_REPORT, r"^O ok (\d+) voice (\d+) clamped (\d+) skipped (\d+) missing (\d+)$");
-re!(O_ERR, r"^O err (.+)$");
+static O_EXACT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^O ok (\d+) voice (\d+) exact$").expect("a valid regex"));
+static O_REPORT: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"^O ok (\d+) voice (\d+) clamped (\d+) skipped (\d+) missing (\d+)$").expect("a valid regex"));
+static O_ERR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^O err (.+)$").expect("a valid regex"));
 
 pub fn is_open_line(l: &str) -> bool {
 	l.trim().starts_with("O ")

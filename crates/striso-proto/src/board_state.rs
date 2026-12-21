@@ -2,13 +2,16 @@
 //! keeps no model of its own): the settings-key layout (StcX) and the state in one line (StcY)
 //! with its change counter (Stcy). Formats: the firmware's synth_control.cpp
 //! (synth_settings_keys_print, synth_state_print).
+use regex::Regex;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::LazyLock;
 
-use crate::protocol::{num, re};
+use crate::protocol::num;
 
-re!(X_LINE, r"^X (\d+) (\w+) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$");
-re!(X_HEAD, r"^X keys (\d+)$");
+static X_LINE: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"^X (\d+) (\w+) (\w+) (-|\d+) (\S+) (\S+) (\S+) ([^|]*)\|([^|]*)\|(.*)$").expect("a valid regex"));
+static X_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^X keys (\d+)$").expect("a valid regex"));
 
 /// A settings key's group (StcX's group word).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -309,8 +312,8 @@ impl fmt::Display for BoardState {
 	}
 }
 
-re!(Y_LINE, r"^Y (\d+)((?: \w+=\S*)*)\s*$");
-re!(Y_COUNT, r"^y (\d+)\s*$");
+static Y_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Y (\d+)((?: \w+=\S*)*)\s*$").expect("a valid regex"));
+static Y_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^y (\d+)\s*$").expect("a valid regex"));
 
 pub fn parse_board_state(line: &str) -> Option<BoardState> {
 	let m = Y_LINE.captures(line.trim())?;
@@ -345,7 +348,7 @@ impl fmt::Display for HeroKnobs {
 	}
 }
 
-re!(H_LINE, r"^H (\d+)((?: [^\s|]+)*) \|((?: [^\s|]+)*)\s*$");
+static H_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^H (\d+)((?: [^\s|]+)*) \|((?: [^\s|]+)*)\s*$").expect("a valid regex"));
 
 /// `H <voice index> <name>... | <fx name>...`; None when it is not one.
 pub fn parse_heroes(line: &str) -> Option<HeroKnobs> {

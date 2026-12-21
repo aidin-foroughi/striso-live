@@ -15,10 +15,9 @@
 //!   synth: commit 210 us avg, 420 max after its DMA interrupt (block 667 us); off cadence 0; since boot: blocks lost 0, repeated 0
 //!   cpu: usb audio ISR hooks 9000000 cycles = 0.22% over 30012 ms; longest lock: thread 12 us, ISR 4 us
 use std::fmt;
+use std::sync::LazyLock;
 
 use regex::Regex;
-
-use crate::protocol::re;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsbAudioStats {
@@ -97,7 +96,9 @@ impl fmt::Display for UsbAudioStats {
 }
 
 // the head is "usb audio (UAC2):", not the "usb audio marker" or "usb audio echo:" lines of StcL
-re!(USB_AUDIO_LINE, r"(?i)^(usb audio \(uac2\):|since last u|rate:|ring:|faults:|frames:|builds:|synth:|cpu:)");
+static USB_AUDIO_LINE: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"(?i)^(usb audio \(uac2\):|since last u|rate:|ring:|faults:|frames:|builds:|synth:|cpu:)").expect("a valid regex")
+});
 
 /// Whether a line is one of a StcU reply: they all start with one of its words.
 pub fn is_usb_audio_line(l: &str) -> bool {
@@ -114,37 +115,37 @@ fn int(text: &str, r: &Regex) -> Option<i64> {
 	r.captures(text)?.get(1)?.as_str().parse().ok()
 }
 
-re!(RANGE, r"(-?\d+)\s*\.\.\s*(-?\d+)");
-re!(FETCH, r"(?i)fetch at\s+(\d+)\s*\.\.\s*(\d+)");
-re!(RATE, r"(?i)=\s*([\d.]+)\s*hz");
-re!(PCT, r"=\s*([\d.]+)\s*%");
-re!(ALT, r"(?i)\balt\s+(\d+)");
-re!(SENT, r"(?i)\bsent\s+(\d+)");
-re!(MISSED, r"(?i)\bmissed\s+(\d+)");
-re!(BUILT, r"(?i)\bbuilt\s+(\d+)");
-re!(SIZE47, r"\b47\s*:\s*(\d+)");
-re!(SIZE48, r"\b48\s*:\s*(\d+)");
-re!(SIZE49, r"\b49\s*:\s*(\d+)");
-re!(HOST_SKIPPED, r"(?i)host skipped\s+(\d+)");
-re!(FLUSHED_EARLY, r"(?i)flushed early\s+(\d+)");
-re!(LEVEL, r"(?i)\blevel\s+(\d+)");
-re!(FILTERED, r"(?i)(-?\d+)\s+filtered");
-re!(TARGET, r"(?i)\btarget\s+(\d+)");
-re!(RING_SIZE, r"(?i)\bof\s+(\d+)\s*\)");
-re!(UNDERRUNS, r"(?i)\bunderruns\s+(\d+)");
-re!(OVERRUNS, r"(?i)\boverruns\s+(\d+)");
-re!(PRIMES, r"(?i)\bprimes\s+(\d+)");
-re!(SILENT, r"(?i)silent packets\s+(\d+)");
-re!(FAST_STARTS, r"(?i)fast starts\s+(\d+)");
-re!(NOT_READY, r"(?i)not ready(?:\s+at\s+sof)?\s+(\d+)");
-re!(SOF_LATE, r"(?i)sof late(?:\s*\([^)]*\))?\s+(\d+)");
-re!(SOF_LOST, r"(?i)\blost\s+(\d+)");
-re!(MAX_INTERVAL, r"(?i)max interval\s+(\d+)");
-re!(COMMIT_MAX, r"(?i)(\d+)\s*(?:us\s+)?max");
-re!(OFF_CADENCE, r"(?i)off cadence\s+(\d+)");
-re!(BLOCKS_LOST, r"(?i)blocks lost\s+(\d+)");
-re!(LOCK_THREAD, r"(?i)thread\s+(\d+)\s*us");
-re!(LOCK_ISR, r"(?i)isr\s+(\d+)\s*us");
+static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(-?\d+)\s*\.\.\s*(-?\d+)").expect("a valid regex"));
+static FETCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)fetch at\s+(\d+)\s*\.\.\s*(\d+)").expect("a valid regex"));
+static RATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)=\s*([\d.]+)\s*hz").expect("a valid regex"));
+static PCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"=\s*([\d.]+)\s*%").expect("a valid regex"));
+static ALT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\balt\s+(\d+)").expect("a valid regex"));
+static SENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bsent\s+(\d+)").expect("a valid regex"));
+static MISSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bmissed\s+(\d+)").expect("a valid regex"));
+static BUILT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbuilt\s+(\d+)").expect("a valid regex"));
+static SIZE47: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b47\s*:\s*(\d+)").expect("a valid regex"));
+static SIZE48: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b48\s*:\s*(\d+)").expect("a valid regex"));
+static SIZE49: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b49\s*:\s*(\d+)").expect("a valid regex"));
+static HOST_SKIPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)host skipped\s+(\d+)").expect("a valid regex"));
+static FLUSHED_EARLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)flushed early\s+(\d+)").expect("a valid regex"));
+static LEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\blevel\s+(\d+)").expect("a valid regex"));
+static FILTERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(-?\d+)\s+filtered").expect("a valid regex"));
+static TARGET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\btarget\s+(\d+)").expect("a valid regex"));
+static RING_SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bof\s+(\d+)\s*\)").expect("a valid regex"));
+static UNDERRUNS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bunderruns\s+(\d+)").expect("a valid regex"));
+static OVERRUNS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\boverruns\s+(\d+)").expect("a valid regex"));
+static PRIMES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bprimes\s+(\d+)").expect("a valid regex"));
+static SILENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)silent packets\s+(\d+)").expect("a valid regex"));
+static FAST_STARTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)fast starts\s+(\d+)").expect("a valid regex"));
+static NOT_READY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)not ready(?:\s+at\s+sof)?\s+(\d+)").expect("a valid regex"));
+static SOF_LATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)sof late(?:\s*\([^)]*\))?\s+(\d+)").expect("a valid regex"));
+static SOF_LOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\blost\s+(\d+)").expect("a valid regex"));
+static MAX_INTERVAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)max interval\s+(\d+)").expect("a valid regex"));
+static COMMIT_MAX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d+)\s*(?:us\s+)?max").expect("a valid regex"));
+static OFF_CADENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)off cadence\s+(\d+)").expect("a valid regex"));
+static BLOCKS_LOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)blocks lost\s+(\d+)").expect("a valid regex"));
+static LOCK_THREAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)thread\s+(\d+)\s*us").expect("a valid regex"));
+static LOCK_ISR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)isr\s+(\d+)\s*us").expect("a valid regex"));
 
 /// None when nothing in `lines` looks like a StcU reply.
 pub fn parse_usb_audio_stats<S: AsRef<str>>(lines: &[S]) -> Option<UsbAudioStats> {
@@ -206,7 +207,7 @@ pub fn parse_usb_audio_stats<S: AsRef<str>>(lines: &[S]) -> Option<UsbAudioStats
 	})
 }
 
-re!(TARGET_LINE, r"(?i)usb audio target\s+(\d+)\s+frames");
+static TARGET_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)usb audio target\s+(\d+)\s+frames").expect("a valid regex"));
 
 /// The reply to `Stct<nnn>` (set) or `Stct000` (ask): "usb audio target 96 frames (2000 us)".
 pub fn parse_usb_audio_target(l: &str) -> Option<i32> {

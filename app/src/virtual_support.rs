@@ -6,12 +6,11 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
-use regex::Regex;
 use striso_proto::client::StrisoClient;
 use striso_proto::playable::PlayableBoard;
 use striso_proto::rt::Rt;
@@ -354,9 +353,8 @@ impl VirtualRuntime for VirtualRuntimeHandle {
 
 /// "2026-10-24 v2.2.4-80-ga647e81" -> "a647e81" (the commit), else the version as it is.
 pub fn short_version(v: &str) -> String {
-	static RE: OnceLock<Regex> = OnceLock::new();
-	if let Some(c) = RE.get_or_init(|| Regex::new(r"-g([0-9a-f]{7,})").expect("a regex")).captures(v) {
-		return c[1].to_string();
+	if let Some(c) = crate::controller::commit_of(Some(v)) {
+		return c;
 	}
 	let parts: Vec<&str> = v.split_whitespace().collect();
 	if parts.len() > 1 { parts[1].to_string() } else { v.to_string() }

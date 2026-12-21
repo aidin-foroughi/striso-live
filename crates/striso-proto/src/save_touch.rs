@@ -7,12 +7,14 @@
 //! exactly one; the current CONFIG.UF2 is backed up first ([`write_backup`]); the file written must
 //! be whole Striso config blocks, in order, inside the config area (0x08020000-0x08040000):
 //! [`check_config_uf2`], the firmware tool's check too.
+use regex::Regex;
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-use crate::protocol::{latin1, re};
+use crate::protocol::latin1;
 use crate::rt::Rt;
 use crate::uf2;
 
@@ -41,7 +43,7 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-re!(C_HEAD, r"^c uf2 (\d+)$");
+static C_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^c uf2 (\d+)$").expect("a valid regex"));
 
 /// The bytes of a Stcc reply (`c uf2 <bytes>`, hex lines, `c end`); a ConfigError with the
 /// board's reason ("c err ...") or for a reply that is not whole.

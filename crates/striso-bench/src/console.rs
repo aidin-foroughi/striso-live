@@ -42,6 +42,10 @@ static SENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"usb audio marker ?(\d+)?: (lost|not streaming|busy)").expect("regex"));
 static ECHO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"usb audio echo: held (\d+) us").expect("regex"));
+static VOICE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ *]?)\s*(\d+) (\S.*)$").expect("regex"));
+static VOICE_SELECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^voice \d+ (.+)$").expect("regex"));
+static LOAD_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)").expect("regex"));
+static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d\d-\d\d_v[\w.\-]+").expect("regex"));
 
 impl MarkerReply {
 	pub fn status_only(seq: i64, status: &str) -> Self {
@@ -215,7 +219,7 @@ impl UsbConsole {
 	pub async fn voices(&self) -> Vec<(i64, String, bool)> {
 		let out = Rc::new(RefCell::new(Vec::new()));
 		let o = out.clone();
-		let re = Regex::new(r"^([ *]?)\s*(\d+) (\S.*)$").expect("regex");
+		let re = &*VOICE_LINE;
 		self.ask::<bool>(
 			Cmd::voices(),
 			move |l| {
@@ -235,13 +239,13 @@ impl UsbConsole {
 	/// Selects voice `n` (StcW, any entry): its name, or None.
 	pub async fn select_voice(&self, n: i32) -> Option<String> {
 		let c = select_voice_command(n).ok()?;
-		let re = Regex::new(r"^voice \d+ (.+)$").expect("regex");
+		let re = &*VOICE_SELECTED;
 		self.ask::<String>(c, move |l| re.captures(l).map(|m| m[1].to_string()), Duration::from_millis(800)).await.reply
 	}
 
 	/// The synth's DSP load since the last call ('L'): (blocks, avg, peak, budget cycles).
 	pub async fn synth_load(&self) -> Option<(i64, i64, i64, i64)> {
-		let re = Regex::new(r"synth blocks (\d+) avg (\d+) peak (\d+) budget (\d+)").expect("regex");
+		let re = &*LOAD_LINE;
 		self.ask::<(i64, i64, i64, i64)>(
 			Cmd::load(),
 			move |l| {
@@ -262,7 +266,7 @@ impl BoardConsole for UsbConsole {
 	}
 
 	fn version(&self) -> LocalBoxFuture<'_, Option<String>> {
-		let re = Regex::new(r"\d{4}-\d\d-\d\d_v[\w.\-]+").expect("regex");
+		let re = &*VERSION;
 		// V turns the stream off and flushes the queue: fine here
 		async move {
 			self.ask::<String>(Cmd::version(), move |l| re.find(l).map(|m| m.as_str().to_string()), Duration::from_millis(600)).await.reply

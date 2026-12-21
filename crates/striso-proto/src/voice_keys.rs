@@ -7,9 +7,11 @@
 //!   a <key> <state> <colour|-> <engine|-> <preset|-> <first|-> <count|-> <at|-> <factory|->
 //!   a set <config key> <value> | a blank <config key> | a default <config key>
 //!   a end
+use regex::Regex;
 use std::fmt;
+use std::sync::LazyLock;
 
-use crate::protocol::{num, re};
+use crate::protocol::num;
 
 /// What a voice key does now (Stca's state word).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,9 +163,10 @@ impl VoiceKeys {
 	}
 }
 
-re!(HEAD, r"^a slots (\d+)$");
-re!(SLOT, r"^a (\d+) (\w+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)$");
-re!(EDIT, r"^a (set|blank|default) (\S+)(?: (\S+))?$");
+static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^a slots (\d+)$").expect("a valid regex"));
+static SLOT: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"^a (\d+) (\w+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)$").expect("a valid regex"));
+static EDIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^a (set|blank|default) (\S+)(?: (\S+))?$").expect("a valid regex"));
 
 /// The Stca reply's lines; None when it is not a whole one.
 pub fn parse_voice_keys<S: AsRef<str>>(lines: &[S]) -> Option<VoiceKeys> {
@@ -222,8 +225,8 @@ pub struct VoiceKeyReply {
 	pub why: Option<String>,
 }
 
-re!(A_OK, r"^A ok (\d+) (\S+) (\S+)$");
-re!(A_ERR, r"^A err (\S+) (\d+)$");
+static A_OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^A ok (\d+) (\S+) (\S+)$").expect("a valid regex"));
+static A_ERR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^A err (\S+) (\d+)$").expect("a valid regex"));
 
 pub fn parse_voice_key_reply(line: &str) -> Option<VoiceKeyReply> {
 	let l = line.trim();

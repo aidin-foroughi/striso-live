@@ -19,10 +19,12 @@
 //! key is at x = column * c1, y = octave * (12 c0 + 7 c1) / 12. shape: ring, up, down, square;
 //! function: what the button does on this board (glissando, octave_up, octave_down, settings,
 //! sustain), its words for people after it.
+use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::LazyLock;
 
-use crate::protocol::{num, re};
+use crate::protocol::num;
 
 /// One key of the board, as StcG reports it, with its place in the picture.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,13 +216,15 @@ impl fmt::Display for KeyLayout {
 	}
 }
 
-re!(HEADER, r"^layout (\d+) (\d+) (\d+) flip=([01])$");
-re!(KEY_LINE, r"^(\d+) (\d+) (-?\d+) (-?\d+) (\S+)$");
-re!(GRID, r"^grid (\d+) (\d+) (\d+)$");
-re!(PLATE_LINE, r"^plate (-?\d+) (-?\d+) (-?\d+) (-?\d+) (\d+)$");
-re!(LED, r"^led (-?\d+) (-?\d+)$");
-re!(CONTROL, r"^control (\d+) (ring|up|down|square) (-?\d+) (-?\d+) (\w+) ([^|]*)\|([^|]*)\|(.*)$");
-re!(BOTH, r"^both (\d+) (\d+) ([^|]*)\|([^|]*)\|(.*)$");
+static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^layout (\d+) (\d+) (\d+) flip=([01])$").expect("a valid regex"));
+static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+) (\d+) (-?\d+) (-?\d+) (\S+)$").expect("a valid regex"));
+static GRID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^grid (\d+) (\d+) (\d+)$").expect("a valid regex"));
+static PLATE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^plate (-?\d+) (-?\d+) (-?\d+) (-?\d+) (\d+)$").expect("a valid regex"));
+static LED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^led (-?\d+) (-?\d+)$").expect("a valid regex"));
+static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"^control (\d+) (ring|up|down|square) (-?\d+) (-?\d+) (\w+) ([^|]*)\|([^|]*)\|(.*)$").expect("a valid regex")
+});
+static BOTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^both (\d+) (\d+) ([^|]*)\|([^|]*)\|(.*)$").expect("a valid regex"));
 const END: &str = "layout end";
 
 /// micrometres (as StcG reports the face) to mm

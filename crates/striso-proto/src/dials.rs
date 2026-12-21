@@ -7,7 +7,9 @@
 //!   StcT 255                          ->  T dial <n> <name> <min> <max> <step>
 //!                                         T dial <n> <name> values <v> <v> ...
 //!                                         T end
-use crate::protocol::{RangeError, num, re};
+use crate::protocol::{RangeError, num};
+use regex::Regex;
+use std::sync::LazyLock;
 
 /// The list request's dial number.
 pub const DIAL_LIST_ID: i32 = 255;
@@ -53,9 +55,9 @@ impl DialInfo {
 	}
 }
 
-re!(DIAL_LINE, r"^T dial (\d+) (\S+) (.+)$");
-re!(DIAL_ERR, r"^T err (\d+)$");
-re!(DIAL_SET, r"^T (\S+) (-?[\d.]+)$");
+static DIAL_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^T dial (\d+) (\S+) (.+)$").expect("a valid regex"));
+static DIAL_ERR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^T err (\d+)$").expect("a valid regex"));
+static DIAL_SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^T (\S+) (-?[\d.]+)$").expect("a valid regex"));
 
 pub fn is_dial_line(l: &str) -> bool {
 	l.trim().starts_with("T ")
